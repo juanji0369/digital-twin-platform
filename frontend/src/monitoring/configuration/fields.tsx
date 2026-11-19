@@ -86,6 +86,18 @@ export function PointEditor({
   onChange: (p: Point) => void
   move: (index: number) => void
 }) {
+  const changeOptional = (
+    key: 'remark' | 'unit' | 'samplingInterval',
+    value: string,
+  ) => {
+    const next = { ...point }
+    // 保存的配置会省略空字段，编辑时沿用相同的表示。
+    if (value === '') delete next[key]
+    else if (key === 'samplingInterval') next[key] = Number(value)
+    else next[key] = value
+    onChange(next)
+  }
+
   return (
     <>
       <div className="field-grid">
@@ -93,14 +105,14 @@ export function PointEditor({
           显示名称
           <input
             value={point.remark ?? ''}
-            onChange={(e) => onChange({ ...point, remark: e.target.value })}
+            onChange={(e) => changeOptional('remark', e.target.value)}
           />
         </label>
         <label>
           单位
           <input
             value={point.unit ?? ''}
-            onChange={(e) => onChange({ ...point, unit: e.target.value })}
+            onChange={(e) => changeOptional('unit', e.target.value)}
           />
         </label>
         <label>
@@ -127,12 +139,9 @@ export function PointEditor({
               min="1"
               required
               value={point.samplingInterval ?? ''}
-              onChange={(e) =>
-                onChange({
-                  ...point,
-                  samplingInterval: Number(e.target.value) || undefined,
-                })
-              }
+                onChange={(e) =>
+                  changeOptional('samplingInterval', e.target.value)
+                }
             />
           </label>
         )}

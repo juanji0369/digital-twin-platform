@@ -1,4 +1,4 @@
-import type { Fields, Point, Protocol } from '@/monitoring/api'
+import type { Configuration, Fields, Point, Protocol } from '@/monitoring/api'
 
 export type Field = {
   key: string
@@ -274,16 +274,53 @@ export function read(config: Fields, key: string): unknown {
 export function write(config: Fields, key: string, value: unknown): Fields {
   const [head, ...tail] = key.split('.')
   const next = { ...config }
-  if (tail.length)
-    next[head] = write(
+  if (tail.length) {
+    const group = write(
       (next[head] as Fields | undefined) ?? {},
       tail.join('.'),
       value,
     )
-  else if (value === undefined) delete next[head]
+    // 清空最后一个子字段时，一起移除空对象，恢复留空时的配置结构。
+    if (Object.keys(group).length) next[head] = group
+    else delete next[head]
+  } else if (value === undefined) delete next[head]
   else next[head] = value
   return next
 }
+
+export function editableConfig(config: Configuration): Configuration {
+  const withoutEmptyGroups = (fields: Fields, groups: string[]) => {
+    const next = { ...fields }
+    for (const key of groups) {
+      const value = next[key]
+      if (
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value) &&
+        !Object.keys(value).length
+      )
+        delete next[key]
+    }
+    return next
+  }
+
+  // 较早保存的草稿可能含有清空字段后残留的空对象。
+  return {
+    ...config,
+    devices: config.devices.map((device) => ({
+      ...device,
+      communication: device.communication.map((channel) => ({
+        ...channel,
+        config: withoutEmptyGroups(channel.config, ['tls', 'auth', 'framing']),
+        properties: channel.properties.map((point) => ({
+          ...point,
+          config: withoutEmptyGroups(point.config, ['validRange']),
+        })),
+      })),
+    })),
+  }
+}
+
 export function display(value: unknown) {
   if (typeof value === 'string')
     return value

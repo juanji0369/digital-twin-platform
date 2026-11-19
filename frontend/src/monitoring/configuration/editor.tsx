@@ -6,6 +6,7 @@ import { FieldLabel } from '@/shared/field-label'
 import { ApiError, messageFor } from '@/monitoring/api'
 import type { DraftView } from '@/monitoring/api'
 import { draftQuery, useSaveDraft } from './draft-query'
+import { editableConfig } from './protocol'
 import { ConfigurationStructure } from './structure'
 import './editor.css'
 
@@ -33,7 +34,10 @@ function DraftEditor({
   gateway: string
   draft: DraftView
 }) {
-  const [saved, setSaved] = useState(draft)
+  const [saved, setSaved] = useState(() => ({
+    ...draft,
+    config: editableConfig(draft.config),
+  }))
   const [notice, setNotice] = useState({ text: '', bad: false })
   const [conflict, setConflict] = useState(false)
   const [revision, setRevision] = useState(0)
@@ -58,8 +62,9 @@ function DraftEditor({
   }, [blocker.status])
 
   const resetBaseline = (result: DraftView) => {
-    setSaved(result)
-    form.reset({ config: result.config })
+    const config = editableConfig(result.config)
+    setSaved({ ...result, config })
+    form.reset({ config })
   }
 
   const resolveConflict = async (keepLocal: boolean) => {

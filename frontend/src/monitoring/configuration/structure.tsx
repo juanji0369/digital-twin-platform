@@ -61,7 +61,6 @@ export function ConfigurationStructure({
         {
           id: crypto.randomUUID(),
           gatewayId: config.gatewayId,
-          remark: '',
           communication: [],
         },
       ],
@@ -246,12 +245,15 @@ export function ConfigurationStructure({
                     显示名称
                     <input
                       value={d.remark ?? ''}
-                      onChange={(e) =>
-                        mutateDevice(selected.device, (item) => ({
-                          ...item,
-                          remark: e.target.value,
-                        }))
-                      }
+                      onChange={(e) => {
+                        const remark = e.target.value
+                        mutateDevice(selected.device, (item) => {
+                          const next = { ...item }
+                          if (remark === '') delete next.remark
+                          else next.remark = remark
+                          return next
+                        })
+                      }}
                     />
                   </label>
                 </div>
