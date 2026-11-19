@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
 import { useForm, useStore } from '@tanstack/react-form'
 import { FieldLabel } from '@/shared/field-label'
 import { api, messageFor, pathFor } from '@/monitoring/api'
@@ -14,6 +15,7 @@ import './history.css'
 import { Icon } from '@/monitoring/icons'
 
 type Kind = 'history' | 'status-history' | 'events'
+const kinds: Kind[] = ['history', 'status-history', 'events']
 const names: Record<Kind, string> = {
   history: '采集历史',
   'status-history': '状态变动',
@@ -35,21 +37,64 @@ export function History({
   config?: Configuration
 }) {
   const [kind, select] = useState<Kind>('history')
+  const moveTab = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const count = kinds.length
+    let target: number
+    switch (event.key) {
+      case 'ArrowLeft':
+        target = (index + count - 1) % count
+        break
+      case 'ArrowRight':
+        target = (index + 1) % count
+        break
+      case 'Home':
+        target = 0
+        break
+      case 'End':
+        target = count - 1
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    const next = kinds[target]
+    select(next)
+    document.getElementById(`history-tab-${next}`)?.focus()
+  }
   return (
     <section className="space-y-4">
-      <div className="tabs" role="tablist">
-        {Object.entries(names).map(([id, label]) => (
+      <div className="tabs" role="tablist" aria-label="历史分类">
+        {kinds.map((id, index) => (
           <button
             key={id}
+            id={`history-tab-${id}`}
             role="tab"
             aria-selected={kind === id}
-            onClick={() => select(id as Kind)}
+            aria-controls={`history-panel-${id}`}
+            tabIndex={kind === id ? 0 : -1}
+            onClick={() => select(id)}
+            onKeyDown={(event) => moveTab(event, index)}
           >
-            {label}
+            {names[id]}
           </button>
         ))}
       </div>
-      <Query key={kind} gateway={gateway} kind={kind} config={config} />
+      {kinds.map((id) => (
+        <div
+          key={id}
+          id={`history-panel-${id}`}
+          role="tabpanel"
+          aria-labelledby={`history-tab-${id}`}
+          hidden={kind !== id}
+        >
+          <Query
+            gateway={gateway}
+            kind={id}
+            config={config}
+            active={kind === id}
+          />
+        </div>
+      ))}
     </section>
   )
 }
@@ -58,10 +103,12 @@ function Query({
   gateway,
   kind,
   config,
+  active,
 }: {
   gateway: string
   kind: Kind
   config?: Configuration
+  active: boolean
 }) {
   const [items, setItems] = useState<Entry[]>([])
   const [cursor, setCursor] = useState('')
@@ -70,16 +117,19 @@ function Query({
   const [error, setError] = useState('')
   const [ran, setRan] = useState(false)
   const ctrl = useRef<AbortController | undefined>(undefined)
-  useEffect(() => () => ctrl.current?.abort(), [])
-
-  const form = useForm({
-    defaultValues: {
-      from: inputDate(Date.now() - 60 * 60 * 1000),
-      to: inputDate(Date.now() + 60 * 1000),
+  useEffect(() => () => ctrl.current?.abort(), [active])
+  const [initialFilters] = useState(() => {
+    const now = Date.now()
+    return {
+      from: inputDate(now - 60 * 60 * 1000),
+      to: inputDate(now + 60 * 1000),
       device: '',
       point: '',
       type: '',
-    },
+    }
+  })
+  const form = useForm({
+    defaultValues: initialFilters,
     onSubmit: async ({ value }) => run(false, value),
   })
   const selectedDevice = useStore(form.store, (state) => state.values.device)
@@ -147,7 +197,10 @@ function Query({
     } catch (e) {
       if (!request.signal.aborted) setError(messageFor(e))
     } finally {
-      if (!request.signal.aborted) setBusy(false)
+      if (ctrl.current === request) {
+        ctrl.current = undefined
+        setBusy(false)
+      }
     }
   }
 
@@ -198,7 +251,7 @@ function Query({
                       设备 ID
                     </FieldLabel>
                     <input
-                      list="history-devices"
+                      list={`history-devices-${kind}`}
                       required={kind === 'history'}
                       value={field.state.value}
                       placeholder={
@@ -212,7 +265,7 @@ function Query({
                   </label>
                 )}
               </form.Field>
-              <datalist id="history-devices">
+              <datalist id={`history-devices-${kind}`}>
                 {devices.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.remark}
@@ -224,7 +277,7 @@ function Query({
                   <label>
                     功能 ID
                     <input
-                      list="history-points"
+                      list={`history-points-${kind}`}
                       value={field.state.value}
                       placeholder={
                         kind === 'history'
@@ -238,7 +291,7 @@ function Query({
                   </label>
                 )}
               </form.Field>
-              <datalist id="history-points">
+              <datalist id={`history-points-${kind}`}>
                 {properties.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.remark}
