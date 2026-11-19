@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,10 +14,8 @@ import (
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/audit"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
-	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
@@ -39,19 +36,21 @@ type session struct {
 	done     chan struct{}
 }
 
-type API struct {
-	repo          *conf.Repository
-	publishing    *application.Publishing
-	rpc           *connectivity.Server
-	events        *records.Store
-	gatewayWrites sync.Mutex
-	users         authenticator
-	mu            sync.Mutex
-	sessions      map[string]*session
+type eventReader interface {
+	Events(context.Context, records.Filter) (records.Page[records.Event], error)
 }
 
-func New(repo *conf.Repository, publishing *application.Publishing, rpc *connectivity.Server, events *records.Store, users authenticator) *API {
-	return &API{repo: repo, publishing: publishing, rpc: rpc, events: events, users: users, sessions: map[string]*session{}}
+type API struct {
+	config   *application.Service
+	rpc      *connectivity.Server
+	events   eventReader
+	users    authenticator
+	mu       sync.Mutex
+	sessions map[string]*session
+}
+
+func New(config *application.Service, rpc *connectivity.Server, events eventReader, users authenticator) *API {
+	return &API{config: config, rpc: rpc, events: events, users: users, sessions: map[string]*session{}}
 }
 
 func (a *API) Register(mux *http.ServeMux) {
@@ -226,14 +225,14 @@ func result(w http.ResponseWriter, data any, err error) {
 	switch {
 	case err == nil:
 		respond(w, 200, data)
-	case errors.Is(err, conf.ErrInvalid):
+	case errors.Is(err, domain.ErrInvalid), errors.Is(err, domain.ErrInvalidGateway):
 		respond(w, 400, err.Error())
-	case errors.Is(err, conf.ErrNoDraft), errors.Is(err, conf.ErrGatewayExists):
+	case errors.Is(err, domain.ErrNoDraft), errors.Is(err, domain.ErrGatewayExists):
 		respond(w, 409, err.Error())
 	case errors.Is(err, records.ErrFilter):
 		respond(w, 400, err.Error())
-	case errors.Is(err, sql.ErrNoRows):
-		respond(w, 404, "查询目标不存在")
+	case errors.Is(err, domain.ErrGatewayNotFound):
+		respond(w, 404, err.Error())
 	default:
 		switch status.Code(err) {
 		case codes.InvalidArgument:
@@ -257,11 +256,11 @@ type draftView struct {
 }
 
 func (a *API) draft(w http.ResponseWriter, r *http.Request, _ *session, id string) {
-	v, hasDraft, err := a.repo.Draft(r.Context(), id)
+	v, hasDraft, err := a.config.Draft(r.Context(), id)
 	result(w, draftView{View: v, HasDraft: hasDraft}, err)
 }
 func (a *API) published(w http.ResponseWriter, r *http.Request, _ *session, id string) {
-	v, _, e := a.repo.Current(r.Context(), id)
+	v, e := a.config.Published(r.Context(), id)
 	result(w, v, e)
 }
 func (a *API) runtime(w http.ResponseWriter, _ *http.Request, _ *session, id string) {
@@ -279,46 +278,18 @@ func (a *API) save(w http.ResponseWriter, r *http.Request, s *session, id string
 		respond(w, 400, "配置 JSON 非法")
 		return
 	}
-	a.gatewayWrites.Lock()
-	v, err := a.repo.SaveDraft(r.Context(), id, c)
-	a.gatewayWrites.Unlock()
-	if err == nil {
-		a.log(id, "config.draft.saved", s.username, v.Version, v.Changes)
-	}
+	v, err := a.config.SaveDraft(r.Context(), id, s.username, c)
 	result(w, draftView{View: v, HasDraft: true}, err)
 }
 
 func (a *API) discardDraft(w http.ResponseWriter, r *http.Request, s *session, id string) {
-	a.gatewayWrites.Lock()
-	v, deleted, err := a.repo.DiscardDraft(r.Context(), id)
-	a.gatewayWrites.Unlock()
-	if err == nil && deleted {
-		a.log(id, "config.draft.discarded", s.username, v.Version, nil)
-	}
+	v, err := a.config.DiscardDraft(r.Context(), id, s.username)
 	result(w, draftView{View: v}, err)
 }
 
 func (a *API) publish(w http.ResponseWriter, r *http.Request, s *session, id string) {
-	// SQLite 提交和更新运行视图期间，网关必须保持登记。
-	a.gatewayWrites.Lock()
-	v, changed, err := a.publishing.Publish(r.Context(), id)
-	a.gatewayWrites.Unlock()
-	if err == nil && changed {
-		a.log(id, "config.published", s.username, v.Version, v.Changes)
-	}
+	v, err := a.config.Publish(r.Context(), id, s.username)
 	result(w, v, err)
-}
-
-func (a *API) log(id, operation, actor string, version uint64, changes []domain.ItemChange) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	details := map[string]any{"operation": operation, "username": actor, "version": version}
-	if len(changes) > 0 {
-		details["changes"] = changes
-	}
-	if err := audit.Local(ctx, a.events, "app.operation", id, details); err != nil {
-		slog.Error("操作事件写入失败", "gateway", id, "operation", operation, "error", err)
-	}
 }
 
 func filter(r *http.Request) (records.Filter, error) {

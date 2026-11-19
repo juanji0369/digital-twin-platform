@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	cfg "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
@@ -65,7 +66,7 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	if _, err = repo.SaveDraft(ctx, "g", template); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err = repo.Publish(ctx, "g"); !errors.Is(err, cfg.ErrInvalid) {
+	if _, _, _, err = repo.Publish(ctx, "g"); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("empty group should fail, got %v", err)
 	}
 	device.Communication = device.Communication[1:]

@@ -10,11 +10,9 @@ import (
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/audit"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -22,8 +20,11 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-type ConfigReader interface {
-	Current(context.Context, string) (domain.View, domain.Index, error)
+type ReadConfiguration func(context.Context, string) (domain.View, domain.Index, error)
+
+type Auditing interface {
+	Snapshot(context.Context, string, model.Snapshot) error
+	Local(context.Context, string, string, any) error
 }
 type Stream = wire.Stream[*pb.AppMessage, *pb.GatewayMessage]
 type peer struct {
@@ -35,8 +36,8 @@ type peer struct {
 
 type Server struct {
 	pb.UnimplementedGatewayServiceServer
-	config         ConfigReader
-	events         *records.Store
+	readConfig     ReadConfiguration
+	audit          Auditing
 	views          map[string]*monitoring.Gateway
 	tokens         map[string][sha256.Size]byte
 	timeout, retry time.Duration
@@ -44,12 +45,12 @@ type Server struct {
 	peers          map[string]*peer
 }
 
-func New(config ConfigReader, events *records.Store, views map[string]*monitoring.Gateway, tokens map[string]string, timeout, retry time.Duration) *Server {
+func New(readConfig ReadConfiguration, audit Auditing, views map[string]*monitoring.Gateway, tokens map[string]string, timeout, retry time.Duration) *Server {
 	digests := make(map[string][sha256.Size]byte, len(tokens))
 	for id, token := range tokens {
 		digests[id] = sha256.Sum256([]byte(token))
 	}
-	return &Server{config: config, events: events, views: views, tokens: digests, timeout: timeout, retry: retry, peers: map[string]*peer{}}
+	return &Server{readConfig: readConfig, audit: audit, views: views, tokens: digests, timeout: timeout, retry: retry, peers: map[string]*peer{}}
 }
 
 func (s *Server) View(id string) *monitoring.Gateway {
@@ -58,11 +59,25 @@ func (s *Server) View(id string) *monitoring.Gateway {
 	return s.views[id]
 }
 
-func (s *Server) Register(id string, view *monitoring.Gateway, digest [sha256.Size]byte) {
+func (s *Server) Register(id string, view domain.View, digest [sha256.Size]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.views[id] = view
+	s.views[id] = monitoring.New(id, view)
 	s.tokens[id] = digest
+}
+
+func (s *Server) Version(id string) uint64 {
+	if view := s.View(id); view != nil {
+		return view.Status().Version
+	}
+	return 0
+}
+
+func (s *Server) ApplyConfiguration(id string, view domain.View, newVersion bool) {
+	s.View(id).SetConfig(view)
+	if newVersion {
+		s.Notify(id, view.Version)
+	}
 }
 
 func (s *Server) Rotate(id string, digest [sha256.Size]byte) {
@@ -203,7 +218,7 @@ func (s *Server) dispatch(p *peer, id string, view *monitoring.Gateway, m *pb.Ga
 		if body.ConfigReq.GetGatewayId() != id {
 			return status.Error(codes.PermissionDenied, "网关归属错误")
 		}
-		view, index, err := s.config.Current(ctx, id)
+		view, index, err := s.readConfig(ctx, id)
 		if err != nil {
 			out.Code = uint32(codes.Internal)
 			out.Message = "读取发布配置失败"
@@ -248,7 +263,7 @@ func (s *Server) dispatch(p *peer, id string, view *monitoring.Gateway, m *pb.Ga
 			break
 		}
 		snapshot := model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: runtime}
-		if err = audit.Snapshot(ctx, s.events, id, snapshot); err != nil {
+		if err = s.audit.Snapshot(ctx, id, snapshot); err != nil {
 			out.Code = uint32(codes.Internal)
 			out.Message = "状态事件写入失败"
 			slog.Error("状态事件写入失败", "gateway", id, "error", err)
@@ -305,7 +320,7 @@ func (s *Server) sendVersions(id string, p *peer) {
 func (s *Server) local(id, kind string, details any) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
-	if err := audit.Local(ctx, s.events, kind, id, details); err != nil {
+	if err := s.audit.Local(ctx, kind, id, details); err != nil {
 		slog.Error("业务事件写入失败", "gateway", id, "error", err)
 	}
 }

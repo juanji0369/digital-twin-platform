@@ -1,10 +1,10 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/accounts"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/audit"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
@@ -69,7 +70,7 @@ func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 		t.Fatalf("connection is %s, expected %s", view.Status().Connection, want)
 	}
 	mux := http.NewServeMux()
-	New(nil, nil, rpc, nil, testAccounts(t)).Register(mux)
+	New(nil, rpc, nil, testAccounts(t)).Register(mux)
 	login := httptest.NewRecorder()
 	mux.ServeHTTP(login, httptest.NewRequest("POST", "https://example/api/session/login", strings.NewReader(`{"username":"operator","password":"test-password"}`)))
 	if login.Code != 200 || len(login.Result().Cookies()) != 1 {
@@ -119,15 +120,19 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer repo.Close()
-	events, err := records.Open(filepath.Join(dir, "events.duckdb"), nil)
+	events, err := records.Open(filepath.Join(dir, "events.duckdb"), map[records.Table]records.Policy{
+		records.Events: {Retention: 30 * 24 * time.Hour},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer events.Close()
-	rpc := connectivity.New(repo, events, map[string]*monitoring.Gateway{}, nil, time.Second, time.Second)
-	publishing := application.New(repo, func(id string, v domain.View, _ bool) { rpc.View(id).SetConfig(v) })
+	auditing := audit.New(events)
+	queries := application.NewQueries(repo)
+	rpc := connectivity.New(queries.PublishedSnapshot, auditing, map[string]*monitoring.Gateway{}, nil, time.Second, time.Second)
+	configService := application.New(repo, rpc, auditing.Operation)
 	mux := http.NewServeMux()
-	New(repo, publishing, rpc, events, testAccounts(t)).Register(mux)
+	New(configService, rpc, auditing, testAccounts(t)).Register(mux)
 	request := func(method, path, body string, cookie *http.Cookie, want int, data any) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://example/api"+path, strings.NewReader(body))
@@ -161,7 +166,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	}
 	registered, err := repo.Registrations(t.Context())
 	wantDigest := sha256.Sum256([]byte(rotated["token"]))
-	if err != nil || len(registered) != 2 || !bytes.Equal(registered[0].Digest, wantDigest[:]) {
+	if err != nil || len(registered) != 2 || registered[0].Digest != wantDigest {
 		t.Fatalf("unexpected durable registration: %v", err)
 	}
 	var list []gatewayInfo
@@ -228,15 +233,29 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		}
 		return stream
 	}
-	active := connect(rotated["token"])
-	if err := active.Send(&pb.GatewayMessage{RequestId: "config", Body: &pb.GatewayMessage_ConfigReq{
-		ConfigReq: &pb.ConfigReq{GatewayId: "g1"},
-	}}); err != nil {
-		t.Fatal(err)
+	connectAtVersionOne := func(token string) pb.GatewayService_ConnectClient {
+		t.Helper()
+		stream := connect(token)
+		if err := stream.Send(&pb.GatewayMessage{RequestId: "config", Body: &pb.GatewayMessage_ConfigReq{
+			ConfigReq: &pb.ConfigReq{GatewayId: "g1"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		if msg, err := stream.Recv(); err != nil || msg.GetConfigResp().GetVersion() != 1 {
+			t.Fatalf("expected an active gateway at version 1: %v, %v", msg, err)
+		}
+		return stream
 	}
-	if msg, err := active.Recv(); err != nil || msg.GetConfigResp().GetVersion() != 1 {
-		t.Fatalf("expected an active gateway at version 1: %v, %v", msg, err)
+	active := connectAtVersionOne(rotated["token"])
+	var reissued map[string]string
+	request("POST", "/gateways/g1/token", "", operator, 200, &reissued)
+	if _, err := active.Recv(); err == nil || status.Code(err) == codes.DeadlineExceeded {
+		t.Fatalf("rotation must close the active stream: %v", err)
 	}
+	if _, err := connect(rotated["token"]).Recv(); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("rotated token must be rejected: %v", err)
+	}
+	active = connectAtVersionOne(reissued["token"])
 
 	request("DELETE", "/gateways/g1", "", nil, 401, nil)
 	request("DELETE", "/gateways/g1", "", operator, 200, nil)
@@ -250,7 +269,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatalf("deletion must close the active stream: %v", err)
 	}
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"重新登记"}`, operator, 200, nil)
-	if _, err := connect(rotated["token"]).Recv(); status.Code(err) != codes.Unauthenticated {
+	if _, err := connect(reissued["token"]).Recv(); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("deleted token must be rejected after registration: %v", err)
 	}
 	v, _, err := repo.Current(t.Context(), "g1")
@@ -258,6 +277,25 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatalf("expected fresh configuration after registration: %+v, %v", v, err)
 	}
 	readDraft("GET", "", 0, false)
+	var operations records.Page[records.Event]
+	eventPath := fmt.Sprintf("/gateway/g1/events?from=1&to=%d&pageSize=100&type=app.operation", time.Now().Add(time.Minute).UnixMilli())
+	request("GET", eventPath, "", operator, 200, &operations)
+	seen := make(map[string]bool)
+	for _, event := range operations.Data {
+		var details struct {
+			Operation string
+			Username  string
+		}
+		if err := json.Unmarshal(event.Details, &details); err != nil || details.Username != "operator" || strings.Contains(string(event.Details), reissued["token"]) {
+			t.Fatalf("invalid audit details for %q", event.ID)
+		}
+		seen[details.Operation] = true
+	}
+	for _, operation := range []string{"gateway.created", "gateway.renamed", "gateway.token.rotated", "gateway.deleted", "config.draft.saved", "config.draft.discarded", "config.published"} {
+		if !seen[operation] {
+			t.Errorf("audit entry missing for %s", operation)
+		}
+	}
 }
 
 func testAccounts(t *testing.T) *accounts.Store {

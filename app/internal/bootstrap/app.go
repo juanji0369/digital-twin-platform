@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -16,8 +15,8 @@ import (
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/accounts"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/audit"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	httpapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/http"
@@ -90,22 +89,19 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rpc := connectivity.New(repo, events, map[string]*monitoring.Gateway{}, nil, timeout, retry)
+	auditing := audit.New(events)
+	queries := application.NewQueries(repo)
+	rpc := connectivity.New(queries.PublishedSnapshot, auditing, map[string]*monitoring.Gateway{}, nil, timeout, retry)
 	for _, item := range registry {
-		v, _, e := repo.Current(ctx, item.ID)
+		v, _, e := queries.PublishedSnapshot(ctx, item.ID)
 		if e != nil {
 			return e
 		}
-		rpc.Register(item.ID, monitoring.New(item.ID, v), [sha256.Size]byte(item.Digest))
+		rpc.Register(item.ID, v, item.Digest)
 	}
-	publishing := application.New(repo, func(g string, v domain.View, version bool) {
-		rpc.View(g).SetConfig(v)
-		if version {
-			rpc.Notify(g, v.Version)
-		}
-	})
+	config := application.New(repo, rpc, auditing.Operation)
 	mux := http.NewServeMux()
-	httpapi.New(repo, publishing, rpc, events, users).Register(mux)
+	httpapi.New(config, rpc, auditing, users).Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"code":404,"message":"接口不存在"}`, 404)

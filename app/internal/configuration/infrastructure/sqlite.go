@@ -13,9 +13,6 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/sqlite"
 )
 
-var ErrInvalid = errors.New("配置非法")
-var ErrNoDraft = errors.New("没有已保存的草稿")
-
 type Repository struct {
 	db    *sql.DB
 	write sync.Mutex
@@ -78,6 +75,9 @@ func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.In
 	index := domain.NewIndex()
 	if err := tx.QueryRowContext(ctx, "SELECT version,report_interval FROM gateways WHERE id=?", id).
 		Scan(&view.Version, &view.Config.ReportInterval); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = domain.ErrGatewayNotFound
+		}
 		return view, index, err
 	}
 	drows, err := tx.QueryContext(ctx, "SELECT id,version,remark FROM devices WHERE gateway_id=? ORDER BY id", id)
@@ -167,7 +167,7 @@ func (r *Repository) SaveDraft(ctx context.Context, id string, c model.Configura
 	defer r.write.Unlock()
 	view := domain.View{Config: c}
 	if err := domain.Normalize(id, &view.Config, true); err != nil {
-		return view, fmt.Errorf("%w：%v", ErrInvalid, err)
+		return view, fmt.Errorf("%w：%v", domain.ErrInvalid, err)
 	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -175,6 +175,9 @@ func (r *Repository) SaveDraft(ctx context.Context, id string, c model.Configura
 	}
 	defer tx.Rollback()
 	if err = tx.QueryRowContext(ctx, "SELECT version FROM gateways WHERE id=?", id).Scan(&view.Version); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = domain.ErrGatewayNotFound
+		}
 		return view, err
 	}
 	if err = ownership(ctx, tx, id, domain.IndexOf(view.Config)); err != nil {
@@ -237,7 +240,7 @@ func checkOwner(ctx context.Context, tx *sql.Tx, expected, query, id string) err
 		return nil
 	}
 	if err == nil && actual != expected {
-		return fmt.Errorf("%w：标识 %q 已归属其他对象", ErrInvalid, id)
+		return fmt.Errorf("%w：标识 %q 已归属其他对象", domain.ErrInvalid, id)
 	}
 	return err
 }
@@ -257,7 +260,7 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 	var raw string
 	if err = tx.QueryRowContext(ctx, "SELECT config FROM gateway_drafts WHERE gateway_id=?", id).Scan(&raw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			err = ErrNoDraft
+			err = domain.ErrNoDraft
 		}
 		return old, false, false, err
 	}
@@ -269,7 +272,7 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 		err = domain.Validate(c)
 	}
 	if err != nil {
-		return old, false, false, fmt.Errorf("%w：%v", ErrInvalid, err)
+		return old, false, false, fmt.Errorf("%w：%v", domain.ErrInvalid, err)
 	}
 	change := domain.Compare(old, previous, c)
 	if !change.Changed {
