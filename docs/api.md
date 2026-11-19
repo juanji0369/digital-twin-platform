@@ -60,11 +60,13 @@ App 使用 SQLite 中的预设账号验证登录。浏览器会话保存在服�
 | --- | --- | --- |
 | GET `/draft` | 无 | DraftView |
 | PUT `/draft` | 完整 GatewayConfiguration | 保存后的 DraftView |
+| DELETE `/draft` | 无 | 当前发布配置及 `hasDraft: false` 的 DraftView |
 | POST `/publish` | 无；提交当前已保存草稿 | PublishedView |
 | GET 空路径 | 无 | PublishedView |
 
 无已保存草稿时，GET /draft 返回当前配置和 `hasDraft: false`，POST /publish 返回 409。PUT 保存当前网关的完整草稿，devices、communication、properties 数组表示完整集合，不是增量；遗漏的对象从草稿中移除。配置编辑及按钮流程见[前端设计](./frontend.md#配置编辑)。
 发布时比较完整草稿与已发布配置；发布成功后保留对应草稿内容，失败时保留草稿供修改。
+DELETE /draft 撤回该网关已保存的草稿。删除只作用于草稿，返回同一事务中读取的已发布配置。无草稿时返回同样的结果，成功删除时记录操作事件。
 App 发布时要求每台设备至少有一个通信配置，每个通信配置至少有一个功能。设备的 communication 或通信配置的 properties 为空时返回 400，保持已发布版本不变。网关可以发布空设备列表，草稿可以保存未配完的设备。Gateway 直接应用 App 已校验的配置。
 发布结果表示配置已提交，网关离线仍可发布；版本通知及等待由 App 配置发布流程处理。
 

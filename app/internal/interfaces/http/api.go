@@ -67,6 +67,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/gateway/{gatewayId}/config", a.gateway(a.published))
 	mux.HandleFunc("GET /api/gateway/{gatewayId}/config/draft", a.gateway(a.draft))
 	mux.HandleFunc("PUT /api/gateway/{gatewayId}/config/draft", a.gateway(a.save))
+	mux.HandleFunc("DELETE /api/gateway/{gatewayId}/config/draft", a.gateway(a.discardDraft))
 	mux.HandleFunc("POST /api/gateway/{gatewayId}/config/publish", a.gateway(a.publish))
 	mux.HandleFunc("GET /api/gateway/{gatewayId}/status", a.gateway(a.runtime))
 	mux.HandleFunc("GET /api/gateway/{gatewayId}/history", a.gateway(a.history))
@@ -285,6 +286,16 @@ func (a *API) save(w http.ResponseWriter, r *http.Request, s *session, id string
 		a.log(id, "config.draft.saved", s.username, v.Version, v.Changes)
 	}
 	result(w, draftView{View: v, HasDraft: true}, err)
+}
+
+func (a *API) discardDraft(w http.ResponseWriter, r *http.Request, s *session, id string) {
+	a.gatewayWrites.Lock()
+	v, deleted, err := a.repo.DiscardDraft(r.Context(), id)
+	a.gatewayWrites.Unlock()
+	if err == nil && deleted {
+		a.log(id, "config.draft.discarded", s.username, v.Version, nil)
+	}
+	result(w, draftView{View: v}, err)
 }
 
 func (a *API) publish(w http.ResponseWriter, r *http.Request, s *session, id string) {

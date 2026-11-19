@@ -38,6 +38,7 @@ function DraftEditor({
   const [revision, setRevision] = useState(0)
   const inFlight = useRef(false)
   const leaveDialog = useRef<HTMLDialogElement>(null)
+  const discardDialog = useRef<HTMLDialogElement>(null)
   const { mutateAsync, isPending: busy } = useSaveDraft(gateway)
   // Form 每次渲染都会接收 defaultValues，必须与最近一次成功提交的基线一致。
   const form = useForm({ defaultValues: { config: saved.config } })
@@ -54,6 +55,23 @@ function DraftEditor({
     if (blocker.status === 'blocked' && dialog && !dialog.open)
       dialog.showModal()
   }, [blocker.status])
+
+  const discardDraft = async () => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setNotice({ text: '', bad: false })
+    try {
+      const result = await mutateAsync({ discard: true })
+      setSaved(result)
+      form.reset({ config: result.config })
+      setRevision((value) => value + 1)
+      setNotice({ text: '草稿已撤回', bad: false })
+    } catch (error) {
+      setNotice({ text: messageFor(error), bad: true })
+    } finally {
+      inFlight.current = false
+    }
+  }
 
   const save = async (publish: boolean) => {
     if (inFlight.current || !(publish ? canPublish : dirty)) return false
@@ -159,6 +177,14 @@ function DraftEditor({
                 放弃修改
               </button>
             )}
+            {draft.hasDraft && (
+              <button
+                className="ghost"
+                onClick={() => discardDialog.current?.showModal()}
+              >
+                撤回草稿
+              </button>
+            )}
             <button
               className="secondary"
               disabled={!dirty}
@@ -185,6 +211,25 @@ function DraftEditor({
           )}
         </form.Field>
       </fieldset>
+      <dialog
+        ref={discardDialog}
+        aria-labelledby="discard-draft-title"
+        className="surface m-auto w-[min(92vw,30rem)] space-y-4 p-6 backdrop:bg-black/40"
+      >
+        <h2 id="discard-draft-title">撤回已保存的草稿？</h2>
+        <p>
+          将删除已保存的草稿{dirty && '和当前未保存的修改'}
+          ，并载入当前发布配置。
+        </p>
+        <form method="dialog" className="flex justify-end gap-2">
+          <button className="secondary" autoFocus>
+            取消
+          </button>
+          <button className="danger" onClick={() => void discardDraft()}>
+            确认撤回
+          </button>
+        </form>
+      </dialog>
       {blocker.status === 'blocked' && (
         <dialog
           ref={leaveDialog}

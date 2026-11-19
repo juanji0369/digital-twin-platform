@@ -191,6 +191,31 @@ func (r *Repository) SaveDraft(ctx context.Context, id string, c model.Configura
 	return view, tx.Commit()
 }
 
+func (r *Repository) DiscardDraft(ctx context.Context, id string) (domain.View, bool, error) {
+	r.write.Lock()
+	defer r.write.Unlock()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.View{}, false, err
+	}
+	defer tx.Rollback()
+
+	// 返回同一事务中的已发布配置，供编辑器建立新的基线。
+	view, _, err := current(ctx, tx, id)
+	if err != nil {
+		return view, false, err
+	}
+	deleted, err := tx.ExecContext(ctx, "DELETE FROM gateway_drafts WHERE gateway_id=?", id)
+	if err != nil {
+		return view, false, err
+	}
+	count, err := deleted.RowsAffected()
+	if err != nil {
+		return view, false, err
+	}
+	return view, count > 0, tx.Commit()
+}
+
 func ownership(ctx context.Context, tx *sql.Tx, id string, index domain.Index) error {
 	for device := range index.Devices {
 		if err := checkOwner(ctx, tx, id, "SELECT gateway_id FROM devices WHERE id=?", device); err != nil {

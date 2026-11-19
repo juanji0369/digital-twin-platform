@@ -9,6 +9,7 @@ import type { Configuration, ConfigView, DraftView } from '@/monitoring/api'
 type DraftCommand =
   | { config: Configuration; publish: boolean }
   | { config?: never; publish: true }
+  | { discard: true }
 
 export function draftQuery(gateway: string) {
   return queryOptions({
@@ -30,7 +31,16 @@ export function useSaveDraft(gateway: string) {
   return useMutation({
     networkMode: 'always',
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
-    mutationFn: async ({ config, publish }: DraftCommand) => {
+    mutationFn: async (command: DraftCommand) => {
+      if ('discard' in command) {
+        const draft = await api<DraftView>(path + '/draft', {
+          method: 'DELETE',
+        })
+        client.setQueryData(queryKey, draft)
+        return draft
+      }
+
+      const { config, publish } = command
       if (config) {
         const draft = await api<DraftView>(path + '/draft', {
           method: 'PUT',

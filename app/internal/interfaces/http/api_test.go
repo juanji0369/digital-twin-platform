@@ -195,6 +195,16 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	if published.Version != 1 || len(published.Config.Devices) != 1 || len(published.Config.Devices[0].Communication) != 1 {
 		t.Fatalf("rejected publish modified the active configuration: %+v", published)
 	}
+	request("DELETE", config+"/draft", "", nil, 401, nil)
+	var restored draftView
+	request("DELETE", config+"/draft", "", operator, 200, &restored)
+	if restored.HasDraft || restored.Version != 1 || restored.Config.ReportInterval != 500 || len(restored.Config.Devices) != 1 || len(restored.Config.Devices[0].Communication) != 1 {
+		t.Fatalf("draft discard did not restore the published configuration: %+v", restored)
+	}
+	readDraft("GET", "", 1, false)
+	readDraft("DELETE", "", 1, false)
+	request("POST", config+"/publish", "", operator, 409, nil)
+	readDraft("PUT", draft, 1, true)
 
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
