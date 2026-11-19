@@ -1,0 +1,221 @@
+syntax = "proto3";
+package monitoring;
+option go_package = "github.com/yuzhiyi520/digital-twin-platform/api/monitoring";
+
+service GatewayService {
+  rpc Connect(stream GatewayMessage) returns (stream AppMessage);
+}
+
+message GatewayMessage {
+  string request_id = 1;
+  uint32 code = 2; // 响应使用 gRPC 标准状态码数值，OK 为 0。
+  string message = 3; // 响应说明。
+  reserved 13, 19;
+  reserved "device_status_req";
+  oneof body {
+    ConfigReq config_req = 11;
+    CollectionReq report_req = 12;
+    HistoryResp history_resp = 15;
+    StatusResp status_resp = 16;
+    ConfigVersionResp config_version_resp = 17;
+    StatusReportReq status_report_req = 18;
+    StatusHistoryResp status_history_resp = 20;
+  }
+}
+
+message AppMessage {
+  string request_id = 1;
+  uint32 code = 2; // 响应使用 gRPC 标准状态码数值，OK 为 0。
+  string message = 3; // 响应说明。
+  oneof body {
+    ConfigResp config_resp = 11;
+    ConfigVersionReq config_version_req = 12;
+    StatusReq status_req = 13;
+    HistoryReq history_req = 14;
+    ReportResp report_resp = 15;
+    StatusHistoryReq status_history_req = 16;
+  }
+}
+
+message ConfigReq {
+  string gateway_id = 1;
+  uint64 timestamp = 2;
+  uint64 version = 3;
+}
+
+message ConfigResp {
+  uint64 timestamp = 1;
+  uint64 base_version = 2;
+  uint64 version = 3;
+  repeated string ignore = 4;
+  repeated DeviceConfig devices = 5;
+  uint32 report_interval = 6;
+}
+
+message DeviceConfig {
+  string id = 1;
+  string gateway_id = 2;
+  repeated CommunicationConfig communication = 3;
+  repeated string ignore = 4;
+}
+
+message CommunicationConfig {
+  string id = 1;
+  Protocol protocol = 2;
+  string config_json = 3;
+  repeated PropertyConfig properties = 4;
+}
+
+message PropertyConfig {
+  string id = 1;
+  optional uint32 sampling_interval = 2;
+  TransformType transform_type = 3;
+  optional bool store_history = 4;
+  string config_json = 5;
+}
+
+enum Protocol {
+  PROTOCOL_UNSPECIFIED = 0;
+  MODBUS_TCP = 1;
+  MQTT = 2;
+  OPC_UA = 3;
+  TCP = 4;
+}
+
+enum TransformType {
+  FLOAT32 = 0;
+  FLOAT64 = 1;
+}
+
+message ConfigVersionReq {
+  string gateway_id = 1;
+  uint64 timestamp = 2;
+  uint64 version = 3;
+}
+
+message ConfigVersionResp {
+  uint64 timestamp = 1;
+}
+
+message CollectionReq {
+  string gateway_id = 1;
+  string batch_id = 2;
+  uint64 timestamp = 3;
+  repeated Sample records = 4;
+}
+
+message StatusReportReq {
+  string gateway_id = 1; // 上报网关标识。
+  reserved 2, 4;
+  reserved "batch_id", "records";
+  uint64 timestamp = 3; // 完整快照生成时间。
+  uint64 version = 5; // 快照对应的生效配置版本。
+  RuntimeStatus status = 6; // 当前配置总数、非正常连接及存储状态。
+}
+
+message ConnectionIssue {
+  string device_id = 1; // 所属设备标识。
+  string communication_id = 2; // 通信配置标识。
+  reserved 3, 5;
+  reserved "code", "message";
+  uint64 timestamp = 4; // 进入当前状态的时间，Unix 毫秒。
+  string status = 6; // UNKNOWN 或连接异常语义码；正常连接不进入列表。
+}
+
+message StorageState {
+  string status = 1; // UNKNOWN、OK 或存储异常语义码。
+  uint64 timestamp = 2; // 当前状态首次确认或变化时间，Unix 毫秒。
+}
+
+message StorageStatus {
+  StorageState config_database = 1; // 配置数据库当前状态，始终提供。
+  StorageState collection_database = 2; // 业务数据库当前状态，涵盖采集历史和状态历史记录，始终提供。
+}
+
+message Sample {
+  string device_id = 1;
+  string property_id = 2;
+  uint64 timestamp = 3; // 结果到达网关的采集时间。
+  oneof result {
+    float value = 4; // 默认 float32。
+    double value_float64 = 5; // 显式标识 float64。
+    string code = 6; // 非空统一错误码，与数值互斥。
+  }
+}
+
+message ReportResp {
+  reserved 1;
+  reserved "batch_id";
+  uint64 timestamp = 2;
+}
+
+message StatusReq {
+  uint64 timestamp = 1;
+}
+
+message StatusResp {
+  string gateway_id = 1; // 被查询网关标识。
+  uint64 timestamp = 2; // 本次状态读取时间，Unix 毫秒。
+  uint64 version = 3; // 当前生效配置版本。
+  RuntimeStatus status = 4; // 当前配置总数、非正常连接及存储状态。
+}
+
+message RuntimeStatus {
+  reserved 1, 2, 3, 4, 6, 7, 10;
+  reserved "devices", "device_communications", "collection", "errors", "connection_errors";
+  uint32 device_total = 5; // 当前生效配置中的设备总数。
+  uint32 connection_total = 8; // 当前通信配置总数，含尚未连接的配置。
+  uint32 property_total = 9; // 当前生效配置中的功能总数。
+  repeated ConnectionIssue connection_issues = 11; // 当前全部 UNKNOWN 或异常连接。
+  StorageStatus storage = 12; // 配置库和业务数据库当前状态，始终提供。
+}
+
+message HistoryReq {
+  string device_id = 1;
+  repeated string property_ids = 2;
+  uint64 from = 3;
+  uint64 to = 4;
+  uint32 page_size = 5;
+  string cursor = 6;
+  uint64 timestamp = 7;
+}
+
+message HistoryResp {
+  uint64 timestamp = 1;
+  repeated HistoryRecord records = 2;
+  string next_cursor = 3;
+}
+
+message HistoryRecord {
+  string record_id = 1;
+  Sample sample = 2;
+  uint64 stored_at = 3;
+}
+
+message StatusHistoryReq {
+  uint64 from = 1; // 状态历史 occurred_at 范围，左闭右开。
+  uint64 to = 2;
+  uint32 page_size = 3;
+  string cursor = 4;
+  uint64 timestamp = 5;
+}
+
+message StatusHistoryResp {
+  uint64 timestamp = 1;
+  repeated StatusHistoryRecord records = 2;
+  string next_cursor = 3;
+}
+
+message StatusHistoryRecord {
+  string event_id = 1;
+  string gateway_id = 2; // 查询响应从网关运行配置补充。
+  string request_id = 3; // 附带属性：对应单次 StatusReportReq。
+  uint64 occurred_at = 4; // 状态快照生成时间，作为历史查询及排序依据。
+  uint64 version = 5;
+  uint64 completed_at = 6; // 附带属性：上报尝试完成时间。
+  bool success = 7; // 附带属性：上报是否确认成功，与状态健康程度独立。
+  string failure_reason = 8; // 附带属性：成功时为空，失败时提供原因。
+  repeated ConnectionIssue connection_issues = 9;
+  map<string, StorageState> storage_issues = 10; // 仅含非 OK 项，键为 configDatabase 或 collectionDatabase。
+  uint64 stored_at = 11;
+}

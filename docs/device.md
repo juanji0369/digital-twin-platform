@@ -23,7 +23,7 @@
 | storeHistory | 是否保存采集历史，布尔值，默认 true |
 | config | 协议专属的读取、解码及质量规则 |
 
-`communication`、`properties` 为数组，发布配置中的每个通信配置必须至少包含一个功能。删除或迁移最后一个功能时，应同时移除对应通信配置；保留空通信配置的发布请求由 App 直接拒绝。前端校验用于提示，App 发布校验保证配置完整性，Gateway 按已发布配置解析和应用。
+`communication`、`properties` 为数组。发布配置中的每台设备至少包含一个通信配置，每个通信配置至少包含一个功能。删除或迁移最后一个功能时应移除空通信配置，移除最后一个通信配置时应补充连接或移除设备。前端校验用于提示，App 发布校验保证配置完整性，Gateway 按已发布配置解析和应用。
 协议枚举为 `MODBUS_TCP、MQTT、OPC_UA、TCP`，App 按对应协议规则校验连接及功能参数。
 
 ```json
@@ -61,7 +61,7 @@
 | 字段位置 | 参数 | 规则 |
 | --- | --- | --- |
 | 通信 `config` | `host、port、timeout` | 均必填；timeout 为正数，连接及响应分别计时 |
-| 通信 `config` | `idleTimeout` | 正数毫秒，默认 30000，映射到库的 IdleTimeout，空闲达到该时长时关闭连接 |
+| 通信 `config` | `idleTimeout` | 正数毫秒，默认 30000，由驱动传输适配器使用，空闲达到该时长时关闭连接 |
 | 功能 `config` | `slaveId、functionCode、address、dataType、byteOrder` | 均必填，定义读取与解码 |
 | 功能 `config` | `validRange` | 可选，转换后数值的有效范围 |
 
@@ -105,7 +105,7 @@ MQTT 库提供完整消息，驱动按功能规则提取数值，再执行精度
 | --- | --- | --- |
 | 通信 config | endpoint | 非空字符串，服务器地址 |
 | 通信 config | auth | 认证对象，选择匿名、用户名密码或证书认证，提供所选方式需要的凭据 |
-| 通信 config | securityMode、securityPolicy | 字符串，选择服务器支持的安全模式和策略；签名或加密方式提供客户端证书与私钥 |
+| 通信 config | securityMode、securityPolicy | 字符串，选择服务器支持的安全模式和策略；签名或加密方式通过 `certificate`、`key` 提供客户端证书与 RSA 私钥，可通过 `tls.ca` 指定匹配的服务端证书 |
 | 通信 config | timeout、sessionTimeout | 正数毫秒，分别用于连接及请求超时、请求的会话超时 |
 | 功能 config | nodeId | 非空字符串，目标节点标识 |
 | 功能 config | mode | poll 或 subscribe，分别为轮询和订阅 |

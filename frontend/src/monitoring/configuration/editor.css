@@ -1,0 +1,36 @@
+@reference 'tailwindcss';
+
+@layer components {
+  .editor-grid {
+    @apply grid items-start gap-4 lg:grid-cols-[minmax(220px,1fr)_minmax(0,3fr)];
+  }
+  .tree,
+  .edit-panel {
+    @apply min-w-0 space-y-4 p-4;
+  }
+  .tree > header,
+  .edit-panel > header {
+    @apply flex flex-wrap items-start justify-between gap-2;
+  }
+  .tree-device button {
+    @apply flex w-full items-center gap-2 rounded-md p-2 text-left text-sm hover:bg-slate-100;
+    overflow-wrap: anywhere;
+  }
+  .tree-device button.chosen {
+    color: var(--accent);
+    background: #eaf0fb;
+  }
+  .tree-channel {
+    @apply ml-3;
+  }
+  .tree-channel small {
+    @apply ml-auto;
+    color: var(--muted);
+  }
+  .tree-channel .tree-point {
+    @apply pl-5;
+  }
+  .edit-panel .check {
+    @apply flex items-center gap-2;
+  }
+}

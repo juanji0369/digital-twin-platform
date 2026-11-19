@@ -8,6 +8,7 @@
 ```protobuf
 syntax = "proto3";
 package monitoring;
+option go_package = "github.com/yuzhiyi520/digital-twin-platform/api/monitoring";
 
 service GatewayService {
   rpc Connect(stream GatewayMessage) returns (stream AppMessage);
@@ -227,6 +228,9 @@ message StatusHistoryRecord {
   uint64 stored_at = 11;
 }
 ```
+
+`go_package` 告诉 Go 代码生成器消息类型和 gRPC stub 所属的 Go 包。这里对应 App 与 Gateway 共用的 `api/monitoring` 包。生成脚本使用 `paths=source_relative`，因此生成文件与 `.proto` 同目录。Protobuf 的 `package monitoring` 定义协议命名空间，并用于构成 gRPC 服务全名。 [Protobuf Go 代码生成说明](https://protobuf.dev/reference/go/go-generated/#packages)
+
 
 ## 字段约束
 

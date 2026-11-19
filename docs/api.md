@@ -1,7 +1,7 @@
 # App 前端接口
 
 本文定义前端调用的 App HTTP 接口及 WebSocket 消息。请求和响应使用 JSON，时间为 Unix 毫秒，业务字段使用 camelCase。
-接口使用平台身份认证，并检查目标网关及数据的访问权限。网关通信使用 gRPC 双向流。
+HTTP 与 WebSocket 接口使用 App 登录会话认证。网关通信使用 gRPC 双向流。
 
 ## 通用结果
 
@@ -17,16 +17,40 @@ type ApiResult<T> =
 
 | code | 含义 |
 | --- | --- |
-| 200 | 查询、草稿保存或发布提交成功 |
+| 200 | 操作或查询成功 |
 | 400 | 字段、参数或配置非法 |
 | 401 | 未认证 |
-| 403 | 无目标访问权限 |
+| 403 | 请求来源不受信任 |
 | 404 | 网关或查询目标不存在 |
 | 409 | 当前状态不支持操作 |
 | 429 | 处理资源不足 |
 | 500 | 平台处理或存储失败 |
 | 503 | 目标网关离线或服务暂不可用 |
 | 504 | 等待网关结果超时 |
+
+## 登录会话
+
+| 方法与路径 | 请求 | 成功响应 data |
+| --- | --- | --- |
+| POST `/api/session/login` | `username`、`password` | `{ username }` |
+| GET `/api/session` | 会话 Cookie | `{ username }` |
+| POST `/api/session/logout` | 会话 Cookie | 空对象 |
+
+App 使用 SQLite 中的预设账号验证登录。浏览器会话保存在服务端，使用 `HttpOnly`、`Secure`、`SameSite=Strict` Cookie，默认有效期 8 小时。退出或会话过期后，关联的 WebSocket 结束。
+
+## 网关管理
+
+| 方法与路径 | 请求 | 成功响应 data |
+| --- | --- | --- |
+| GET `/api/gateways` | 会话 Cookie | 全部网关的 `{ gatewayId, name, status }` 数组，status 为 StatusView |
+| POST `/api/gateways` | `{ gatewayId, name }` | `{ gatewayId, name, token }` |
+| PATCH `/api/gateways/{gatewayId}` | `{ name }` | `{ gatewayId, name }` |
+| POST `/api/gateways/{gatewayId}/token` | 无 | `{ gatewayId, token }` |
+| DELETE `/api/gateways/{gatewayId}` | 无 | 空对象 |
+
+这些接口使用相同的登录会话权限。创建时 gatewayId 以字母或数字开头，最多 64 字符，允许字母、数字、下划线和连字符，重复返回 409。名称去除首尾空白后限 1 至 100 字符。
+
+创建后网关处于待连接、版本 0。Token 仅在创建和轮换响应中提供，App 保存摘要。轮换使旧凭据失效并断开当前 gRPC 流，Gateway 使用新 Token 重新接入。删除移除登记和 App 配置，使旧凭据失效并断开当前 gRPC 流。删除不存在的网关返回 404。各管理操作均记录审计事件。
 
 ## 配置接口
 
@@ -39,15 +63,15 @@ type ApiResult<T> =
 | POST `/publish` | 无；提交当前已保存草稿 | PublishedView |
 | GET 空路径 | 无 | PublishedView |
 
-无独立草稿时，GET /draft 返回当前已发布配置。PUT 保存当前网关的完整草稿，devices、communication、properties 数组表示完整集合，不是增量；遗漏的对象从草稿中移除。配置编辑及按钮流程见[前端设计](./frontend.md#配置编辑)。
+无已保存草稿时，GET /draft 返回当前配置和 `hasDraft: false`，POST /publish 返回 409。PUT 保存当前网关的完整草稿，devices、communication、properties 数组表示完整集合，不是增量；遗漏的对象从草稿中移除。配置编辑及按钮流程见[前端设计](./frontend.md#配置编辑)。
 发布时比较完整草稿与已发布配置；发布成功后保留对应草稿内容，失败时保留草稿供修改。
-App 发布时校验通信配置至少包含一个功能；存在空 properties 的通信配置时返回 400，保持已发布版本不变。删除或迁移最后一个功能时须同时移除空通信配置，Gateway 直接应用 App 已校验的配置。
+App 发布时要求每台设备至少有一个通信配置，每个通信配置至少有一个功能。设备的 communication 或通信配置的 properties 为空时返回 400，保持已发布版本不变。网关可以发布空设备列表，草稿可以保存未配完的设备。Gateway 直接应用 App 已校验的配置。
 发布结果表示配置已提交，网关离线仍可发布；版本通知及等待由 App 配置发布流程处理。
 
 | 结构 | 字段 |
 | --- | --- |
 | GatewayConfiguration | gatewayId：字符串；reportInterval：正整数，默认 1000；devices：完整设备配置数组 |
-| DraftView | version：当前发布版本；config：GatewayConfiguration |
+| DraftView | version：当前发布版本；config：GatewayConfiguration；hasDraft：是否有已保存的草稿 |
 | PublishedView | version：发布版本；config：GatewayConfiguration |
 
 设备、通信和功能字段遵循设备模型。HTTP 配置包含 remark、unit 等展示字段；生效版本由 App 管理。
@@ -97,7 +121,7 @@ sample 包含 deviceId、propertyId、timestamp、value、transformType 及 code
 
 `GET /api/gateway/{gatewayId}/status-history`
 
-App 校验访问权限后，通过当前网关流代理 StatusHistoryReq，查询 Gateway 本地已入库的状态变动历史。状态内容是查询主体，上报成功或失败仅为附带属性。
+App 验证登录会话后，通过当前网关流代理 StatusHistoryReq，查询 Gateway 本地已入库的状态变动历史。状态内容是查询主体，上报成功或失败仅为附带属性。
 
 | 查询参数 | 规则 |
 | --- | --- |
@@ -127,11 +151,11 @@ EventRecord 按持久化事件结构输出 camelCase 字段；无关联对象时
 
 ## WebSocket 实时订阅
 
-连接入口为同源 `/api/ws`，HTTPS 页面使用 wss。连接复用平台登录凭证，App 校验连接身份及每次订阅的网关访问权限。WebSocket 提供当前状态、最新读数及配置变化通知；配置保存、发布和历史查询使用上述 HTTP 接口。
+连接入口为同源 `/api/ws`，HTTPS 页面使用 wss。连接复用平台登录凭证，App 校验连接会话及订阅网关是否存在。WebSocket 提供当前状态、最新读数及配置变化通知；配置保存、发布和历史查询使用上述 HTTP 接口。
 
 ### 订阅与取消
 
-客户端连接成功后发送订阅请求，每个订阅对应一个网关，subscriptionId 在当前连接内唯一：
+客户端连接成功后发送订阅请求，每个订阅对应一个网关，subscriptionId 和 gatewayId 在当前连接内各自唯一：
 
 ```json
 {"type":"subscribe","subscriptionId":"sub_001","gatewayId":"gateway_001"}

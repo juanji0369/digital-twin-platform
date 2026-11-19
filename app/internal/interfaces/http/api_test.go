@@ -1,0 +1,261 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/accounts"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
+	ctx := t.Context()
+	view := monitoring.New("g", domain.View{})
+	views := map[string]*monitoring.Gateway{"g": view}
+	rpc := connectivity.New(nil, nil, views, map[string]string{"g": "token"}, 80*time.Millisecond, 50*time.Millisecond)
+	listener := bufconn.Listen(1 << 20)
+	server := grpc.NewServer()
+	pb.RegisterGatewayServiceServer(server, rpc)
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	conn, err := grpc.NewClient("passthrough:///bufconn", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	client := pb.NewGatewayServiceClient(conn)
+	open := func() (pb.GatewayService_ConnectClient, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "token"))
+		s, err := client.Connect(ctx)
+		if err == nil {
+			_, err = s.Header()
+		}
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		return s, cancel
+	}
+	statusAs := func(want string) {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			if view.Status().Connection == want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("connection is %s, expected %s", view.Status().Connection, want)
+	}
+	mux := http.NewServeMux()
+	New(nil, nil, rpc, nil, testAccounts(t)).Register(mux)
+	login := httptest.NewRecorder()
+	mux.ServeHTTP(login, httptest.NewRequest("POST", "https://example/api/session/login", strings.NewReader(`{"username":"operator","password":"test-password"}`)))
+	if login.Code != 200 || len(login.Result().Cookies()) != 1 {
+		t.Fatalf("login %d", login.Code)
+	}
+	query := func(want int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "https://example/api/gateway/g/history?deviceId=device&from=1&to=2&pageSize=1", nil)
+		r.AddCookie(login.Result().Cookies()[0])
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("history status %d, expected %d: %s", w.Code, want, w.Body.String())
+		}
+	}
+	query(503)
+	old, stopOld := open()
+	defer stopOld()
+	statusAs("online")
+	active, stopActive := open()
+	defer stopActive()
+	if _, err = old.Recv(); err == nil {
+		t.Fatal("replacement must close the old session")
+	}
+	stopOld()
+	statusAs("online")
+	observed := make(chan *pb.AppMessage, 1)
+	go func() { m, _ := active.Recv(); observed <- m }()
+	query(504)
+	select {
+	case m := <-observed:
+		if m.GetHistoryReq().GetDeviceId() != "device" || m.GetRequestId() == "" {
+			t.Fatalf("missing history request: %v", m)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("active stream did not receive history request")
+	}
+	stopActive()
+	statusAs("offline")
+	query(503)
+}
+
+func TestGatewayManagementAndDraftState(t *testing.T) {
+	dir := t.TempDir()
+	repo, err := conf.Open(filepath.Join(dir, "app.sqlite"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	events, err := records.Open(filepath.Join(dir, "events.duckdb"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Close()
+	rpc := connectivity.New(repo, events, map[string]*monitoring.Gateway{}, nil, time.Second, time.Second)
+	publishing := application.New(repo, func(id string, v domain.View, _ bool) { rpc.View(id).SetConfig(v) })
+	mux := http.NewServeMux()
+	New(repo, publishing, rpc, events, testAccounts(t)).Register(mux)
+	request := func(method, path, body string, cookie *http.Cookie, want int, data any) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "https://example/api"+path, strings.NewReader(body))
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s = %d, want %d: %s", method, path, w.Code, want, w.Body)
+		}
+		if data != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), &struct{ Data any }{Data: data}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return w
+	}
+	request("POST", "/gateways", `{"gatewayId":"g1","name":"一号"}`, nil, 401, nil)
+	request("POST", "/session/login", `{"username":"operator","password":"wrong-password"}`, nil, 401, nil)
+	operator := request("POST", "/session/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
+	var created, rotated map[string]string
+	request("POST", "/gateways", `{"gatewayId":"g1","name":"一号"}`, operator, 200, &created)
+	request("POST", "/gateways", `{"gatewayId":"g1","name":"重复"}`, operator, 409, nil)
+	request("POST", "/gateways", `{"gatewayId":"g2","name":"二号"}`, operator, 200, nil)
+	request("PATCH", "/gateways/g1", `{"name":"一号机组"}`, operator, 200, nil)
+	request("POST", "/gateways/g1/token", "", nil, 401, nil)
+	request("POST", "/gateways/g1/token", "", operator, 200, &rotated)
+	if len(created["token"]) != 64 || len(rotated["token"]) != 64 || created["token"] == rotated["token"] {
+		t.Fatal("invalid token rotation")
+	}
+	registered, err := repo.Registrations(t.Context())
+	wantDigest := sha256.Sum256([]byte(rotated["token"]))
+	if err != nil || len(registered) != 2 || !bytes.Equal(registered[0].Digest, wantDigest[:]) {
+		t.Fatalf("unexpected durable registration: %v", err)
+	}
+	var list []gatewayInfo
+	request("GET", "/gateways", "", operator, 200, &list)
+	if len(list) != 2 || list[0].ID != "g1" || list[0].Name != "一号机组" || list[0].Status.Connection != "unknown" {
+		t.Fatalf("unexpected visible gateways: %+v", list)
+	}
+
+	config := "/gateway/g1/config"
+	readDraft := func(method, body string, version float64, hasDraft bool) {
+		t.Helper()
+		var draft map[string]any
+		request(method, config+"/draft", body, operator, 200, &draft)
+		if len(draft) != 3 || draft["config"] == nil || draft["version"] != version || draft["hasDraft"] != hasDraft {
+			t.Fatalf("unexpected draft response: %+v", draft)
+		}
+	}
+	readDraft("GET", "", 0, false)
+	request("POST", config+"/publish", "", operator, 409, nil)
+	draft := `{"gatewayId":"g1","reportInterval":500,"devices":[{"id":"d1","gatewayId":"g1","communication":[{"id":"c1","protocol":"TCP","config":{"listenHost":"127.0.0.1","deviceIp":"127.0.0.1","listenPort":9101,"framing":{"mode":"fixedLength","frameLength":4,"maxFrameLength":5}},"properties":[{"id":"p1","config":{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}}]}]}]}`
+	readDraft("PUT", draft, 0, true)
+	request("POST", config+"/publish", "", operator, 200, nil)
+	readDraft("GET", "", 1, true)
+	readDraft("PUT", `{"gatewayId":"g1","reportInterval":1000,"devices":[{"id":"d1","gatewayId":"g1","communication":[]}]}`, 1, true)
+	rejected := request("POST", config+"/publish", "", operator, 400, nil)
+	if !strings.Contains(rejected.Body.String(), "至少需要一个通信配置") {
+		t.Fatalf("unexpected publish error: %s", rejected.Body)
+	}
+	var published domain.View
+	request("GET", config, "", operator, 200, &published)
+	if published.Version != 1 || len(published.Config.Devices) != 1 || len(published.Config.Devices[0].Communication) != 1 {
+		t.Fatalf("rejected publish modified the active configuration: %+v", published)
+	}
+
+	listener := bufconn.Listen(1 << 20)
+	server := grpc.NewServer()
+	pb.RegisterGatewayServiceServer(server, rpc)
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+	conn, err := grpc.NewClient("passthrough:///bufconn", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client := pb.NewGatewayServiceClient(conn)
+	connect := func(token string) pb.GatewayService_ConnectClient {
+		t.Helper()
+		stream, err := client.Connect(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g1", "gateway-token", token))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stream
+	}
+	active := connect(rotated["token"])
+	if err := active.Send(&pb.GatewayMessage{RequestId: "config", Body: &pb.GatewayMessage_ConfigReq{
+		ConfigReq: &pb.ConfigReq{GatewayId: "g1"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := active.Recv(); err != nil || msg.GetConfigResp().GetVersion() != 1 {
+		t.Fatalf("expected an active gateway at version 1: %v, %v", msg, err)
+	}
+
+	request("DELETE", "/gateways/g1", "", nil, 401, nil)
+	request("DELETE", "/gateways/g1", "", operator, 200, nil)
+	request("DELETE", "/gateways/g1", "", operator, 404, nil)
+	request("GET", config+"/draft", "", operator, 404, nil)
+	request("GET", "/gateways", "", operator, 200, &list)
+	if len(list) != 1 || list[0].ID != "g2" || rpc.View("g1") != nil {
+		t.Fatalf("unexpected gateways after deletion: %+v", list)
+	}
+	if _, err := active.Recv(); err == nil || status.Code(err) == codes.DeadlineExceeded {
+		t.Fatalf("deletion must close the active stream: %v", err)
+	}
+	request("POST", "/gateways", `{"gatewayId":"g1","name":"重新登记"}`, operator, 200, nil)
+	if _, err := connect(rotated["token"]).Recv(); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("deleted token must be rejected after registration: %v", err)
+	}
+	v, _, err := repo.Current(t.Context(), "g1")
+	if err != nil || v.Version != 0 || v.Config.ReportInterval != 1000 || len(v.Config.Devices) != 0 {
+		t.Fatalf("expected fresh configuration after registration: %+v, %v", v, err)
+	}
+	readDraft("GET", "", 0, false)
+}
+
+func testAccounts(t *testing.T) *accounts.Store {
+	t.Helper()
+	users, err := accounts.Open(t.Context(), filepath.Join(t.TempDir(), "accounts.sqlite"), "test-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = users.Close() })
+	return users
+}

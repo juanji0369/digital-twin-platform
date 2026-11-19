@@ -1,0 +1,57 @@
+package drivers
+
+import (
+	"testing"
+
+	"github.com/gopcua/opcua/ua"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+)
+
+func TestTCPFrameSplitsAndLimits(t *testing.T) {
+	delimiter := []byte("\r\n")
+	f := model.Framing{Mode: "delimiter", MaxFrameLength: 3}
+	tests := []struct {
+		raw             string
+		length, consume int
+		tooLarge        bool
+	}{
+		{"123\r", 0, 0, false},
+		{"123\r\n456\r\n", 3, 5, false},
+		{"1234", 0, 0, true},
+		{"1234\r\n", 4, 6, true},
+		{"12\r3", 0, 0, true},
+		{"\r\n", 0, 2, false},
+	}
+	for _, v := range tests {
+		l, n, large := frame([]byte(v.raw), f, delimiter)
+		if l != v.length || n != v.consume || large != v.tooLarge {
+			t.Errorf("%q: got %d/%d/%t", v.raw, l, n, large)
+		}
+	}
+	fixed := model.Framing{Mode: "fixedLength", FrameLength: 2, MaxFrameLength: 2}
+	for _, input := range []string{"", "1", "1234"} {
+		_, n, large := frame([]byte(input), fixed, nil)
+		if large || n != min(len(input)/2, 1)*2 {
+			t.Errorf("fixed %q: consumed %d", input, n)
+		}
+	}
+}
+
+func TestConversionPreservesZeroAndQuality(t *testing.T) {
+	value, code := decode([]byte{0x56, 0x78, 0x12, 0x34}, "uint32", "CDAB")
+	if code != "" || value != 305419896 {
+		t.Fatalf("word order %v %q", value, code)
+	}
+	value, code = jsonField([]byte(`{"values":[{"n":0},{"n":12}]}`), "$.values[0].n")
+	p := Point{Device: "d", Property: model.Property{ID: "p"}}
+	result := p.Result(model.Now(), value, code)
+	if result.Sample.Value == nil || *result.Sample.Value != 0 || !result.Store {
+		t.Fatalf("zero result %+v", result)
+	}
+	if _, code = jsonField([]byte(`[1,2]`), "$[*]"); code != "DECODE_ERROR" {
+		t.Fatalf("ambiguous JSON result %q", code)
+	}
+	if _, code = opcValue(&ua.DataValue{Status: ua.StatusUncertain, Value: ua.MustVariant(float64(1))}); code != "PROTOCOL_QUALITY_BAD" {
+		t.Fatalf("invalid quality %q", code)
+	}
+}

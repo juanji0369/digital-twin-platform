@@ -1,0 +1,179 @@
+package bootstrap
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/accounts"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
+	httpapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/http"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
+)
+
+func Run(ctx context.Context) error {
+	data, err := filepath.Abs(settings.Env("APP_DATA_PATH", "./data/app"))
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(data, 0700); err != nil {
+		return err
+	}
+	certPath, keyPath := os.Getenv("APP_TLS_CERT"), os.Getenv("APP_TLS_KEY")
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return fmt.Errorf("读取 App TLS 证书：%w", err)
+	}
+	tlsConfig := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	timeout, err := settings.Millis("APP_REQUEST_TIMEOUT_MS", 3000)
+	if err != nil {
+		return err
+	}
+	retry, err := settings.Millis("APP_NOTICE_RETRY_MS", 1000)
+	if err != nil {
+		return err
+	}
+	keepaliveEvery, err := settings.Millis("APP_KEEPALIVE_MS", 30000)
+	if err != nil {
+		return err
+	}
+	archiveAge, err := settings.Millis("APP_ARCHIVE_AGE_MS", 3600000)
+	if err != nil {
+		return err
+	}
+	archiveEvery, err := settings.Millis("APP_ARCHIVE_INTERVAL_MS", 60000)
+	if err != nil {
+		return err
+	}
+	days, err := settings.Number("APP_EVENT_RETENTION_DAYS", 30)
+	if err != nil || days > 36500 {
+		return fmt.Errorf("APP_EVENT_RETENTION_DAYS 需要 1 至 36500")
+	}
+	static := settings.Env("APP_WEB_PATH", "./frontend/dist")
+	if _, err = os.Stat(filepath.Join(static, "index.html")); err != nil {
+		return fmt.Errorf("读取 Web 构建：%w", err)
+	}
+	repo, err := conf.Open(filepath.Join(data, "configuration.sqlite"), nil)
+	if err != nil {
+		return err
+	}
+	defer repo.Close()
+	events, err := records.Open(filepath.Join(data, "events.duckdb"), map[records.Table]records.Policy{records.Events: {Retention: time.Duration(days) * 24 * time.Hour}})
+	if err != nil {
+		return err
+	}
+	defer events.Close()
+	users, err := accounts.Open(ctx, filepath.Join(data, "accounts.sqlite"), os.Getenv("APP_PRESET_PASSWORD"))
+	if err != nil {
+		return err
+	}
+	defer users.Close()
+	registry, err := repo.Registrations(ctx)
+	if err != nil {
+		return err
+	}
+	rpc := connectivity.New(repo, events, map[string]*monitoring.Gateway{}, nil, timeout, retry)
+	for _, item := range registry {
+		v, _, e := repo.Current(ctx, item.ID)
+		if e != nil {
+			return e
+		}
+		rpc.Register(item.ID, monitoring.New(item.ID, v), [sha256.Size]byte(item.Digest))
+	}
+	publishing := application.New(repo, func(g string, v domain.View, version bool) {
+		rpc.View(g).SetConfig(v)
+		if version {
+			rpc.Notify(g, v.Version)
+		}
+	})
+	mux := http.NewServeMux()
+	httpapi.New(repo, publishing, rpc, events, users).Register(mux)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"code":404,"message":"接口不存在"}`, 404)
+	})
+	assets := http.FileServer(http.Dir(static))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// 文件路由由浏览器解析，静态资源仍由文件服务器处理缺失和缓存。
+		path := strings.TrimSuffix(r.URL.Path, "/")
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (path == "/dashboard" || path == "/login" || path == "/management" || strings.HasPrefix(path, "/management/")) {
+			http.ServeFile(w, r, filepath.Join(static, "index.html"))
+			return
+		}
+		assets.ServeHTTP(w, r)
+	})
+	httpAddress := settings.Env("APP_HTTP_ADDR", "127.0.0.1:8443")
+	rpcAddress := settings.Env("APP_GRPC_ADDR", "127.0.0.1:9443")
+	webListener, err := net.Listen("tcp", httpAddress)
+	if err != nil {
+		return err
+	}
+	defer webListener.Close()
+	rpcListener, err := net.Listen("tcp", rpcAddress)
+	if err != nil {
+		return err
+	}
+	defer rpcListener.Close()
+	rpcServer := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig.Clone())),
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: keepaliveEvery, Timeout: 10 * time.Second}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second}),
+		grpc.MaxRecvMsgSize(32<<20), grpc.MaxSendMsgSize(32<<20))
+	pb.RegisterGatewayServiceServer(rpcServer, rpc)
+	web := &http.Server{Handler: mux, TLSConfig: tlsConfig.Clone(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
+	errs := make(chan error, 2)
+	go func() { errs <- rpcServer.Serve(rpcListener) }()
+	go func() { errs <- web.ServeTLS(webListener, "", "") }()
+	slog.Info("App 已启动", "https", webListener.Addr(), "grpc", rpcListener.Addr())
+	maintenance, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(archiveEvery)
+		defer ticker.Stop()
+		for {
+			if err := events.Maintain(maintenance, uint64(time.Now().Add(-archiveAge).UnixMilli())); err != nil && maintenance.Err() == nil {
+				slog.Error("App 事件归档失败", "error", err)
+			}
+			select {
+			case <-maintenance.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	select {
+	case <-ctx.Done():
+	case err = <-errs:
+	}
+	stop()
+	<-done
+	rpcServer.Stop()
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if e := web.Shutdown(shutdown); e != nil {
+		_ = web.Close()
+	}
+	if errors.Is(err, http.ErrServerClosed) || errors.Is(err, grpc.ErrServerStopped) {
+		return nil
+	}
+	return err
+}

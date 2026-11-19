@@ -1,7 +1,110 @@
-# digital-twin-platform
+# 工业设备监控平台
 
-## 设计文档
+App 管理网关、配置发布和审计。Gateway 独立运行，通过 TCP、Modbus TCP、MQTT 和 OPC UA 采集数据并在本地保存历史，通过 TLS gRPC 双向流连接 App。Frontend 提供监控大屏和网关管理。
 
-设计文档入口：[文档目录](docs/README.md)。各文档分别说明 React 前端、App、Gateway、设备模型、通信协议、持久化结构和平台内存状态。
+## 环境
 
-以上文档描述待实现的设计契约，不代表当前已具备对应业务功能。
+| 项目 | 所需环境 |
+| --- | --- |
+| App | Go 1.27.3，启用 CGO，C 编译器，读写数据目录的权限，TLS 证书和私钥 |
+| Gateway | Go 1.27.3，启用 CGO，C 编译器，读写数据目录的权限，可访问 App gRPC 及设备网络 |
+| Frontend | Bun 1.3.14 |
+
+macOS 可用 Xcode Command Line Tools 提供编译器。以下命令从仓库根目录运行，示例使用 `127.0.0.1`。
+
+## 准备 TLS 证书
+
+App 的 HTTPS 和 gRPC 使用同一套服务端证书。证书的 SAN 需包含浏览器和 Gateway 实际连接的域名或 IP。
+
+### 本机或独立内网
+
+使用 OpenSSL 3 或更新版本创建私有 CA 并签发 App 证书。
+
+```sh
+mkdir -p data/tls
+./scripts/generate-tls.sh init-ca data/tls/ca
+./scripts/generate-tls.sh issue data/tls/ca data/tls/app IP:127.0.0.1 DNS:localhost
+```
+
+App 使用 `data/tls/app/app.pem` 和 `data/tls/app/app.key`。将 `data/tls/ca/ca.pem` 导入浏览器的信任库，并交给 Gateway 作为 `APP_CA_CERT`。在 macOS 可用「钥匙串访问」导入并信任这张根 CA。CA 私钥 `ca.key` 留在签发端，App 和 Gateway 都只需要各自的证书材料。
+
+服务器域名或 IP 变化时，用同一个 CA 为新 SAN 签发证书。脚本要求新的输出目录，便于验证新证书后切换 App 的证书路径。私有 CA 有效期为十年，脚本签发的服务端证书有效期为一年。
+
+### 企业 CA 或公共 CA
+
+- **企业 CA**：运行 `./scripts/generate-tls.sh csr data/tls/request DNS:monitor.example.com`。将生成的 `app.csr` 提交给企业 PKI，索取服务器证书、所需中间证书及可信根证书。App 使用服务器证书在前、中间证书在后的 PEM 链，以及生成的 `app.key`。通过企业信任库部署可信根，或把根证书 PEM 提供给 Gateway 的 `APP_CA_CERT`。
+- **公共 CA**：使用具备域名控制权的证书服务，例如用 Certbot 通过 ACME 申请 Let's Encrypt 证书。App 使用签发结果的完整证书链和对应私钥。Gateway 和浏览器信任该 CA 的证书链时使用系统信任库即可。 [Let's Encrypt 申请指南](https://letsencrypt.org/getting-started/)
+
+## 1. 构建 Frontend
+
+```sh
+cd frontend
+bun install --frozen-lockfile
+bun run build
+```
+
+构建输出位于 `frontend/dist`。App 通过 HTTPS 提供页面与 API。前端开发服务、代理与类型检查见 [Frontend 启动说明](frontend/README.md)。
+
+## 2. 启动 App
+
+App 首次启动时在 `APP_DATA_PATH/accounts.sqlite` 写入预设账号 `operator`，所有登录账号使用同一权限。首次运行前，在 Bash 或 Zsh 输入该账号的初始密码。
+
+```sh
+read -r -s APP_PRESET_PASSWORD
+export APP_PRESET_PASSWORD
+CGO_ENABLED=1 APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tls/app/app.key" \
+  go run ./app/cmd/app
+```
+
+输入密码后按回车。SQLite 保存带随机盐的密码哈希。后续启动直接使用数据库中的凭据，可省略 `APP_PRESET_PASSWORD`。
+
+| 环境变量 | 默认值 |
+| --- | --- |
+| `APP_TLS_CERT`、`APP_TLS_KEY` | 必填，PEM 证书链与私钥 |
+| `APP_PRESET_PASSWORD` | 首次初始化时必填，长度 12 至 1024 字节 |
+| `APP_DATA_PATH` | `./data/app` |
+| `APP_WEB_PATH` | `./frontend/dist` |
+| `APP_HTTP_ADDR` | `127.0.0.1:8443` |
+| `APP_GRPC_ADDR` | `127.0.0.1:9443` |
+
+打开 <https://127.0.0.1:8443/management/gateways>，以 `operator` 登录并创建网关。保存界面显示的接入凭据。
+
+## 3. 启动 Gateway
+
+使用管理端创建的 ID 和 Token。将 `APP_CA_CERT` 指向 App 证书的可信根 CA。如果证书链由系统信任的 CA 签发，可以省略该变量。
+
+```sh
+export GATEWAY_ID=gateway_001
+read -r -s GATEWAY_TOKEN
+export GATEWAY_TOKEN
+CGO_ENABLED=1 APP_GRPC_ADDR=127.0.0.1:9443 APP_CA_CERT="$PWD/data/tls/ca/ca.pem" \
+  go run ./gateway/cmd/gateway
+```
+
+`read` 等待输入网关 Token，输入后按回车。多个 Gateway 实例需要各自的数据库路径和本机状态端口。
+
+在管理端删除网关会清除该网关在 App 中的配置和接入凭据。重新登记相同 ID 后，使用新 Token 和新的 `SQLITE_PATH` 启动 Gateway，避免沿用上一次登记的配置版本。
+
+| 环境变量 | 默认值 |
+| --- | --- |
+| `GATEWAY_ID`、`GATEWAY_TOKEN`、`APP_GRPC_ADDR` | 必填 |
+| `APP_CA_CERT` | 系统信任根 |
+| `SQLITE_PATH` | `./data/gateway/configuration.sqlite` |
+| `BUSINESS_DATA_PATH` | `./data/gateway/business` |
+| `GATEWAY_STATUS_ADDR` | `127.0.0.1:9080` |
+
+在管理端配置设备、通信参数和采集项，保存并发布。Gateway 连接后获取配置并采集。访问 <https://127.0.0.1:8443/dashboard> 查看网关的总体状态和实时读数。
+
+## 开发检查与协议生成
+
+```sh
+go test ./api/... ./app/... ./gateway/... ./internal/...
+(cd frontend && bun run lint && bun run typecheck && bun run build)
+```
+
+[设计文档](docs/README.md)包含 API、配置与存储规则。双向流定义见 [monitoring.proto](api/monitoring/monitoring.proto)。生成工具需要 protoc 32.1、protoc-gen-go 1.36.9 和 protoc-gen-go-grpc 1.5.1。
+
+```sh
+./scripts/generate-proto.sh
+./scripts/generate-proto.sh --check
+```

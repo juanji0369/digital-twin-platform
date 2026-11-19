@@ -1,0 +1,226 @@
+package monitoring
+
+import (
+	"sort"
+	"sync"
+
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+)
+
+type StatusView struct {
+	GatewayID   string          `json:"gatewayId"`
+	Connection  string          `json:"connection"`
+	Version     uint64          `json:"version"`
+	Runtime     *model.Snapshot `json:"runtime"`
+	DeviceTotal int             `json:"deviceTotal"`
+}
+
+type Latest struct {
+	model.Sample
+	ReportedAt uint64 `json:"reportedAt"`
+}
+type Update struct {
+	Type string
+	Data any
+}
+type SnapshotView struct {
+	Status  StatusView `json:"status"`
+	Records []Latest   `json:"records"`
+}
+
+// Subscription 将连续变化按对象合并。快照及注册在同一同步边界内完成。
+type Subscription struct {
+	mu      sync.Mutex
+	ready   chan struct{}
+	closed  bool
+	pending map[string]Update
+	records map[model.Key]Latest
+	order   []string
+}
+
+func (s *Subscription) Ready() <-chan struct{} { return s.ready }
+
+func (s *Subscription) Drain() ([]Update, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	updates := make([]Update, 0, len(s.order))
+	for _, key := range s.order {
+		if key == "recordsChanged" {
+			items := make([]Latest, 0, len(s.records))
+			for _, r := range s.records {
+				items = append(items, r)
+			}
+			updates = append(updates, Update{key, map[string]any{"records": items}})
+		} else {
+			updates = append(updates, s.pending[key])
+		}
+	}
+	clear(s.records)
+	clear(s.pending)
+	s.order = s.order[:0]
+	return updates, s.closed
+}
+
+func (s *Subscription) add(u Update) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	if _, ok := s.pending[u.Type]; !ok {
+		s.order = append(s.order, u.Type)
+	}
+	s.pending[u.Type] = u
+	if u.Type == "recordsChanged" {
+		for _, r := range u.Data.([]Latest) {
+			s.records[r.Key()] = r
+		}
+		if len(s.records) > 4096 {
+			s.closed = true
+		}
+	}
+	select {
+	case s.ready <- struct{}{}:
+	default:
+	}
+}
+
+type Gateway struct {
+	mu         sync.Mutex
+	id         string
+	connection string
+	session    string
+	view       domain.View
+	index      domain.Index
+	runtime    *model.Snapshot
+	latest     map[model.Key]Latest
+	subs       map[*Subscription]bool
+}
+
+func New(id string, view domain.View) *Gateway {
+	return &Gateway{id: id, connection: "unknown", view: view, index: domain.IndexOf(view.Config), latest: map[model.Key]Latest{}, subs: map[*Subscription]bool{}}
+}
+
+func (g *Gateway) SetConfig(view domain.View) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.view = view
+	g.index = domain.IndexOf(view.Config)
+	for key := range g.latest {
+		if _, ok := g.index.Properties[key]; !ok {
+			delete(g.latest, key)
+		}
+	}
+	g.emit("configChanged", map[string]any{"version": view.Version})
+	if g.runtime != nil {
+		g.emit("runtimeChanged", map[string]any{"runtime": g.currentRuntime()})
+	}
+}
+
+func (g *Gateway) Connection(session, state string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if state == "online" {
+		g.session = session
+	} else {
+		if session != g.session {
+			return
+		}
+		// 关闭流后拒绝旧会话中尚未分发的数据，包括凭据轮换时的在途消息。
+		g.session = ""
+	}
+	if g.connection != state {
+		g.connection = state
+		g.emit("connectionChanged", map[string]any{"connection": state})
+	}
+}
+
+func (g *Gateway) Records(session string, at uint64, items []model.Sample) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.session != session {
+		return
+	}
+	var result []Latest
+	for _, r := range items {
+		if !r.Valid() {
+			continue
+		}
+		key := r.Key()
+		if _, ok := g.index.Properties[key]; !ok || g.latest[key].Timestamp >= r.Timestamp {
+			continue
+		}
+		latest := Latest{r, at}
+		g.latest[key] = latest
+		result = append(result, latest)
+	}
+	if len(result) > 0 {
+		g.emit("recordsChanged", result)
+	}
+}
+
+func (g *Gateway) Runtime(session string, s model.Snapshot) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if session != g.session || g.runtime != nil && g.runtime.Timestamp >= s.Timestamp {
+		return
+	}
+	g.runtime = &s
+	g.emit("runtimeChanged", map[string]any{"runtime": g.currentRuntime()})
+}
+
+func (g *Gateway) currentRuntime() *model.Snapshot {
+	if g.runtime == nil {
+		return nil
+	}
+	s := *g.runtime
+	s.Status.ConnectionIssues = []model.Issue{}
+	for _, i := range g.runtime.Status.ConnectionIssues {
+		if c, ok := g.index.Communications[i.CommunicationID]; ok && c.DeviceID == i.DeviceID {
+			s.Status.ConnectionIssues = append(s.Status.ConnectionIssues, i)
+		}
+	}
+	return &s
+}
+
+func (g *Gateway) status() StatusView {
+	return StatusView{g.id, g.connection, g.view.Version, g.currentRuntime(), len(g.index.Devices)}
+}
+
+func (g *Gateway) Status() StatusView {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.status()
+}
+
+func (g *Gateway) Subscribe() (*Subscription, SnapshotView) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := &Subscription{ready: make(chan struct{}, 1), pending: map[string]Update{}, records: map[model.Key]Latest{}}
+	view := SnapshotView{Status: g.status(), Records: make([]Latest, 0, len(g.latest))}
+	for _, r := range g.latest {
+		view.Records = append(view.Records, r)
+	}
+	sort.Slice(view.Records, func(i, j int) bool {
+		a, b := view.Records[i], view.Records[j]
+		if a.DeviceID != b.DeviceID {
+			return a.DeviceID < b.DeviceID
+		}
+		return a.PropertyID < b.PropertyID
+	})
+	g.subs[s] = true
+	return s, view
+}
+
+func (g *Gateway) Unsubscribe(s *Subscription) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.subs, s)
+}
+
+func (g *Gateway) emit(kind string, data any) {
+	for s := range g.subs {
+		s.add(Update{kind, data})
+	}
+}

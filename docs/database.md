@@ -11,6 +11,7 @@ App 与 Gateway 的配置各自保存在本地 SQLite 数据库，分别与 App 
 | 表 | 字段与类型 | 主键、关联与约束 |
 | --- | --- | --- |
 | `gateways` | `id TEXT`、`version INTEGER`、`report_interval INTEGER` | `id` 主键；未发布时版本为 0，首次发布为 1，后续单调递增 |
+| `gateway_registry` | `gateway_id TEXT`、`name TEXT`、`token_digest BLOB` | `gateway_id` 主键并引用网关；记录名称和接入凭据 SHA-256 摘要 |
 | `gateway_drafts` | `gateway_id TEXT`、`config TEXT` | `gateway_id` 主键并引用网关；保存完整草稿，独立于发布配置 |
 | `devices` | `id TEXT`、`gateway_id TEXT`、`version INTEGER`、`remark TEXT` | `id` 主键；`gateway_id` 引用网关；索引 `(gateway_id, version)` |
 | `communications` | `id TEXT`、`device_id TEXT`、`protocol TEXT`、`config TEXT` | `id` 主键；`device_id` 引用设备；唯一约束 `(device_id, id)`，用于功能归属校验 |
@@ -21,7 +22,11 @@ remark、unit 可空，保存展示信息。version 表示网关发布版本或�
 通信配置通过复合外键保证功能归属同一设备；各表 config 使用 TEXT 保存合法 JSON，按解析后的字段值比较。主键、外键字段及 config 显式设置 NOT NULL。
 properties.store_history 为 NOT NULL DEFAULT 1，使用 CHECK (store_history IN (0, 1))，0 表示不入库，1 表示入库，接口使用布尔值。gateways.report_interval 为正数，默认 1000。
 对象 ID 满足当前配置表的主键及关联约束。version 使用 CHECK (version >= 0)，report_interval 使用 CHECK (report_interval > 0)，sampling_interval 设置时必须大于 0。
-功能 ID 满足同设备内唯一约束，同设备内迁移通信配置复用 ID。发布事务检查每个通信配置至少包含一个功能，存在空通信配置时整体拒绝。
+功能 ID 满足同设备内唯一约束，同设备内迁移通信配置复用 ID。发布事务要求每台设备至少包含一个通信配置，每个通信配置至少包含一个功能。
+
+## App 账号 SQLite
+
+`accounts.sqlite` 的 `accounts` 表以 `username` 为主键，保存 `salt`、`password_hash` 和 `iterations`。密码通过 PBKDF2-HMAC-SHA256 派生。首次初始化写入 `operator`，启动保留已保存的凭据。
 
 ## Gateway SQLite
 
@@ -114,6 +119,7 @@ Gateway 存储缓存为采集历史和状态历史记录分别维护有界 chann
 | source_table | VARCHAR | 对应近期记录表，限定为所属数据库中的可归档表 |
 | file_path | VARCHAR，唯一 | 对应 Parquet 正式文件路径 |
 | state | VARCHAR，pending 或 completed | 归档切换是否已提交 |
+| min_time、max_time | UBIGINT | 文件中的最早和最晚业务时间，用于选择查询文件及过期回收 |
 
 每个任务只处理 source_table 指定的一张表，查询和清理按目标表选择对应任务及文件，历史表与状态历史表分别归档。
 

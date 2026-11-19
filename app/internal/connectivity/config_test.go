@@ -1,0 +1,101 @@
+package connectivity
+
+import (
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	cfg "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
+)
+
+func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
+	ctx := t.Context()
+	repo, err := cfg.Open(filepath.Join(t.TempDir(), "config.sqlite"), []string{"g", "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	makeComm := func(id string, port uint16, point string) model.Communication {
+		raw, _ := json.Marshal(map[string]any{"listenHost": "127.0.0.1", "deviceIp": "127.0.0.1", "listenPort": port,
+			"framing": map[string]any{"mode": "fixedLength", "frameLength": 4, "maxFrameLength": 5}})
+		return model.Communication{ID: id, Protocol: "TCP", Config: raw, Properties: []model.Property{
+			{ID: point, Config: json.RawMessage(`{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}`)},
+		}}
+	}
+	template := model.Configuration{GatewayID: "g", ReportInterval: 1000, Devices: []model.Device{
+		{ID: "d", GatewayID: "g", Communication: []model.Communication{makeComm("a", 9101, "point"), makeComm("b", 9102, "same")}},
+		{ID: "ignored", GatewayID: "g", Communication: []model.Communication{makeComm("c", 9103, "q")}},
+	}}
+	if _, err = repo.SaveDraft(ctx, "g", template); err != nil {
+		t.Fatal(err)
+	}
+	v1, changed, versionChanged, err := repo.Publish(ctx, "g")
+	if err != nil || !changed || !versionChanged || v1.Version != 1 {
+		t.Fatalf("unexpected publish %+v, %t, %t, %v", v1, changed, versionChanged, err)
+	}
+	v1, idx, err := repo.Current(ctx, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := wire.ApplyConfig(model.Configuration{GatewayID: "g"}, 0, ConfigResponse(0, v1, idx))
+	if err != nil || len(gateway.Devices) != 2 {
+		t.Fatalf("initial full configuration %+v: %v", gateway, err)
+	}
+
+	// 仅修改显示字段，版本与采集对象均保持。
+	template.Devices[0].Remark = "new name"
+	if _, err = repo.SaveDraft(ctx, "g", template); err != nil {
+		t.Fatal(err)
+	}
+	v, changed, versionChanged, err := repo.Publish(ctx, "g")
+	if err != nil || !changed || versionChanged || v.Version != 1 {
+		t.Fatalf("display-only publish %+v, %t, %t, %v", v, changed, versionChanged, err)
+	}
+	if _, changed, _, err = repo.Publish(ctx, "g"); err != nil || changed {
+		t.Fatalf("repeat publish %t, %v", changed, err)
+	}
+
+	// 移迁同一个功能并移除空通信组，设备内另一功能通过 ignore 保留。
+	device := &template.Devices[0]
+	device.Communication[1].Properties = append(device.Communication[1].Properties, device.Communication[0].Properties[0])
+	device.Communication[0].Properties = nil
+	if _, err = repo.SaveDraft(ctx, "g", template); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err = repo.Publish(ctx, "g"); !errors.Is(err, cfg.ErrInvalid) {
+		t.Fatalf("empty group should fail, got %v", err)
+	}
+	device.Communication = device.Communication[1:]
+	if _, err = repo.SaveDraft(ctx, "g", template); err != nil {
+		t.Fatal(err)
+	}
+	v2, changed, versionChanged, err := repo.Publish(ctx, "g")
+	if err != nil || !changed || !versionChanged || v2.Version != 2 {
+		t.Fatalf("migration %+v: %v", v2, err)
+	}
+	v2, idx, err = repo.Current(ctx, "g")
+	if err != nil {
+		t.Fatal(err)
+	}
+	delta := ConfigResponse(1, v2, idx)
+	if len(delta.Devices) != 1 || len(delta.Ignore) != 1 || delta.Ignore[0] != "ignored" ||
+		len(delta.Devices[0].Ignore) != 1 || delta.Devices[0].Ignore[0] != "same" {
+		t.Fatalf("unexpected delta: %v", delta)
+	}
+	merged, err := wire.ApplyConfig(gateway, 1, delta)
+	if err != nil || len(merged.Devices[0].Communication) != 1 || len(merged.Devices[0].Communication[0].Properties) != 2 ||
+		merged.Devices[0].Communication[0].ID != "b" || merged.Devices[0].Communication[0].Properties[0].ID != "point" {
+		t.Fatalf("migrated configuration %+v: %v", merged, err)
+	}
+	same := ConfigResponse(2, v2, idx)
+	if len(same.Devices) != 0 || len(same.Ignore) != 2 {
+		t.Fatalf("same version result %v", same)
+	}
+	ahead := ConfigResponse(8, v2, idx)
+	if len(ahead.Ignore) != 0 || len(ahead.Devices) != 2 {
+		t.Fatalf("gateway-ahead result %v", ahead)
+	}
+}

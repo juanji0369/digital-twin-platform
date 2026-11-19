@@ -1,0 +1,328 @@
+package infrastructure
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/sqlite"
+)
+
+var ErrInvalid = errors.New("配置非法")
+var ErrNoDraft = errors.New("没有已保存的草稿")
+
+type Repository struct {
+	db    *sql.DB
+	write sync.Mutex
+}
+
+func Open(path string, gateways []string) (*Repository, error) {
+	db, err := sqlite.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	_, err = db.Exec(`
+CREATE TABLE IF NOT EXISTS gateways (
+ id TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
+ report_interval INTEGER NOT NULL DEFAULT 1000 CHECK(report_interval > 0));
+CREATE TABLE IF NOT EXISTS gateway_registry (
+ gateway_id TEXT PRIMARY KEY NOT NULL REFERENCES gateways(id), name TEXT NOT NULL, token_digest BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS gateway_drafts (
+ gateway_id TEXT PRIMARY KEY NOT NULL REFERENCES gateways(id), config TEXT NOT NULL CHECK(json_valid(config)));
+CREATE TABLE IF NOT EXISTS devices (
+ id TEXT PRIMARY KEY NOT NULL, gateway_id TEXT NOT NULL REFERENCES gateways(id),
+ version INTEGER NOT NULL CHECK(version >= 0), remark TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS devices_version ON devices(gateway_id,version);
+CREATE TABLE IF NOT EXISTS communications (
+ id TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL REFERENCES devices(id),
+ protocol TEXT NOT NULL, config TEXT NOT NULL CHECK(json_valid(config)), UNIQUE(device_id,id));
+CREATE TABLE IF NOT EXISTS properties (
+ device_id TEXT NOT NULL, id TEXT NOT NULL, communication_id TEXT NOT NULL,
+ version INTEGER NOT NULL CHECK(version >= 0), remark TEXT NOT NULL, unit TEXT NOT NULL,
+ sampling_interval INTEGER CHECK(sampling_interval > 0), transform_type TEXT NOT NULL CHECK(transform_type IN ('float32','float64')),
+ store_history INTEGER NOT NULL DEFAULT 1 CHECK(store_history IN (0,1)), config TEXT NOT NULL CHECK(json_valid(config)),
+ PRIMARY KEY(device_id,id), FOREIGN KEY(device_id,communication_id) REFERENCES communications(device_id,id));
+CREATE INDEX IF NOT EXISTS properties_version ON properties(device_id,version);
+CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,communication_id);`)
+	for _, id := range gateways {
+		if err != nil {
+			break
+		}
+		_, err = db.Exec("INSERT OR IGNORE INTO gateways(id) VALUES(?)", id)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return &Repository{db: db}, nil
+}
+
+func (r *Repository) Close() error { return r.db.Close() }
+
+func (r *Repository) Current(ctx context.Context, id string) (domain.View, domain.Index, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return domain.View{}, domain.Index{}, err
+	}
+	defer tx.Rollback()
+	return current(ctx, tx, id)
+}
+
+func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.Index, error) {
+	view := domain.View{Config: model.Configuration{GatewayID: id, Devices: []model.Device{}}}
+	index := domain.NewIndex()
+	if err := tx.QueryRowContext(ctx, "SELECT version,report_interval FROM gateways WHERE id=?", id).
+		Scan(&view.Version, &view.Config.ReportInterval); err != nil {
+		return view, index, err
+	}
+	drows, err := tx.QueryContext(ctx, "SELECT id,version,remark FROM devices WHERE gateway_id=? ORDER BY id", id)
+	if err != nil {
+		return view, index, err
+	}
+	defer drows.Close()
+	devices := map[string]int{}
+	for drows.Next() {
+		d := model.Device{GatewayID: id, Communication: []model.Communication{}}
+		var version uint64
+		if err = drows.Scan(&d.ID, &version, &d.Remark); err != nil {
+			return view, index, err
+		}
+		devices[d.ID] = len(view.Config.Devices)
+		view.Config.Devices = append(view.Config.Devices, d)
+		index.Devices[d.ID] = domain.DeviceEntry{Device: d, Version: version}
+	}
+	if err = drows.Err(); err != nil {
+		return view, index, err
+	}
+	crows, err := tx.QueryContext(ctx, "SELECT c.id,c.device_id,c.protocol,c.config FROM communications c JOIN devices d ON d.id=c.device_id WHERE d.gateway_id=? ORDER BY c.id", id)
+	if err != nil {
+		return view, index, err
+	}
+	defer crows.Close()
+	comms := map[string]int{}
+	for crows.Next() {
+		c := model.Communication{Properties: []model.Property{}}
+		var device, raw string
+		if err = crows.Scan(&c.ID, &device, &c.Protocol, &raw); err != nil {
+			return view, index, err
+		}
+		c.Config = json.RawMessage(raw)
+		d := &view.Config.Devices[devices[device]]
+		comms[c.ID] = len(d.Communication)
+		d.Communication = append(d.Communication, c)
+		index.Communications[c.ID] = domain.CommunicationEntry{Config: c, DeviceID: device}
+	}
+	if err = crows.Err(); err != nil {
+		return view, index, err
+	}
+	prows, err := tx.QueryContext(ctx, `SELECT p.device_id,p.id,p.communication_id,p.version,p.remark,p.unit,p.sampling_interval,
+ p.transform_type,p.store_history,p.config FROM properties p JOIN devices d ON d.id=p.device_id WHERE d.gateway_id=? ORDER BY p.id`, id)
+	if err != nil {
+		return view, index, err
+	}
+	defer prows.Close()
+	for prows.Next() {
+		var p model.Property
+		var device, comm, raw string
+		var version uint64
+		var store bool
+		if err = prows.Scan(&device, &p.ID, &comm, &version, &p.Remark, &p.Unit, &p.SamplingInterval, &p.TransformType, &store, &raw); err != nil {
+			return view, index, err
+		}
+		p.Config = json.RawMessage(raw)
+		p.StoreHistory = &store
+		c := &view.Config.Devices[devices[device]].Communication[comms[comm]]
+		c.Properties = append(c.Properties, p)
+		index.Properties[model.Key{Device: device, Property: p.ID}] = domain.PropertyEntry{Property: p, CommunicationID: comm, Version: version}
+	}
+	return view, index, prows.Err()
+}
+
+func (r *Repository) Draft(ctx context.Context, id string) (domain.View, bool, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return domain.View{}, false, err
+	}
+	defer tx.Rollback()
+	var raw string
+	var view domain.View
+	err = tx.QueryRowContext(ctx, "SELECT g.version,d.config FROM gateway_drafts d JOIN gateways g ON g.id=d.gateway_id WHERE g.id=?", id).Scan(&view.Version, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		view, _, err = current(ctx, tx, id)
+		return view, false, err
+	}
+	if err != nil {
+		return view, false, err
+	}
+	return view, true, json.Unmarshal([]byte(raw), &view.Config)
+}
+
+func (r *Repository) SaveDraft(ctx context.Context, id string, c model.Configuration) (domain.View, error) {
+	r.write.Lock()
+	defer r.write.Unlock()
+	view := domain.View{Config: c}
+	if err := domain.Normalize(id, &view.Config, true); err != nil {
+		return view, fmt.Errorf("%w：%v", ErrInvalid, err)
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return view, err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, "SELECT version FROM gateways WHERE id=?", id).Scan(&view.Version); err != nil {
+		return view, err
+	}
+	if err = ownership(ctx, tx, id, domain.IndexOf(view.Config)); err != nil {
+		return view, err
+	}
+	raw, err := json.Marshal(view.Config)
+	if err != nil {
+		return view, err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO gateway_drafts VALUES(?,?) ON CONFLICT(gateway_id) DO UPDATE SET config=excluded.config", id, string(raw))
+	if err != nil {
+		return view, err
+	}
+	return view, tx.Commit()
+}
+
+func ownership(ctx context.Context, tx *sql.Tx, id string, index domain.Index) error {
+	for device := range index.Devices {
+		if err := checkOwner(ctx, tx, id, "SELECT gateway_id FROM devices WHERE id=?", device); err != nil {
+			return err
+		}
+	}
+	for comm, c := range index.Communications {
+		if err := checkOwner(ctx, tx, c.DeviceID, "SELECT device_id FROM communications WHERE id=?", comm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkOwner(ctx context.Context, tx *sql.Tx, expected, query, id string) error {
+	var actual string
+	err := tx.QueryRowContext(ctx, query, id).Scan(&actual)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err == nil && actual != expected {
+		return fmt.Errorf("%w：标识 %q 已归属其他对象", ErrInvalid, id)
+	}
+	return err
+}
+
+func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool, bool, error) {
+	r.write.Lock()
+	defer r.write.Unlock()
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.View{}, false, false, err
+	}
+	defer tx.Rollback()
+	old, previous, err := current(ctx, tx, id)
+	if err != nil {
+		return old, false, false, err
+	}
+	var raw string
+	if err = tx.QueryRowContext(ctx, "SELECT config FROM gateway_drafts WHERE gateway_id=?", id).Scan(&raw); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = ErrNoDraft
+		}
+		return old, false, false, err
+	}
+	var c model.Configuration
+	if err = json.Unmarshal([]byte(raw), &c); err != nil {
+		return old, false, false, err
+	}
+	if err = domain.Normalize(id, &c, false); err == nil {
+		err = domain.Validate(c)
+	}
+	if err != nil {
+		return old, false, false, fmt.Errorf("%w：%v", ErrInvalid, err)
+	}
+	change := domain.Compare(old, previous, c)
+	if !change.Changed {
+		return old, false, false, nil
+	}
+	if err = ownership(ctx, tx, id, change.Index); err != nil {
+		return old, false, false, err
+	}
+	if err = writeChange(ctx, tx, id, c.ReportInterval, old, previous, change); err != nil {
+		return old, false, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return old, false, false, err
+	}
+	return domain.View{Version: change.Version, Config: c, Changes: change.Items}, true, change.Version != old.Version, nil
+}
+
+func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, old domain.View, previous domain.Index, change domain.Change) error {
+	next := change.Index
+	exec := func(query string, args ...any) error { _, err := tx.ExecContext(ctx, query, args...); return err }
+	// 先插入新归属、再迁移功能，最后删除旧归属，保证复合外键始终成立。
+	for id, d := range next.Devices {
+		if p, ok := previous.Devices[id]; ok && p.Version == d.Version && p.Device.Remark == d.Device.Remark {
+			continue
+		}
+		if err := exec(`INSERT INTO devices VALUES(?,?,?,?)
+ ON CONFLICT(id) DO UPDATE SET version=excluded.version,remark=excluded.remark`, id, d.Device.GatewayID, d.Version, d.Device.Remark); err != nil {
+			return err
+		}
+	}
+	for id, c := range next.Communications {
+		if p, ok := previous.Communications[id]; ok && model.SameConnection(p.Config, c.Config) {
+			continue
+		}
+		if err := exec(`INSERT INTO communications VALUES(?,?,?,?)
+ ON CONFLICT(id) DO UPDATE SET protocol=excluded.protocol,config=excluded.config`, id, c.DeviceID, c.Config.Protocol, string(c.Config.Config)); err != nil {
+			return err
+		}
+	}
+	for key, p := range next.Properties {
+		v := p.Property
+		if before, ok := previous.Properties[key]; ok && before.Version == p.Version && before.Property.Remark == v.Remark && before.Property.Unit == v.Unit {
+			continue
+		}
+		kind := v.TransformType
+		if kind == "" {
+			kind = "float32"
+		}
+		if err := exec(`INSERT INTO properties VALUES(?,?,?,?,?,?,?,?,?,?)
+ ON CONFLICT(device_id,id) DO UPDATE SET communication_id=excluded.communication_id,version=excluded.version,
+ remark=excluded.remark,unit=excluded.unit,sampling_interval=excluded.sampling_interval,transform_type=excluded.transform_type,
+ store_history=excluded.store_history,config=excluded.config`, key.Device, key.Property, p.CommunicationID, p.Version, v.Remark, v.Unit, v.SamplingInterval, kind, v.History(), string(v.Config)); err != nil {
+			return err
+		}
+	}
+	for k := range previous.Properties {
+		if _, ok := next.Properties[k]; !ok {
+			if err := exec("DELETE FROM properties WHERE device_id=? AND id=?", k.Device, k.Property); err != nil {
+				return err
+			}
+		}
+	}
+	for k := range previous.Communications {
+		if _, ok := next.Communications[k]; !ok {
+			if err := exec("DELETE FROM communications WHERE id=?", k); err != nil {
+				return err
+			}
+		}
+	}
+	for k := range previous.Devices {
+		if _, ok := next.Devices[k]; !ok {
+			if err := exec("DELETE FROM devices WHERE id=?", k); err != nil {
+				return err
+			}
+		}
+	}
+	if change.Version != old.Version {
+		return exec("UPDATE gateways SET version=?,report_interval=? WHERE id=?", change.Version, interval, id)
+	}
+	return nil
+}
