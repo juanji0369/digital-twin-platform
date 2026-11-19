@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,6 +116,7 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 
 func Validate(c model.Configuration) error {
 	tcp := map[string]bool{}
+	mqttClients := make(map[[2]string]string)
 	for _, d := range c.Devices {
 		if len(d.Communication) == 0 {
 			return fmt.Errorf("设备 %q 至少需要一个通信配置", d.ID)
@@ -124,16 +126,46 @@ func Validate(c model.Configuration) error {
 			if err != nil {
 				return fmt.Errorf("通信配置 %q：%w", comm.ID, err)
 			}
-			if comm.Protocol == "TCP" {
+			switch comm.Protocol {
+			case "TCP":
 				key := net.JoinHostPort(net.ParseIP(o.ListenHost).String(), strconv.Itoa(int(o.ListenPort))) + "/" + net.ParseIP(o.DeviceIP).String()
 				if tcp[key] {
 					return fmt.Errorf("TCP 监听地址与设备 IP 重复")
 				}
 				tcp[key] = true
+			case "MQTT":
+				key := [2]string{mqttEndpoint(o.Broker), o.ClientID}
+				if previous := mqttClients[key]; previous != "" {
+					return fmt.Errorf("通信配置 %q 和 %q 的 MQTT 客户端 ID 重复", previous, comm.ID)
+				}
+				mqttClients[key] = comm.ID
 			}
 		}
 	}
 	return nil
+}
+
+// mqttEndpoint 接收已校验的 broker 地址，合并同一传输协议的别名。
+func mqttEndpoint(broker string) string {
+	u, _ := url.Parse(broker)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ip := net.ParseIP(host); ip != nil {
+		host = ip.String()
+	}
+	port := strings.TrimLeft(u.Port(), "0")
+	addr := net.JoinHostPort(host, port)
+	switch u.Scheme {
+	case "mqtt", "tcp":
+		return "tcp://" + addr
+	case "tls", "ssl", "mqtts":
+		return "tls://" + addr
+	default:
+		path := u.EscapedPath()
+		if path == "" {
+			path = "/"
+		}
+		return u.Scheme + "://" + addr + path
+	}
 }
 
 type ItemChange struct {

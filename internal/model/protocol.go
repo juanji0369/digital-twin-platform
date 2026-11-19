@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/ohler55/ojg/jp"
@@ -96,7 +97,11 @@ func ValidateCommunication(c Communication) (ConnectionOptions, error) {
 		}
 	case "MQTT":
 		u, e := url.Parse(o.Broker)
-		if e != nil || u.Hostname() == "" || u.Port() == "" || o.ClientID == "" || o.Timeout == 0 || o.KeepaliveTimeMs%1000 != 0 ||
+		if e != nil {
+			return o, fmt.Errorf("MQTT broker 地址非法")
+		}
+		port, e := strconv.ParseUint(u.Port(), 10, 16)
+		if e != nil || port == 0 || u.Hostname() == "" || o.ClientID == "" || o.Timeout == 0 || o.KeepaliveTimeMs%1000 != 0 ||
 			(u.Scheme != "tcp" && u.Scheme != "mqtt" && u.Scheme != "tls" && u.Scheme != "ssl" && u.Scheme != "mqtts" && u.Scheme != "ws" && u.Scheme != "wss") ||
 			(o.TLS.Certificate == "") != (o.TLS.Key == "") {
 			return o, fmt.Errorf("MQTT broker、认证、超时或保活参数非法")

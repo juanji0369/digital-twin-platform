@@ -192,6 +192,26 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatalf("unexpected published revision: %+v", afterRead)
 	}
 	request("DELETE", config2+"/draft", "", operator, 200, nil, draftMatch(afterRead.Revision))
+	const duplicateMQTT = `{
+		"gatewayId":"g2","reportInterval":1000,"devices":[
+			{"id":"mqtt-a","gatewayId":"g2","communication":[{"id":"client-a","protocol":"MQTT",
+				"config":{"broker":"tcp://Broker.test:1883","clientId":"worker","timeout":1000},
+				"properties":[{"id":"p","config":{"topic":"a","payloadType":"json","valuePath":"$.value"}}]}]},
+			{"id":"mqtt-b","gatewayId":"g2","communication":[{"id":"client-b","protocol":"MQTT",
+				"config":{"broker":"mqtt://broker.test.:01883","clientId":"worker","timeout":1000},
+				"properties":[{"id":"p","config":{"topic":"b","payloadType":"json","valuePath":"$.value"}}]}]}
+		]}`
+	request("PUT", config2+"/draft", duplicateMQTT, operator, 200, nil)
+	rejectedMQTT := request("POST", config2+"/publish", "", operator, 400, nil)
+	if !strings.Contains(rejectedMQTT.Body.String(), "MQTT 客户端 ID 重复") {
+		t.Fatalf("unexpected MQTT validation result: %s", rejectedMQTT.Body)
+	}
+	request("GET", config2, "", operator, 200, &untouched)
+	if untouched.Version != 1 || len(untouched.Config.Devices) != 0 {
+		t.Fatalf("invalid MQTT draft affected published configuration: %+v", untouched)
+	}
+	request("PUT", config2+"/draft", strings.Replace(duplicateMQTT, "01883", "1884", 1), operator, 200, nil)
+	request("POST", config2+"/publish", "", operator, 200, nil)
 	request("PATCH", "/gateways/g1", `{"name":"一号机组"}`, operator, 200, nil)
 	request("POST", "/gateways/g1/token", "", nil, 401, nil)
 	request("POST", "/gateways/g1/token", "", operator, 200, &rotated)

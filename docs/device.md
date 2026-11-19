@@ -77,8 +77,8 @@ App 发布时校验支持的功能码、地址和类型，占用寄存器数按�
 
 | 字段位置 | 参数 | 类型与规则 |
 | --- | --- | --- |
-| 通信 config | broker | 非空字符串，包含协议、主机和端口 |
-| 通信 config | clientId | 非空字符串，同一 broker 上使用独立客户端标识 |
+| 通信 config | broker | 非空字符串，包含协议、主机及 1 至 65535 的端口 |
+| 通信 config | clientId | 非空字符串，同一 broker 上使用独立客户端标识；同一网关内的相同 broker 端点禁止复用 |
 | 通信 config | username、password | 可选字符串，按 broker 认证要求填写 |
 | 通信 config | timeout | 正数毫秒，连接等待超时 |
 | 通信 config | keepaliveTimeMs | 正数毫秒，默认 10000，映射到库的 KeepAlive；要求为整秒 |
