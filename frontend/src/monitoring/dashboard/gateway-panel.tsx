@@ -44,7 +44,12 @@ export function GatewayPanel({
       ).length
     : 0
   return (
-    <article hidden={!shown} className="surface min-w-0 overflow-hidden">
+    <article
+      id={`gateway-${gatewayId}`}
+      tabIndex={-1}
+      hidden={!shown}
+      className="surface min-w-0 overflow-hidden"
+    >
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-4">
         <div>
           <h2>{name}</h2>
@@ -53,7 +58,7 @@ export function GatewayPanel({
         <span
           className={
             status.connection === 'online'
-              ? 'text-sm font-medium text-emerald-800'
+              ? 'text-sm font-medium text-emerald-300'
               : 'muted text-sm'
           }
         >
@@ -65,7 +70,7 @@ export function GatewayPanel({
         <span>发布版本 {status.version}</span>
         {status.runtime && <span>运行版本 {status.runtime.version}</span>}
         {runtime && (
-          <span className={problems ? 'font-medium text-red-800' : 'muted'}>
+          <span className={problems ? 'font-medium text-orange-300' : 'muted'}>
             异常 {problems}
           </span>
         )}

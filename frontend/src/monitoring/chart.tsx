@@ -25,16 +25,17 @@ export const TrendChart = memo(function TrendChart({
       timestamp,
       value: value ?? null,
     }))
+    const stroke = compact ? '#50ddfa' : '#365ea7'
     return defineChart({
       marks: [
         lineY(data, {
           x: 'timestamp',
           y: 'value',
-          stroke: '#365ea7',
+          stroke,
           strokeWidth: 2,
         }),
         ...(data.filter((point) => point.value !== null).length === 1
-          ? [dot(data, { x: 'timestamp', y: 'value', fill: '#365ea7', r: 3 })]
+          ? [dot(data, { x: 'timestamp', y: 'value', fill: stroke, r: 3 })]
           : []),
       ],
       scales: {

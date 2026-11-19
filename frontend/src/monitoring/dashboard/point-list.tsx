@@ -111,7 +111,7 @@ function PointRow({
               {valueFormat.format(latest.value)} {point.unit}
             </>
           ) : latest?.code ? (
-            <span className="text-red-800">
+            <span className="text-orange-300">
               {stateName[latest.code] ?? latest.code}
             </span>
           ) : (
