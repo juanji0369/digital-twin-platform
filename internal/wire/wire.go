@@ -2,8 +2,6 @@ package wire
 
 import (
 	"context"
-	"fmt"
-	"sort"
 	"sync"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
@@ -168,31 +166,17 @@ func Runtime(r model.Runtime) *pb.RuntimeStatus {
 	return out
 }
 
-func RuntimeModel(r *pb.RuntimeStatus) (model.Runtime, error) {
-	if r == nil || r.GetStorage().GetConfigDatabase() == nil || r.GetStorage().GetCollectionDatabase() == nil {
-		return model.Runtime{}, fmt.Errorf("运行快照缺少存储状态")
+func RuntimeModel(r *pb.RuntimeStatus) model.Runtime {
+	issues := make([]model.Issue, 0, len(r.GetConnectionIssues()))
+	for _, item := range r.GetConnectionIssues() {
+		issues = append(issues, IssueModel(item))
 	}
-	out := model.Runtime{DeviceTotal: r.DeviceTotal, ConnectionTotal: r.ConnectionTotal, PropertyTotal: r.PropertyTotal,
-		ConnectionIssues: []model.Issue{}, Storage: model.Storage{Config: StateModel(r.Storage.ConfigDatabase), Collection: StateModel(r.Storage.CollectionDatabase)}}
-	if out.Storage.Config.Status == "" || out.Storage.Config.Timestamp == 0 || out.Storage.Collection.Status == "" || out.Storage.Collection.Timestamp == 0 {
-		return model.Runtime{}, fmt.Errorf("存储状态不完整")
+	return model.Runtime{
+		DeviceTotal: r.GetDeviceTotal(), ConnectionTotal: r.GetConnectionTotal(), PropertyTotal: r.GetPropertyTotal(),
+		ConnectionIssues: issues,
+		Storage: model.Storage{
+			Config:     StateModel(r.GetStorage().GetConfigDatabase()),
+			Collection: StateModel(r.GetStorage().GetCollectionDatabase()),
+		},
 	}
-	seen := map[[2]string]bool{}
-	for _, i := range r.ConnectionIssues {
-		issue := IssueModel(i)
-		key := [2]string{issue.DeviceID, issue.CommunicationID}
-		if seen[key] || issue.DeviceID == "" || issue.CommunicationID == "" || issue.Status == "" || issue.Status == "OK" || issue.Timestamp == 0 {
-			return model.Runtime{}, fmt.Errorf("连接状态不完整或重复")
-		}
-		seen[key] = true
-		out.ConnectionIssues = append(out.ConnectionIssues, issue)
-	}
-	sort.Slice(out.ConnectionIssues, func(i, j int) bool {
-		a, b := out.ConnectionIssues[i], out.ConnectionIssues[j]
-		if a.DeviceID != b.DeviceID {
-			return a.DeviceID < b.DeviceID
-		}
-		return a.CommunicationID < b.CommunicationID
-	})
-	return out, nil
 }

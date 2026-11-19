@@ -7,9 +7,10 @@ import (
 )
 
 type gatewayInfo struct {
-	ID     string                `json:"gatewayId"`
-	Name   string                `json:"name"`
-	Status monitoring.StatusView `json:"status"`
+	ID         string                `json:"gatewayId"`
+	InstanceID string                `json:"instanceId"`
+	Name       string                `json:"name"`
+	Status     monitoring.StatusView `json:"status"`
 }
 
 func (a *API) gateways(w http.ResponseWriter, r *http.Request, _ *session) {
@@ -21,7 +22,9 @@ func (a *API) gateways(w http.ResponseWriter, r *http.Request, _ *session) {
 	out := make([]gatewayInfo, 0, len(items))
 	for _, item := range items {
 		if view := a.rpc.View(item.ID); view != nil {
-			out = append(out, gatewayInfo{item.ID, item.Name, view.Status()})
+			out = append(out, gatewayInfo{
+				ID: item.ID, InstanceID: view.InstanceID(), Name: item.Name, Status: view.Status(),
+			})
 		}
 	}
 	respond(w, 200, out)

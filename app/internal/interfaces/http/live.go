@@ -102,6 +102,15 @@ func (a *API) websocket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, u := range messages {
+				if u.Type == "gatewayRemoved" {
+					p.cancel()
+					delete(subs, update.id)
+					delete(subscribed, p.gateway)
+					if !fail(envelope{SubscriptionID: update.id, GatewayID: p.gateway}, 404, "网关已删除") {
+						return
+					}
+					break
+				}
 				if !send(envelope{u.Type, update.id, p.gateway, u.Data}) {
 					return
 				}
@@ -149,6 +158,12 @@ func (a *API) websocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			sub, snapshot := view.Subscribe()
+			if sub == nil {
+				if !fail(m, 404, "网关不存在") {
+					return
+				}
+				continue
+			}
 			child, stop := context.WithCancel(ctx)
 			subs[id] = liveSubscription{m.GatewayID, view, sub, stop}
 			subscribed[m.GatewayID] = struct{}{}

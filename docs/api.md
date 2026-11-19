@@ -42,13 +42,15 @@ App 使用 SQLite 中的预设账号验证登录。浏览器会话保存在服�
 
 | 方法与路径 | 请求 | 成功响应 data |
 | --- | --- | --- |
-| GET `/api/gateways` | 会话 Cookie | 全部网关的 `{ gatewayId, name, status }` 数组，status 为 StatusView |
+| GET `/api/gateways` | 会话 Cookie | 全部网关的 `{ gatewayId, instanceId, name, status }` 数组，status 为 StatusView |
 | POST `/api/gateways` | `{ gatewayId, name }` | `{ gatewayId, name, token }` |
 | PATCH `/api/gateways/{gatewayId}` | `{ name }` | `{ gatewayId, name }` |
 | POST `/api/gateways/{gatewayId}/token` | 无 | `{ gatewayId, token }` |
 | DELETE `/api/gateways/{gatewayId}` | 无 | 空对象 |
 
 这些接口使用相同的登录会话权限。创建时 gatewayId 以字母或数字开头，最多 64 字符，允许字母、数字、下划线和连字符，重复返回 409。名称去除首尾空白后限 1 至 100 字符。
+
+`instanceId` 标识当前 App 进程中的一次网关登记。改名和轮换保留该值。删除后重新登记相同 `gatewayId` 时使用新值。
 
 创建后网关处于待连接、版本 0。Token 仅在创建和轮换响应中提供，App 保存摘要。轮换使旧凭据失效并断开当前 gRPC 流，Gateway 使用新 Token 重新接入。删除移除登记和 App 配置，使旧凭据失效并断开当前 gRPC 流。删除不存在的网关返回 404。各管理操作均记录审计事件。
 
@@ -188,6 +190,8 @@ App 注册订阅后，先发送该订阅的 snapshot，再发送后续变化。�
 LatestRecordView 包含 deviceId、propertyId、timestamp、reportedAt，及互斥的 value 或 code。timestamp 为采集时间，reportedAt 为批次上报时间；数值精度使用 transformType，float32 可省略，float64 显式提供，异常不提供数值及精度字段。正常零值照常传递。
 
 snapshot 替换对应网关的运行状态和最新记录集合，recordsChanged 只更新消息中的功能。配置删除后的当前功能集合由已发布配置决定，前端读取配置后清除已删除功能的当前记录；HTTP 返回的草稿不参与运行视图过滤。
+
+删除网关时，App 向对应订阅发送 404 错误并结束该订阅。同一连接上的其他网关订阅继续工作。
 
 ```json
 {

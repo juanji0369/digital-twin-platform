@@ -10,5 +10,5 @@ export const Route = createFileRoute('/_authenticated/dashboard/')({
 })
 
 function DashboardRoute() {
-  return <Dashboard gateways={Route.useLoaderData()} />
+  return <Dashboard initialGateways={Route.useLoaderData()} />
 }

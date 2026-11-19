@@ -176,6 +176,7 @@ export interface Session {
 
 export interface GatewayInfo {
   gatewayId: string
+  instanceId: string
   name: string
   status: Status
 }

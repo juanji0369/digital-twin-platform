@@ -1,13 +1,16 @@
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Navigation } from '@/shared/navigation'
 import { useSession } from '@/shared/session'
 import type { GatewayInfo } from '@/monitoring/api'
+import { api } from '@/monitoring/api'
 import { transport } from '@/monitoring/live'
 import { GatewayPanel } from './gateway-panel'
 
 function useFleetCounts(gateways: GatewayInfo[]) {
   const views = useMemo(
-    () => gateways.map((item) => transport.view(item.gatewayId)),
+    () =>
+      gateways.map((item) => transport.view(item.gatewayId, item.instanceId)),
     [gateways],
   )
   const subscribe = useCallback(
@@ -32,8 +35,22 @@ function useFleetCounts(gateways: GatewayInfo[]) {
     .map(Number)
 }
 
-export function Dashboard({ gateways }: { gateways: GatewayInfo[] }) {
+export function Dashboard({
+  initialGateways,
+}: {
+  initialGateways: GatewayInfo[]
+}) {
   const { username } = useSession()
+  const { data: gateways, isRefetchError } = useQuery({
+    queryKey: ['dashboard', 'gateways'],
+    queryFn: ({ signal }) => api<GatewayInfo[]>('/gateways', { signal }),
+    initialData: initialGateways,
+    staleTime: 5000,
+    refetchInterval: 5000,
+    refetchIntervalInBackground: true,
+    gcTime: 0,
+    retry: false,
+  })
   const [keyword, setKeyword] = useState('')
   const [online, offline] = useFleetCounts(gateways)
   const query = keyword.trim().toLowerCase()
@@ -58,6 +75,11 @@ export function Dashboard({ gateways }: { gateways: GatewayInfo[] }) {
             />
           </label>
         </header>
+        {isRefetchError && (
+          <p role="status" className="notice bad">
+            网关名单刷新失败，暂时显示上次结果。
+          </p>
+        )}
         <dl className="surface grid grid-cols-2 divide-x divide-[var(--line)] sm:grid-cols-4">
           {[
             ['全部网关', gateways.length],
@@ -77,7 +99,7 @@ export function Dashboard({ gateways }: { gateways: GatewayInfo[] }) {
         >
           {gateways.map((item) => (
             <GatewayPanel
-              key={item.gatewayId}
+              key={item.instanceId}
               item={item}
               shown={show(item)}
               username={username}

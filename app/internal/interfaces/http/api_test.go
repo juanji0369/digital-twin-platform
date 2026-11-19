@@ -21,6 +21,7 @@ import (
 	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -32,9 +33,9 @@ import (
 
 func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 	ctx := t.Context()
-	view := monitoring.New("g", domain.View{})
+	view := monitoring.New("g", 0, model.Configuration{})
 	views := map[string]*monitoring.Gateway{"g": view}
-	rpc := connectivity.New(nil, nil, views, map[string]string{"g": "token"}, 80*time.Millisecond, 50*time.Millisecond)
+	rpc := connectivity.New(nil, nil, nil, views, map[string]string{"g": "token"}, 80*time.Millisecond, 50*time.Millisecond)
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	pb.RegisterGatewayServiceServer(server, rpc)
@@ -129,7 +130,8 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	defer events.Close()
 	auditing := audit.New(events)
 	queries := application.NewQueries(repo)
-	rpc := connectivity.New(queries.PublishedSnapshot, auditing, map[string]*monitoring.Gateway{}, nil, time.Second, time.Second)
+	receiver := monitoring.NewReceiver(auditing, time.Second)
+	rpc := connectivity.New(queries.PublishedSnapshot, receiver, auditing.Local, map[string]*monitoring.Gateway{}, nil, time.Second, time.Second)
 	configService := application.New(repo, rpc, auditing.Operation)
 	mux := http.NewServeMux()
 	New(configService, rpc, auditing, testAccounts(t)).Register(mux)

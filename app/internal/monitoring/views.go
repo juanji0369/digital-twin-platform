@@ -4,7 +4,6 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
@@ -89,30 +88,61 @@ func (s *Subscription) add(u Update) {
 type Gateway struct {
 	mu         sync.Mutex
 	id         string
+	instanceID string
+	removed    bool
 	connection string
 	session    string
-	view       domain.View
-	index      domain.Index
+	version    uint64
+	devices    int
+	channels   map[string]string
+	properties map[model.Key]struct{}
 	runtime    *model.Snapshot
 	latest     map[model.Key]Latest
 	subs       map[*Subscription]bool
 }
 
-func New(id string, view domain.View) *Gateway {
-	return &Gateway{id: id, connection: "unknown", view: view, index: domain.IndexOf(view.Config), latest: map[model.Key]Latest{}, subs: map[*Subscription]bool{}}
+func New(id string, version uint64, config model.Configuration) *Gateway {
+	gateway := &Gateway{id: id, instanceID: model.ID(), connection: "unknown", latest: map[model.Key]Latest{}, subs: map[*Subscription]bool{}}
+	gateway.indexConfig(version, config)
+	return gateway
 }
 
-func (g *Gateway) SetConfig(view domain.View) {
+func (g *Gateway) InstanceID() string { return g.instanceID }
+
+func (g *Gateway) Remove() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.view = view
-	g.index = domain.IndexOf(view.Config)
+	g.removed = true
+	g.session = ""
+	g.emit("gatewayRemoved", nil)
+	clear(g.subs)
+}
+
+func (g *Gateway) indexConfig(version uint64, config model.Configuration) {
+	g.version = version
+	g.devices = len(config.Devices)
+	g.channels = make(map[string]string)
+	g.properties = make(map[model.Key]struct{})
+	for _, device := range config.Devices {
+		for _, channel := range device.Communication {
+			g.channels[channel.ID] = device.ID
+			for _, property := range channel.Properties {
+				g.properties[model.Key{Device: device.ID, Property: property.ID}] = struct{}{}
+			}
+		}
+	}
+}
+
+func (g *Gateway) SetConfig(version uint64, config model.Configuration) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.indexConfig(version, config)
 	for key := range g.latest {
-		if _, ok := g.index.Properties[key]; !ok {
+		if _, ok := g.properties[key]; !ok {
 			delete(g.latest, key)
 		}
 	}
-	g.emit("configChanged", map[string]any{"version": view.Version})
+	g.emit("configChanged", map[string]any{"version": version})
 	if g.runtime != nil {
 		g.emit("runtimeChanged", map[string]any{"runtime": g.currentRuntime()})
 	}
@@ -136,19 +166,16 @@ func (g *Gateway) Connection(session, state string) {
 	}
 }
 
-func (g *Gateway) Records(session string, at uint64, items []model.Sample) {
+func (g *Gateway) applyRecords(session string, at uint64, items []model.Sample) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.session != session {
+	if g.session == "" || g.session != session {
 		return
 	}
 	var result []Latest
 	for _, r := range items {
-		if !r.Valid() {
-			continue
-		}
 		key := r.Key()
-		if _, ok := g.index.Properties[key]; !ok || g.latest[key].Timestamp >= r.Timestamp {
+		if _, ok := g.properties[key]; !ok || g.latest[key].Timestamp >= r.Timestamp {
 			continue
 		}
 		latest := Latest{r, at}
@@ -160,10 +187,10 @@ func (g *Gateway) Records(session string, at uint64, items []model.Sample) {
 	}
 }
 
-func (g *Gateway) Runtime(session string, s model.Snapshot) {
+func (g *Gateway) applyRuntime(session string, s model.Snapshot) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if session != g.session || g.runtime != nil && g.runtime.Timestamp >= s.Timestamp {
+	if g.session == "" || session != g.session || g.runtime != nil && g.runtime.Timestamp >= s.Timestamp {
 		return
 	}
 	g.runtime = &s
@@ -177,7 +204,7 @@ func (g *Gateway) currentRuntime() *model.Snapshot {
 	s := *g.runtime
 	s.Status.ConnectionIssues = []model.Issue{}
 	for _, i := range g.runtime.Status.ConnectionIssues {
-		if c, ok := g.index.Communications[i.CommunicationID]; ok && c.DeviceID == i.DeviceID {
+		if device, ok := g.channels[i.CommunicationID]; ok && device == i.DeviceID {
 			s.Status.ConnectionIssues = append(s.Status.ConnectionIssues, i)
 		}
 	}
@@ -185,7 +212,7 @@ func (g *Gateway) currentRuntime() *model.Snapshot {
 }
 
 func (g *Gateway) status() StatusView {
-	return StatusView{g.id, g.connection, g.view.Version, g.currentRuntime(), len(g.index.Devices)}
+	return StatusView{g.id, g.connection, g.version, g.currentRuntime(), g.devices}
 }
 
 func (g *Gateway) Status() StatusView {
@@ -197,6 +224,9 @@ func (g *Gateway) Status() StatusView {
 func (g *Gateway) Subscribe() (*Subscription, SnapshotView) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.removed {
+		return nil, SnapshotView{}
+	}
 	s := &Subscription{ready: make(chan struct{}, 1), pending: map[string]Update{}, records: map[model.Key]Latest{}}
 	view := SnapshotView{Status: g.status(), Records: make([]Latest, 0, len(g.latest))}
 	for _, r := range g.latest {

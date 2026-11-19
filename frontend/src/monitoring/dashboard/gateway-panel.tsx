@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { dateTime, stateName } from '@/monitoring/api'
 import type { Configuration, GatewayInfo } from '@/monitoring/api'
-import { useGateway } from '@/monitoring/live'
+import { transport, useGateway } from '@/monitoring/live'
 import { PointList } from './point-list'
 
 function bindings(config?: Configuration) {
@@ -31,7 +31,8 @@ export function GatewayPanel({
   shown: boolean
 }) {
   const { gatewayId, name } = item
-  const live = useGateway(gatewayId)
+  const view = transport.view(gatewayId, item.instanceId)
+  const live = useGateway(view)
   const status = live.status ?? item.status
   const runtime = status.runtime?.status
   const points = useMemo(() => bindings(live.config?.config), [live.config])
@@ -101,7 +102,7 @@ export function GatewayPanel({
         </p>
       )}
       <PointList
-        gateway={gatewayId}
+        view={view}
         username={username}
         points={points}
         loaded={live.config !== null}

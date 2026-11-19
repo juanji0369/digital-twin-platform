@@ -91,7 +91,8 @@ func Run(ctx context.Context) error {
 	}
 	auditing := audit.New(events)
 	queries := application.NewQueries(repo)
-	rpc := connectivity.New(queries.PublishedSnapshot, auditing, map[string]*monitoring.Gateway{}, nil, timeout, retry)
+	receiver := monitoring.NewReceiver(auditing, timeout)
+	rpc := connectivity.New(queries.PublishedSnapshot, receiver, auditing.Local, map[string]*monitoring.Gateway{}, nil, timeout, retry)
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)
 		if e != nil {

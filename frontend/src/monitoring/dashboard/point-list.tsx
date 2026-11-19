@@ -2,7 +2,8 @@ import { Fragment, memo, useEffect, useState } from 'react'
 import { dateTime, protocolName, stateName } from '@/monitoring/api'
 import type { Point, Protocol } from '@/monitoring/api'
 import { TrendChart } from '@/monitoring/chart'
-import { keyOf, transport, usePoint } from '@/monitoring/live'
+import { keyOf, usePoint } from '@/monitoring/live'
+import type { GatewayView } from '@/monitoring/live'
 
 const valueFormat = new Intl.NumberFormat('zh-CN', {
   maximumSignificantDigits: 8,
@@ -16,12 +17,12 @@ type Binding = {
 }
 
 export const PointList = memo(function PointList({
-  gateway,
+  view,
   username,
   points,
   loaded,
 }: {
-  gateway: string
+  view: GatewayView
   username: string
   points: Binding[]
   loaded: boolean
@@ -47,7 +48,7 @@ export const PointList = memo(function PointList({
           {points.map((binding) => (
             <PointRow
               key={keyOf(binding.device, binding.point.id)}
-              gateway={gateway}
+              view={view}
               username={username}
               binding={binding}
             />
@@ -59,18 +60,18 @@ export const PointList = memo(function PointList({
 })
 
 function PointRow({
-  gateway,
+  view,
   username,
   binding,
 }: {
-  gateway: string
+  view: GatewayView
   username: string
   binding: Binding
 }) {
   const { device, deviceName, point, protocol } = binding
   const id = keyOf(device, point.id)
   const preference =
-    'monitoring:pin:' + JSON.stringify([username, gateway, device, point.id])
+    'monitoring:pin:' + JSON.stringify([username, view.id, device, point.id])
   const [pinned, setPinned] = useState(() => {
     try {
       return localStorage.getItem(preference) === '1'
@@ -78,8 +79,7 @@ function PointRow({
       return false
     }
   })
-  const { latest, trend } = usePoint(gateway, device, point.id)
-  const view = transport.view(gateway)
+  const { latest, trend } = usePoint(view, device, point.id)
   useEffect(() => {
     view.setPinned(id, pinned)
     if (pinned) return () => view.setPinned(id, false)

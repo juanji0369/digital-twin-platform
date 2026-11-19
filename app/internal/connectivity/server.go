@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -22,10 +23,8 @@ import (
 
 type ReadConfiguration func(context.Context, string) (domain.View, domain.Index, error)
 
-type Auditing interface {
-	Snapshot(context.Context, string, model.Snapshot) error
-	Local(context.Context, string, string, any) error
-}
+type RecordDiagnostic func(context.Context, string, string, any) error
+
 type Stream = wire.Stream[*pb.AppMessage, *pb.GatewayMessage]
 type peer struct {
 	stream  *Stream
@@ -37,7 +36,8 @@ type peer struct {
 type Server struct {
 	pb.UnimplementedGatewayServiceServer
 	readConfig     ReadConfiguration
-	audit          Auditing
+	receiver       *monitoring.Receiver
+	record         RecordDiagnostic
 	views          map[string]*monitoring.Gateway
 	tokens         map[string][sha256.Size]byte
 	timeout, retry time.Duration
@@ -45,12 +45,12 @@ type Server struct {
 	peers          map[string]*peer
 }
 
-func New(readConfig ReadConfiguration, audit Auditing, views map[string]*monitoring.Gateway, tokens map[string]string, timeout, retry time.Duration) *Server {
+func New(readConfig ReadConfiguration, receiver *monitoring.Receiver, record RecordDiagnostic, views map[string]*monitoring.Gateway, tokens map[string]string, timeout, retry time.Duration) *Server {
 	digests := make(map[string][sha256.Size]byte, len(tokens))
 	for id, token := range tokens {
 		digests[id] = sha256.Sum256([]byte(token))
 	}
-	return &Server{readConfig: readConfig, audit: audit, views: views, tokens: digests, timeout: timeout, retry: retry, peers: map[string]*peer{}}
+	return &Server{readConfig: readConfig, receiver: receiver, record: record, views: views, tokens: digests, timeout: timeout, retry: retry, peers: map[string]*peer{}}
 }
 
 func (s *Server) View(id string) *monitoring.Gateway {
@@ -62,7 +62,7 @@ func (s *Server) View(id string) *monitoring.Gateway {
 func (s *Server) Register(id string, view domain.View, digest [sha256.Size]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.views[id] = monitoring.New(id, view)
+	s.views[id] = monitoring.New(id, view.Version, view.Config)
 	s.tokens[id] = digest
 }
 
@@ -74,7 +74,7 @@ func (s *Server) Version(id string) uint64 {
 }
 
 func (s *Server) ApplyConfiguration(id string, view domain.View, newVersion bool) {
-	s.View(id).SetConfig(view)
+	s.View(id).SetConfig(view.Version, view.Config)
 	if newVersion {
 		s.Notify(id, view.Version)
 	}
@@ -93,6 +93,9 @@ func (s *Server) Remove(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.disconnect(id)
+	if view := s.views[id]; view != nil {
+		view.Remove()
+	}
 	delete(s.tokens, id)
 	delete(s.views, id)
 }
@@ -260,41 +263,26 @@ func (s *Server) dispatch(p *peer, id string, view *monitoring.Gateway, m *pb.Ga
 			return status.Error(codes.PermissionDenied, "网关归属错误")
 		}
 		items := make([]model.Sample, 0, len(r.Records))
-		valid := r.Timestamp > 0 && r.BatchId != "" && len(r.Records) > 0
-		seen := map[model.Key]bool{}
 		for _, sample := range r.Records {
-			v := wire.SampleModel(sample)
-			if seen[v.Key()] || !v.Valid() {
-				valid = false
-				break
-			}
-			seen[v.Key()] = true
-			items = append(items, v)
+			items = append(items, wire.SampleModel(sample))
 		}
-		if valid {
-			view.Records(p.id, r.Timestamp, items)
-		} else {
-			s.local(id, "app.error", map[string]string{"operation": "collection.report", "reason": "invalid_batch"})
-		}
+		s.receiver.Records(ctx, view, p.id, r.BatchId, r.Timestamp, items)
 		return nil
 	case *pb.GatewayMessage_StatusReportReq:
 		r := body.StatusReportReq
 		if r.GetGatewayId() != id {
 			return status.Error(codes.PermissionDenied, "网关归属错误")
 		}
-		runtime, err := wire.RuntimeModel(r.GetStatus())
-		if err != nil || r.Timestamp == 0 {
+		snapshot := model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.GetStatus())}
+		switch err := s.receiver.Snapshot(ctx, view, p.id, snapshot); {
+		case errors.Is(err, monitoring.ErrInvalidSnapshot):
 			out.Code = uint32(codes.InvalidArgument)
-			out.Message = "状态快照非法"
-			break
-		}
-		snapshot := model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: runtime}
-		if err = s.audit.Snapshot(ctx, id, snapshot); err != nil {
+			out.Message = err.Error()
+		case err != nil:
 			out.Code = uint32(codes.Internal)
 			out.Message = "状态事件写入失败"
 			slog.Error("状态事件写入失败", "gateway", id, "error", err)
-		} else {
-			view.Runtime(p.id, snapshot)
+		default:
 			out.Body = &pb.AppMessage_ReportResp{ReportResp: &pb.ReportResp{Timestamp: model.Now()}}
 		}
 	}
@@ -343,7 +331,7 @@ func (s *Server) sendVersions(id string, p *peer) {
 func (s *Server) local(id, kind string, details any) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
-	if err := s.audit.Local(ctx, kind, id, details); err != nil {
+	if err := s.record(ctx, kind, id, details); err != nil {
 		slog.Error("业务事件写入失败", "gateway", id, "error", err)
 	}
 }

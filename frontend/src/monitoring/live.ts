@@ -41,7 +41,7 @@ type Push = {
   }
 }[keyof Data]
 
-class View {
+export class GatewayView {
   readonly listeners = new Set<Notify>()
   readonly pointListeners = new Map<string, Set<Notify>>()
   readonly readings = new Map<string, Reading>()
@@ -51,7 +51,10 @@ class View {
   subscriptionId = ''
   private request?: AbortController
 
-  constructor(readonly id: string) {}
+  constructor(
+    readonly id: string,
+    readonly instanceId: string,
+  ) {}
 
   change(patch: Partial<Meta>) {
     this.meta = { ...this.meta, ...patch }
@@ -86,7 +89,14 @@ class View {
       this.change({
         config,
         error: '',
-        status: this.meta.status === startStatus ? status : this.meta.status,
+        status: {
+          ...(this.meta.status === startStatus
+            ? status
+            : (this.meta.status ?? status)),
+          // 快照和连接变化可能在 HTTP 请求期间到达，发布版本及设备数仍以配置响应为准。
+          version: config.version,
+          deviceTotal: config.config.devices.length,
+        },
       })
     } catch (error) {
       if (!ctrl.signal.aborted) {
@@ -198,7 +208,7 @@ class View {
 }
 
 class Transport {
-  private views = new Map<string, View>()
+  private views = new Map<string, GatewayView>()
   private socket?: WebSocket
   private timer?: ReturnType<typeof setTimeout>
   private delay = 500
@@ -221,16 +231,17 @@ class Transport {
     this.views.clear()
   }
 
-  view(id: string) {
+  view(id: string, instanceId: string) {
     let view = this.views.get(id)
-    if (!view) {
-      view = new View(id)
+    if (view?.instanceId !== instanceId) {
+      view = new GatewayView(id, instanceId)
       this.views.set(id, view)
     }
     return view
   }
 
-  acquire(view: View) {
+  acquire(view: GatewayView) {
+    this.views.set(view.id, view)
     view.hold++
     if (view.hold === 1) {
       if (!view.meta.config) void view.reload()
@@ -250,6 +261,7 @@ class Transport {
       }
       view.subscriptionId = ''
       view.stop()
+      if (this.views.get(view.id) === view) this.views.delete(view.id)
       if (![...this.views.values()].some((v) => v.hold > 0)) this.stop()
     }
   }
@@ -265,7 +277,7 @@ class Transport {
     socket?.close()
   }
 
-  private subscribe(view: View) {
+  private subscribe(view: GatewayView) {
     const subscriptionId = crypto.randomUUID()
     view.subscriptionId = subscriptionId
     this.socket?.send(
@@ -332,8 +344,7 @@ class Transport {
 
 export const transport = new Transport()
 
-export function useGateway(id: string): Meta {
-  const view = transport.view(id)
+export function useGateway(view: GatewayView): Meta {
   useEffect(() => transport.acquire(view), [view])
   return useSyncExternalStore(
     (notify) => {
@@ -345,11 +356,10 @@ export function useGateway(id: string): Meta {
 }
 
 export function usePoint(
-  gateway: string,
+  view: GatewayView,
   device: string,
   property: string,
 ): Reading {
-  const view = transport.view(gateway)
   const subscribe = useCallback(
     (notify: Notify) => view.subscribePoint({ device, property }, notify),
     [view, device, property],

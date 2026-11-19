@@ -1,0 +1,57 @@
+package domain
+
+import (
+	"cmp"
+	"slices"
+
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+)
+
+func ValidBatch(id string, reportedAt uint64, items []model.Sample) bool {
+	if id == "" || reportedAt == 0 || len(items) == 0 {
+		return false
+	}
+	seen := make(map[model.Key]struct{}, len(items))
+	for _, item := range items {
+		if !item.Valid() {
+			return false
+		}
+		key := item.Key()
+		if _, ok := seen[key]; ok {
+			return false
+		}
+		seen[key] = struct{}{}
+	}
+	return true
+}
+
+func NormalizeSnapshot(snapshot model.Snapshot) (model.Snapshot, bool) {
+	validState := func(state model.State) bool {
+		return state.Status != "" && state.Timestamp > 0
+	}
+	status := snapshot.Status
+	if snapshot.Timestamp == 0 || !validState(status.Storage.Config) || !validState(status.Storage.Collection) {
+		return model.Snapshot{}, false
+	}
+	issues := make([]model.Issue, 0, len(status.ConnectionIssues))
+	seen := make(map[[2]string]struct{}, len(status.ConnectionIssues))
+	for _, issue := range status.ConnectionIssues {
+		key := [2]string{issue.DeviceID, issue.CommunicationID}
+		_, duplicate := seen[key]
+		if duplicate || key[0] == "" || key[1] == "" || issue.Status == "OK" || !validState(issue.State) {
+			return model.Snapshot{}, false
+		}
+		seen[key] = struct{}{}
+		issues = append(issues, issue)
+	}
+
+	// 先排序再做审计去重，使同一快照的连接问题顺序不影响识别。
+	slices.SortFunc(issues, func(a, b model.Issue) int {
+		if order := cmp.Compare(a.DeviceID, b.DeviceID); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.CommunicationID, b.CommunicationID)
+	})
+	snapshot.Status.ConnectionIssues = issues
+	return snapshot, true
+}
