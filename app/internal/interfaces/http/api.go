@@ -13,13 +13,11 @@ import (
 	"sync"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -312,22 +310,8 @@ func (a *API) history(w http.ResponseWriter, r *http.Request, _ *session, id str
 		result(w, nil, records.ErrFilter)
 		return
 	}
-	response, err := a.rpc.Call(r.Context(), id, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_HistoryReq{
-		HistoryReq: &pb.HistoryReq{DeviceId: f.Device, PropertyIds: f.Properties, From: f.From, To: f.To, PageSize: f.Size, Cursor: f.Cursor, Timestamp: model.Now()}}})
-	if err != nil {
-		result(w, nil, err)
-		return
-	}
-	h := response.GetHistoryResp()
-	if h == nil {
-		result(w, nil, errors.New("历史响应缺少数据"))
-		return
-	}
-	page := records.Page[records.HistoryRecord]{Data: []records.HistoryRecord{}, NextCursor: h.NextCursor}
-	for _, r := range h.Records {
-		page.Data = append(page.Data, records.HistoryRecord{ID: r.RecordId, Sample: wire.SampleModel(r.Sample), StoredAt: r.StoredAt})
-	}
-	result(w, page, nil)
+	page, err := a.rpc.History(r.Context(), id, f)
+	result(w, page, err)
 }
 
 func (a *API) statusHistory(w http.ResponseWriter, r *http.Request, _ *session, id string) {
@@ -336,30 +320,8 @@ func (a *API) statusHistory(w http.ResponseWriter, r *http.Request, _ *session, 
 		result(w, nil, err)
 		return
 	}
-	response, err := a.rpc.Call(r.Context(), id, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_StatusHistoryReq{
-		StatusHistoryReq: &pb.StatusHistoryReq{From: f.From, To: f.To, PageSize: f.Size, Cursor: f.Cursor, Timestamp: model.Now()}}})
-	if err != nil {
-		result(w, nil, err)
-		return
-	}
-	h := response.GetStatusHistoryResp()
-	if h == nil {
-		result(w, nil, errors.New("状态历史响应缺少数据"))
-		return
-	}
-	page := records.Page[records.StatusRecord]{Data: []records.StatusRecord{}, NextCursor: h.NextCursor}
-	for _, r := range h.Records {
-		item := records.StatusRecord{ID: r.EventId, GatewayID: id, OccurredAt: r.OccurredAt, Version: r.Version, Issues: []model.Issue{},
-			Storage: map[string]model.State{}, RequestID: r.RequestId, CompletedAt: r.CompletedAt, Success: r.Success, FailureReason: r.FailureReason, StoredAt: r.StoredAt}
-		for _, i := range r.ConnectionIssues {
-			item.Issues = append(item.Issues, wire.IssueModel(i))
-		}
-		for k, s := range r.StorageIssues {
-			item.Storage[k] = wire.StateModel(s)
-		}
-		page.Data = append(page.Data, item)
-	}
-	result(w, page, nil)
+	page, err := a.rpc.StatusHistory(r.Context(), id, f)
+	result(w, page, err)
 }
 
 func (a *API) eventPage(w http.ResponseWriter, r *http.Request, _ *session, id string) {
