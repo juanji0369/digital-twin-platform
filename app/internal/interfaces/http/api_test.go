@@ -137,11 +137,18 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	configService := application.New(repo, sessions, auditing.Operation)
 	mux := http.NewServeMux()
 	New(configService, sessions, auditing, testAccounts(t)).Register(mux)
-	request := func(method, path, body string, cookie *http.Cookie, want int, data any) *httptest.ResponseRecorder {
+	request := func(method, path, body string, cookie *http.Cookie, want int, data any, headers ...http.Header) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://example/api"+path, strings.NewReader(body))
 		if cookie != nil {
 			r.AddCookie(cookie)
+		}
+		for _, values := range headers {
+			for key, list := range values {
+				for _, value := range list {
+					r.Header.Add(key, value)
+				}
+			}
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
@@ -158,10 +165,33 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"一号"}`, nil, 401, nil)
 	request("POST", "/session/login", `{"username":"operator","password":"wrong-password"}`, nil, 401, nil)
 	operator := request("POST", "/session/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
+	draftMatch := func(revision string) http.Header { return http.Header{draftRevisionHeader: {revision}} }
 	var created, rotated map[string]string
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"一号"}`, operator, 200, &created)
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"重复"}`, operator, 409, nil)
 	request("POST", "/gateways", `{"gatewayId":"g2","name":"二号"}`, operator, 200, nil)
+	other := request("POST", "/session/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
+	config2 := "/gateway/g2/config"
+	const draftA = `{"gatewayId":"g2","reportInterval":1500,"devices":[]}`
+	const draftB = `{"gatewayId":"g2","reportInterval":2300,"devices":[]}`
+	var baseline, first, second, afterPublish, afterRead application.DraftView
+	request("GET", config2+"/draft", "", operator, 200, &baseline)
+	request("PUT", config2+"/draft", draftA, operator, 200, &first, draftMatch(baseline.Revision))
+	request("PUT", config2+"/draft", draftB, other, 409, nil, draftMatch(baseline.Revision))
+	request("PUT", config2+"/draft", draftB, other, 200, &second, draftMatch(first.Revision))
+	request("POST", config2+"/publish", "", operator, 409, nil, draftMatch(first.Revision))
+	request("DELETE", config2+"/draft", "", operator, 409, nil, draftMatch(first.Revision))
+	var untouched domain.View
+	request("GET", config2, "", operator, 200, &untouched)
+	if untouched.Version != 0 {
+		t.Fatalf("stale publish changed the published version: %+v", untouched)
+	}
+	request("POST", config2+"/publish", "", other, 200, &afterPublish, draftMatch(second.Revision))
+	request("GET", config2+"/draft", "", operator, 200, &afterRead)
+	if afterRead.Version != 1 || afterRead.Config.ReportInterval != 2300 || afterRead.Revision != afterPublish.Revision || afterRead.Revision == second.Revision {
+		t.Fatalf("unexpected published revision: %+v", afterRead)
+	}
+	request("DELETE", config2+"/draft", "", operator, 200, nil, draftMatch(afterRead.Revision))
 	request("PATCH", "/gateways/g1", `{"name":"一号机组"}`, operator, 200, nil)
 	request("POST", "/gateways/g1/token", "", nil, 401, nil)
 	request("POST", "/gateways/g1/token", "", operator, 200, &rotated)
@@ -179,12 +209,14 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatalf("unexpected visible gateways: %+v", list)
 	}
 
+	oldInstance := list[0].InstanceID
 	config := "/gateway/g1/config"
 	readDraft := func(method, body string, version float64, hasDraft bool) {
 		t.Helper()
 		var draft map[string]any
 		request(method, config+"/draft", body, operator, 200, &draft)
-		if len(draft) != 3 || draft["config"] == nil || draft["version"] != version || draft["hasDraft"] != hasDraft {
+		revision, _ := draft["revision"].(string)
+		if len(revision) != 64 || draft["config"] == nil || draft["version"] != version || draft["hasDraft"] != hasDraft {
 			t.Fatalf("unexpected draft response: %+v", draft)
 		}
 	}
@@ -205,7 +237,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatalf("rejected publish modified the active configuration: %+v", published)
 	}
 	request("DELETE", config+"/draft", "", nil, 401, nil)
-	var restored draftView
+	var restored application.DraftView
 	request("DELETE", config+"/draft", "", operator, 200, &restored)
 	if restored.HasDraft || restored.Version != 1 || restored.Config.ReportInterval != 500 || len(restored.Config.Devices) != 1 || len(restored.Config.Devices[0].Communication) != 1 {
 		t.Fatalf("draft discard did not restore the published configuration: %+v", restored)
@@ -273,6 +305,14 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatalf("deletion must close the active stream: %v", err)
 	}
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"重新登记"}`, operator, 200, nil)
+	stale := http.Header{gatewayInstanceHeader: {oldInstance}}
+	request("PATCH", "/gateways/g1", `{"name":"旧窗口"}`, operator, 409, nil, stale)
+	request("POST", "/gateways/g1/token", "", operator, 409, nil, stale)
+	request("DELETE", "/gateways/g1", "", operator, 409, nil, stale)
+	request("GET", "/gateways", "", operator, 200, &list)
+	if len(list) != 2 || list[0].Name != "重新登记" || list[0].InstanceID == oldInstance {
+		t.Fatalf("stale operations affected the replacement gateway: %+v", list)
+	}
 	if _, err := connect(reissued["token"]).Recv(); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("deleted token must be rejected after registration: %v", err)
 	}

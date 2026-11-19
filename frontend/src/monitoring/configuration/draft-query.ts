@@ -4,12 +4,12 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { api, pathFor } from '@/monitoring/api'
-import type { Configuration, ConfigView, DraftView } from '@/monitoring/api'
+import type { Configuration, DraftView } from '@/monitoring/api'
 
 type DraftCommand =
-  | { type: 'save'; config: Configuration }
-  | { type: 'publish' }
-  | { type: 'discard' }
+  | { type: 'save'; config: Configuration; revision: string }
+  | { type: 'publish' | 'discard'; revision: string }
+  | { type: 'reload' }
 
 export function draftQuery(gateway: string) {
   return queryOptions({
@@ -32,9 +32,16 @@ export function useSaveDraft(gateway: string) {
     networkMode: 'always',
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async (command: DraftCommand) => {
+      if (command.type === 'reload') {
+        const draft = await api<DraftView>(path + '/draft')
+        client.setQueryData(queryKey, draft)
+        return draft
+      }
+      const headers = { 'X-Draft-Revision': command.revision }
       if (command.type === 'discard') {
         const draft = await api<DraftView>(path + '/draft', {
           method: 'DELETE',
+          headers,
         })
         client.setQueryData(queryKey, draft)
         return draft
@@ -44,17 +51,18 @@ export function useSaveDraft(gateway: string) {
         const draft = await api<DraftView>(path + '/draft', {
           method: 'PUT',
           body: JSON.stringify(command.config),
+          headers,
         })
         client.setQueryData(queryKey, draft)
         return draft
       }
 
-      const published = await api<ConfigView>(path + '/publish', {
+      const published = await api<DraftView>(path + '/publish', {
         method: 'POST',
+        headers,
       })
-      const draft = { ...published, hasDraft: true }
-      client.setQueryData(queryKey, draft)
-      return draft
+      client.setQueryData(queryKey, published)
+      return published
     },
   })
 }

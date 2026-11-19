@@ -77,6 +77,13 @@ func (s *Service) Version(id string) uint64 {
 	return 0
 }
 
+func (s *Service) InstanceID(id string) string {
+	if view := s.View(id); view != nil {
+		return view.InstanceID()
+	}
+	return ""
+}
+
 func (s *Service) ApplyConfiguration(id string, view domain.View, newVersion bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

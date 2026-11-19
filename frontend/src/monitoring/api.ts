@@ -34,6 +34,7 @@ export interface ConfigView {
 
 export interface DraftView extends ConfigView {
   hasDraft: boolean
+  revision: string
 }
 export interface Sample {
   deviceId: string

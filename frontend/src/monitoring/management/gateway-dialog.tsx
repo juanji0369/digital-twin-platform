@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { FieldLabel } from '@/shared/field-label'
-import { api, messageFor } from '@/monitoring/api'
+import { api, ApiError, messageFor } from '@/monitoring/api'
 import type { GatewayInfo } from '@/monitoring/api'
 
 export type GatewayAction =
@@ -25,6 +25,7 @@ export function GatewayDialog({
   }>()
   const [copyStatus, setCopyStatus] = useState('')
   const [error, setError] = useState('')
+  const [stale, setStale] = useState(false)
   const form = useForm({
     defaultValues: {
       gatewayId: action.type === 'create' ? '' : action.item.gatewayId,
@@ -34,8 +35,12 @@ export function GatewayDialog({
       setError('')
       try {
         const path = '/gateways/' + encodeURIComponent(value.gatewayId)
+        const headers =
+          action.type === 'create'
+            ? undefined
+            : { 'X-Gateway-Instance': action.item.instanceId }
         if (action.type === 'delete') {
-          await api(path, { method: 'DELETE' })
+          await api(path, { method: 'DELETE', headers })
           await refresh()
           close()
           return
@@ -44,12 +49,14 @@ export function GatewayDialog({
           action.type === 'rename'
             ? await api<{ token?: string }>(path, {
                 method: 'PATCH',
+                headers,
                 body: JSON.stringify({ name: value.name }),
               })
             : await api<{ token: string }>(
                 action.type === 'create' ? '/gateways' : path + '/token',
                 {
                   method: 'POST',
+                  headers,
                   body:
                     action.type === 'create'
                       ? JSON.stringify(value)
@@ -62,6 +69,11 @@ export function GatewayDialog({
         await refresh()
       } catch (err) {
         setError(messageFor(err))
+        setStale(
+          action.type !== 'create' &&
+            err instanceof ApiError &&
+            (err.code === 404 || err.code === 409),
+        )
       }
     },
   })
@@ -101,7 +113,8 @@ export function GatewayDialog({
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!credentials && !form.state.isSubmitting) void form.handleSubmit()
+          if (!credentials && !stale && !form.state.isSubmitting)
+            void form.handleSubmit()
         }}
       >
         <h2 id="gateway-dialog-title">{title}</h2>
@@ -197,7 +210,20 @@ export function GatewayDialog({
               >
                 {credentials ? '完成' : '取消'}
               </button>
-              {!credentials && (
+              {stale && (
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    close()
+                    void refresh()
+                  }}
+                >
+                  刷新列表
+                </button>
+              )}
+              {!credentials && !stale && (
                 <button
                   className={action.type === 'delete' ? 'danger' : 'primary'}
                   type="submit"

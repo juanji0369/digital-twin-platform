@@ -225,7 +225,7 @@ func result(w http.ResponseWriter, data any, err error) {
 		respond(w, 200, data)
 	case errors.Is(err, domain.ErrInvalid), errors.Is(err, domain.ErrInvalidGateway):
 		respond(w, 400, err.Error())
-	case errors.Is(err, domain.ErrNoDraft), errors.Is(err, domain.ErrGatewayExists):
+	case errors.Is(err, domain.ErrNoDraft), errors.Is(err, domain.ErrGatewayExists), errors.Is(err, application.ErrDraftConflict), errors.Is(err, application.ErrGatewayReplaced):
 		respond(w, 409, err.Error())
 	case errors.Is(err, connectivity.ErrGatewayOffline):
 		respond(w, 503, "网关离线或暂不可用")
@@ -250,15 +250,13 @@ func result(w http.ResponseWriter, data any, err error) {
 	}
 }
 
-type draftView struct {
-	domain.View
-	HasDraft bool `json:"hasDraft"`
-}
+const draftRevisionHeader = "X-Draft-Revision"
 
 func (a *API) draft(w http.ResponseWriter, r *http.Request, _ *session, id string) {
-	v, hasDraft, err := a.config.Draft(r.Context(), id)
-	result(w, draftView{View: v, HasDraft: hasDraft}, err)
+	v, err := a.config.Draft(r.Context(), id)
+	result(w, v, err)
 }
+
 func (a *API) published(w http.ResponseWriter, r *http.Request, _ *session, id string) {
 	v, e := a.config.Published(r.Context(), id)
 	result(w, v, e)
@@ -278,17 +276,17 @@ func (a *API) save(w http.ResponseWriter, r *http.Request, s *session, id string
 		respond(w, 400, "配置 JSON 非法")
 		return
 	}
-	v, err := a.config.SaveDraft(r.Context(), id, s.username, c)
-	result(w, draftView{View: v, HasDraft: true}, err)
+	v, err := a.config.SaveDraft(r.Context(), id, s.username, r.Header.Get(draftRevisionHeader), c)
+	result(w, v, err)
 }
 
 func (a *API) discardDraft(w http.ResponseWriter, r *http.Request, s *session, id string) {
-	v, err := a.config.DiscardDraft(r.Context(), id, s.username)
-	result(w, draftView{View: v}, err)
+	v, err := a.config.DiscardDraft(r.Context(), id, s.username, r.Header.Get(draftRevisionHeader))
+	result(w, v, err)
 }
 
 func (a *API) publish(w http.ResponseWriter, r *http.Request, s *session, id string) {
-	v, err := a.config.Publish(r.Context(), id, s.username)
+	v, err := a.config.Publish(r.Context(), id, s.username, r.Header.Get(draftRevisionHeader))
 	result(w, v, err)
 }
 

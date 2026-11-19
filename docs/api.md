@@ -52,6 +52,8 @@ App 使用 SQLite 中的预设账号验证登录。浏览器会话保存在服�
 
 `instanceId` 标识当前 App 进程中的一次网关登记。改名和轮换保留该值。删除后重新登记相同 `gatewayId` 时使用新值。
 
+浏览器通过 `X-Gateway-Instance` 将改名、轮换和删除绑定到列表中选定的登记实例。同 ID 已重新登记时返回 409，原登记已删除时返回 404。脚本可省略该请求头，以请求时的网关 ID 操作。
+
 创建后网关处于待连接、版本 0。Token 仅在创建和轮换响应中提供，App 保存摘要。轮换使旧凭据失效并断开当前 gRPC 流，Gateway 使用新 Token 重新接入。删除移除登记和 App 配置，使旧凭据失效并断开当前 gRPC 流。删除不存在的网关返回 404。各管理操作均记录审计事件。
 
 ## 配置接口
@@ -63,19 +65,21 @@ App 使用 SQLite 中的预设账号验证登录。浏览器会话保存在服�
 | GET `/draft` | 无 | DraftView |
 | PUT `/draft` | 完整 GatewayConfiguration | 保存后的 DraftView |
 | DELETE `/draft` | 无 | 当前发布配置及 `hasDraft: false` 的 DraftView |
-| POST `/publish` | 无；提交当前已保存草稿 | PublishedView |
+| POST `/publish` | 无请求体，提交已保存草稿 | PublishedView，另含 `hasDraft: true` 和草稿 `revision` |
 | GET 空路径 | 无 | PublishedView |
 
 无已保存草稿时，GET /draft 返回当前配置和 `hasDraft: false`，POST /publish 返回 409。PUT 保存当前网关的完整草稿，devices、communication、properties 数组表示完整集合，不是增量；遗漏的对象从草稿中移除。配置编辑及按钮流程见[前端设计](./frontend.md#配置编辑)。
 发布时比较完整草稿与已发布配置；发布成功后保留对应草稿内容，失败时保留草稿供修改。
 DELETE /draft 撤回该网关已保存的草稿。删除只作用于草稿，返回同一事务中读取的已发布配置。无草稿时返回同样的结果，成功删除时记录操作事件。
+
+浏览器在保存、撤回和发布请求中通过 `X-Draft-Revision` 提交基线标识。「保存并发布」使用 PUT 响应中的新标识发起发布。基线已变化时返回 409，待重新读取草稿后处理。该请求头可省略，省略时操作针对服务端当时的草稿。
 App 发布时要求每台设备至少有一个通信配置，每个通信配置至少有一个功能。设备的 communication 或通信配置的 properties 为空时返回 400，保持已发布版本不变。网关可以发布空设备列表，草稿可以保存未配完的设备。Gateway 直接应用 App 已校验的配置。
 发布结果表示配置已提交，网关离线仍可发布；版本通知及等待由 App 配置发布流程处理。
 
 | 结构 | 字段 |
 | --- | --- |
 | GatewayConfiguration | gatewayId：字符串；reportInterval：正整数，默认 1000；devices：完整设备配置数组 |
-| DraftView | version：当前发布版本；config：GatewayConfiguration；hasDraft：是否有已保存的草稿 |
+| DraftView | version：当前发布版本；config：GatewayConfiguration；hasDraft：是否有已保存的草稿；revision：当前登记实例和草稿基线的比较标识 |
 | PublishedView | version：发布版本；config：GatewayConfiguration |
 
 设备、通信和功能字段遵循设备模型。HTTP 配置包含 remark、unit 等展示字段；生效版本由 App 管理。

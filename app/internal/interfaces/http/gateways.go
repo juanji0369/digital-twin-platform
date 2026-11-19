@@ -6,6 +6,8 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
 )
 
+const gatewayInstanceHeader = "X-Gateway-Instance"
+
 type gatewayInfo struct {
 	ID         string                `json:"gatewayId"`
 	InstanceID string                `json:"instanceId"`
@@ -21,9 +23,9 @@ func (a *API) gateways(w http.ResponseWriter, r *http.Request, _ *session) {
 	}
 	out := make([]gatewayInfo, 0, len(items))
 	for _, item := range items {
-		if view := a.gatewaysService.View(item.ID); view != nil {
+		if view := a.gatewaysService.View(item.ID); view != nil && view.InstanceID() == item.InstanceID {
 			out = append(out, gatewayInfo{
-				ID: item.ID, InstanceID: view.InstanceID(), Name: item.Name, Status: view.Status(),
+				ID: item.ID, InstanceID: item.InstanceID, Name: item.Name, Status: view.Status(),
 			})
 		}
 	}
@@ -51,17 +53,17 @@ func (a *API) renameGateway(w http.ResponseWriter, r *http.Request, s *session) 
 		respond(w, 400, "网关名称须为 1 至 100 字")
 		return
 	}
-	item, err := a.config.RenameGateway(r.Context(), r.PathValue("gatewayId"), input.Name, s.username)
+	item, err := a.config.RenameGateway(r.Context(), r.PathValue("gatewayId"), input.Name, s.username, r.Header.Get(gatewayInstanceHeader))
 	result(w, map[string]string{"gatewayId": item.ID, "name": item.Name}, err)
 }
 
 func (a *API) rotateGateway(w http.ResponseWriter, r *http.Request, s *session) {
 	id := r.PathValue("gatewayId")
-	token, err := a.config.RotateGateway(r.Context(), id, s.username)
+	token, err := a.config.RotateGateway(r.Context(), id, s.username, r.Header.Get(gatewayInstanceHeader))
 	result(w, map[string]string{"gatewayId": id, "token": token}, err)
 }
 
 func (a *API) deleteGateway(w http.ResponseWriter, r *http.Request, s *session) {
-	err := a.config.DeleteGateway(r.Context(), r.PathValue("gatewayId"), s.username)
+	err := a.config.DeleteGateway(r.Context(), r.PathValue("gatewayId"), s.username, r.Header.Get(gatewayInstanceHeader))
 	result(w, struct{}{}, err)
 }

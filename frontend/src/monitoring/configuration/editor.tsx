@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { FieldLabel } from '@/shared/field-label'
-import { messageFor } from '@/monitoring/api'
+import { ApiError, messageFor } from '@/monitoring/api'
 import type { DraftView } from '@/monitoring/api'
 import { draftQuery, useSaveDraft } from './draft-query'
 import { ConfigurationStructure } from './structure'
@@ -35,6 +35,7 @@ function DraftEditor({
 }) {
   const [saved, setSaved] = useState(draft)
   const [notice, setNotice] = useState({ text: '', bad: false })
+  const [conflict, setConflict] = useState(false)
   const [revision, setRevision] = useState(0)
   const inFlight = useRef(false)
   const leaveDialog = useRef<HTMLDialogElement>(null)
@@ -61,14 +62,19 @@ function DraftEditor({
     form.reset({ config: result.config })
   }
 
-  const discardDraft = async () => {
+  const resolveConflict = async (keepLocal: boolean) => {
     if (inFlight.current) return
     inFlight.current = true
-    setNotice({ text: '', bad: false })
+    const local = form.state.values.config
     try {
-      resetBaseline(await mutateAsync({ type: 'discard' }))
+      resetBaseline(await mutateAsync({ type: 'reload' }))
+      if (keepLocal) form.setFieldValue('config', local)
       setRevision((value) => value + 1)
-      setNotice({ text: '草稿已撤回', bad: false })
+      setConflict(false)
+      setNotice({
+        text: keepLocal ? '已保留本地内容，请核对后保存。' : '已载入最新配置',
+        bad: false,
+      })
     } catch (error) {
       setNotice({ text: messageFor(error), bad: true })
     } finally {
@@ -76,8 +82,27 @@ function DraftEditor({
     }
   }
 
+  const discardDraft = async () => {
+    if (inFlight.current || conflict) return
+    inFlight.current = true
+    setNotice({ text: '', bad: false })
+    try {
+      resetBaseline(
+        await mutateAsync({ type: 'discard', revision: saved.revision }),
+      )
+      setRevision((value) => value + 1)
+      setNotice({ text: '草稿已撤回', bad: false })
+    } catch (error) {
+      setConflict(error instanceof ApiError && error.code === 409)
+      setNotice({ text: messageFor(error), bad: true })
+    } finally {
+      inFlight.current = false
+    }
+  }
+
   const save = async (publish: boolean) => {
-    if (inFlight.current || !(publish ? canPublish : dirty)) return false
+    if (inFlight.current || conflict || !(publish ? canPublish : dirty))
+      return false
     const config = form.state.values.config
     if (!Number.isInteger(config.reportInterval) || config.reportInterval < 1) {
       setNotice({ text: '上报间隔必须是正整数。', bad: true })
@@ -119,13 +144,23 @@ function DraftEditor({
     inFlight.current = true
     setNotice({ text: '', bad: false })
     let draftSaved = false
+    let expected = saved.revision
     try {
       if (dirty) {
-        resetBaseline(await mutateAsync({ type: 'save', config }))
+        const result = await mutateAsync({
+          type: 'save',
+          config,
+          revision: expected,
+        })
+        resetBaseline(result)
+        expected = result.revision
         draftSaved = true
       }
       if (publish) {
-        const result = await mutateAsync({ type: 'publish' })
+        const result = await mutateAsync({
+          type: 'publish',
+          revision: expected,
+        })
         resetBaseline(result)
         setNotice({ text: `已发布 · 版本 ${result.version}`, bad: false })
       } else {
@@ -133,6 +168,7 @@ function DraftEditor({
       }
       return true
     } catch (error) {
+      setConflict(error instanceof ApiError && error.code === 409)
       const detail = messageFor(error)
       setNotice({
         text: draftSaved ? `草稿已保存，发布失败：${detail}` : detail,
@@ -153,6 +189,29 @@ function DraftEditor({
         >
           {notice.text}
         </p>
+      )}
+      {conflict && (
+        <div className="surface space-y-2 p-4">
+          <p className="text-sm">
+            载入最新配置会替换当前内容。保留本地内容后，可以核对并重新保存。
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() => void resolveConflict(false)}
+            >
+              载入最新配置
+            </button>
+            <button
+              className="secondary"
+              disabled={busy}
+              onClick={() => void resolveConflict(true)}
+            >
+              保留我的内容
+            </button>
+          </div>
+        </div>
       )}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         <div className="surface flex flex-wrap items-end justify-between gap-4 p-4">
@@ -190,6 +249,7 @@ function DraftEditor({
             {saved.hasDraft && (
               <button
                 className="ghost"
+                disabled={conflict}
                 onClick={() => discardDialog.current?.showModal()}
               >
                 撤回草稿
@@ -197,14 +257,14 @@ function DraftEditor({
             )}
             <button
               className="secondary"
-              disabled={!dirty}
+              disabled={!dirty || conflict}
               onClick={() => void save(false)}
             >
               保存草稿
             </button>
             <button
               className="primary"
-              disabled={!canPublish}
+              disabled={!canPublish || conflict}
               onClick={() => void save(true)}
             >
               {dirty ? '保存并发布' : '发布'}
@@ -268,7 +328,7 @@ function DraftEditor({
             {dirty && (
               <button
                 className="primary"
-                disabled={busy}
+                disabled={busy || conflict}
                 onClick={async () => {
                   if (await save(false)) blocker.proceed()
                 }}
