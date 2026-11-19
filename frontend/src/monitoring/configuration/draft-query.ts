@@ -7,9 +7,9 @@ import { api, pathFor } from '@/monitoring/api'
 import type { Configuration, ConfigView, DraftView } from '@/monitoring/api'
 
 type DraftCommand =
-  | { config: Configuration; publish: boolean }
-  | { config?: never; publish: true }
-  | { discard: true }
+  | { type: 'save'; config: Configuration }
+  | { type: 'publish' }
+  | { type: 'discard' }
 
 export function draftQuery(gateway: string) {
   return queryOptions({
@@ -32,7 +32,7 @@ export function useSaveDraft(gateway: string) {
     networkMode: 'always',
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async (command: DraftCommand) => {
-      if ('discard' in command) {
+      if (command.type === 'discard') {
         const draft = await api<DraftView>(path + '/draft', {
           method: 'DELETE',
         })
@@ -40,15 +40,13 @@ export function useSaveDraft(gateway: string) {
         return draft
       }
 
-      const { config, publish } = command
-      if (config) {
+      if (command.type === 'save') {
         const draft = await api<DraftView>(path + '/draft', {
           method: 'PUT',
-          body: JSON.stringify(config),
+          body: JSON.stringify(command.config),
         })
-        // PUT 成功即写入草稿缓存，后续发布失败时服务端仍保留这份草稿。
         client.setQueryData(queryKey, draft)
-        if (!publish) return draft
+        return draft
       }
 
       const published = await api<ConfigView>(path + '/publish', {

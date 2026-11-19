@@ -43,7 +43,7 @@ function DraftEditor({
   // Form 每次渲染都会接收 defaultValues，必须与最近一次成功提交的基线一致。
   const form = useForm({ defaultValues: { config: saved.config } })
   const dirty = useStore(form.store, (state) => !state.isDefaultValue)
-  const canPublish = dirty || draft.hasDraft
+  const canPublish = dirty || saved.hasDraft
   const blocker = useBlocker({
     shouldBlockFn: ({ current, next }) =>
       (dirty || inFlight.current) && current.pathname !== next.pathname,
@@ -56,14 +56,17 @@ function DraftEditor({
       dialog.showModal()
   }, [blocker.status])
 
+  const resetBaseline = (result: DraftView) => {
+    setSaved(result)
+    form.reset({ config: result.config })
+  }
+
   const discardDraft = async () => {
     if (inFlight.current) return
     inFlight.current = true
     setNotice({ text: '', bad: false })
     try {
-      const result = await mutateAsync({ discard: true })
-      setSaved(result)
-      form.reset({ config: result.config })
+      resetBaseline(await mutateAsync({ type: 'discard' }))
       setRevision((value) => value + 1)
       setNotice({ text: '草稿已撤回', bad: false })
     } catch (error) {
@@ -115,19 +118,26 @@ function DraftEditor({
     }
     inFlight.current = true
     setNotice({ text: '', bad: false })
+    let draftSaved = false
     try {
-      const result = await mutateAsync(
-        publish && !dirty ? { publish: true } : { config, publish },
-      )
-      setSaved(result)
-      form.reset({ config: result.config })
-      setNotice({
-        text: publish ? `已发布 · 版本 ${result.version}` : '草稿已保存',
-        bad: false,
-      })
+      if (dirty) {
+        resetBaseline(await mutateAsync({ type: 'save', config }))
+        draftSaved = true
+      }
+      if (publish) {
+        const result = await mutateAsync({ type: 'publish' })
+        resetBaseline(result)
+        setNotice({ text: `已发布 · 版本 ${result.version}`, bad: false })
+      } else {
+        setNotice({ text: '草稿已保存', bad: false })
+      }
       return true
     } catch (error) {
-      setNotice({ text: messageFor(error), bad: true })
+      const detail = messageFor(error)
+      setNotice({
+        text: draftSaved ? `草稿已保存，发布失败：${detail}` : detail,
+        bad: true,
+      })
       return false
     } finally {
       inFlight.current = false
@@ -177,7 +187,7 @@ function DraftEditor({
                 放弃修改
               </button>
             )}
-            {draft.hasDraft && (
+            {saved.hasDraft && (
               <button
                 className="ghost"
                 onClick={() => discardDialog.current?.showModal()}
