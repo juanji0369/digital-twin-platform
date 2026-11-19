@@ -3,6 +3,7 @@ package drivers
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,7 @@ type mqttDevice struct {
 	cb         Callbacks
 	client     mqtt.Client
 	wake       chan struct{}
-	connection chan bool
+	connection chan struct{}
 	wg         sync.WaitGroup
 }
 
@@ -30,17 +31,11 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	d := &mqttDevice{ctx: ctx, cancel: cancel, cb: cb, wake: make(chan struct{}, 1), connection: make(chan bool, 1)}
-	notify := func(connected bool) {
-		if connected {
-			cb.State("OK")
-		} else {
-			cb.State("CONNECTION_ERROR")
-		}
+	d := &mqttDevice{ctx: ctx, cancel: cancel, cb: cb, wake: make(chan struct{}, 1), connection: make(chan struct{}, 1)}
+	notify := func() {
 		select {
-		case d.connection <- connected:
+		case d.connection <- struct{}{}:
 		default:
-			d.signal()
 		}
 	}
 	keep := ms(o.KeepaliveTimeMs)
@@ -51,8 +46,8 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 		SetPassword(o.Password).SetConnectTimeout(ms(o.Timeout)).SetWriteTimeout(ms(o.Timeout)).
 		SetTLSConfig(config).SetKeepAlive(keep).SetAutoReconnect(true).
 		SetMaxReconnectInterval(4 * time.Second).SetCleanSession(true).
-		SetOnConnectHandler(func(mqtt.Client) { notify(true) }).
-		SetConnectionLostHandler(func(mqtt.Client, error) { notify(false) }).
+		SetOnConnectHandler(func(mqtt.Client) { notify() }).
+		SetConnectionLostHandler(func(mqtt.Client, error) { notify() }).
 		SetDefaultPublishHandler(d.consume)
 	d.client = mqtt.NewClient(opts)
 	d.wg.Go(d.run)
@@ -93,15 +88,13 @@ func (d *mqttDevice) run() {
 		case <-d.ctx.Done():
 			return
 		case <-d.wake:
-		case connected := <-d.connection:
+		case <-d.connection:
 			clear(current)
-			if !connected {
-				continue
-			}
 		case <-timer.C:
 		}
 		if !d.client.IsConnectionOpen() {
 			clear(current)
+			d.cb.State("CONNECTION_ERROR")
 			continue
 		}
 		topics := map[string]byte{}
@@ -124,10 +117,28 @@ func (d *mqttDevice) run() {
 				updates[topic] = qos
 			}
 		}
-		if len(updates) > 0 && d.await(d.client.SubscribeMultiple(updates, nil)) {
-			for topic, qos := range updates {
-				current[topic] = qos
+		if len(updates) > 0 {
+			token := d.client.SubscribeMultiple(updates, nil)
+			if response, ok := token.(*mqtt.SubscribeToken); ok && d.await(response) {
+				// SUBACK 可逐主题拒绝，令牌完成只表示收到应答。
+				grants := response.Result()
+				for topic, requested := range updates {
+					if granted, exists := grants[topic]; exists && granted <= requested {
+						current[topic] = requested
+					}
+				}
 			}
+		}
+		if d.ctx.Err() != nil {
+			return
+		}
+		switch {
+		case !d.client.IsConnectionOpen():
+			d.cb.State("CONNECTION_ERROR")
+		case !maps.Equal(current, topics):
+			d.cb.State("SUBSCRIPTION_ERROR")
+		default:
+			d.cb.State("OK")
 		}
 	}
 }

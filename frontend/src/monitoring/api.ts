@@ -155,6 +155,7 @@ export const stateName: Record<string, string> = {
   offline: '离线',
   unknown: '待连接',
   CONNECTION_ERROR: '连接异常',
+  SUBSCRIPTION_ERROR: '订阅异常',
   TIMEOUT: '连接或响应超时',
   PROTOCOL_ERROR: '协议异常',
   DECODE_ERROR: '解码失败',

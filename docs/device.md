@@ -89,7 +89,9 @@ App 发布时校验支持的功能码、地址和类型，占用寄存器数按�
 | 功能 config | byteFrom、byteTo、dataType、byteOrder | bytes 时必填，定义左闭右开字节范围及数值解码规则 |
 | 功能 config | validRange | 可选，转换后数值的有效范围 |
 
-MQTT 库提供完整消息，驱动按功能规则提取数值，再执行精度转换和质量检查。json 载荷按 UTF-8 解析；valuePath 无匹配、匹配多项或类型不符合时输出 DECODE_ERROR。bytes 载荷使用与 TCP 相同的字段解码规则。broker 连接状态表示该通信配置的连接情况。
+MQTT 库提供完整消息，驱动按功能规则提取数值，再执行精度转换和质量检查。json 载荷按 UTF-8 解析；valuePath 无匹配、匹配多项或类型不符合时输出 DECODE_ERROR。bytes 载荷使用与 TCP 相同的字段解码规则。
+
+broker 已连接且目标订阅都已确认时，通信状态为 OK。broker 拒绝部分订阅时，Gateway 上报 SUBSCRIPTION_ERROR，按秒重试未完成的订阅，已获准的主题继续采集。broker 授予低于请求值的 QoS 时，订阅按授予值接收。
 
 例如功能 config 为：
 
