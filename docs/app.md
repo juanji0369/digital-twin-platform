@@ -78,7 +78,7 @@ flowchart TB
 
 领域仓储接口位于所属 domain，工作单元、审计写入、投影更新、消息发送、通知发布等用例端口位于使用方 application。application 只依赖接口，具体实现位于 infrastructure，由 bootstrap 注入。模块间通过公开 application 契约和不可变 DTO 协作，不读取对方表、缓存或聚合内部对象；跨模块适配器调用目标模块应用入口。
 
-网关接收循环只负责解码、路由和交付响应，业务处理交给应用任务执行，等待响应不能阻塞接收循环。connectivity 通过注入的发送端口使用当前流；gRPC 适配器通过应用入口登记会话并交付响应，双方不相互构造或管理资源。
+网关接收循环负责解码、路由和交付响应。每个网关会话使用有界队列顺序处理配置查询及上报；在途响应直接按请求 ID 交付。队列满时以 RESOURCE_EXHAUSTED 结束该会话。connectivity 通过注入的发送端口使用当前流；gRPC 适配器通过应用入口登记会话并交付响应，双方不相互构造或管理资源。
 
 设计依据：[DDD 分层与领域模型](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/ddd-oriented-microservice)、[领域事件与应用处理](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/domain-events-design-implementation)。
 

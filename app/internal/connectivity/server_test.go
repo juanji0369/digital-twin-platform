@@ -1,0 +1,109 @@
+package connectivity
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/test/bufconn"
+)
+
+type pausedAudit struct {
+	started chan struct{}
+	resume  chan struct{}
+}
+
+func (a *pausedAudit) Snapshot(ctx context.Context, _ string, _ model.Snapshot) error {
+	close(a.started)
+	select {
+	case <-a.resume:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (*pausedAudit) Local(context.Context, string, string, any) error {
+	return nil
+}
+
+func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	audit := &pausedAudit{started: make(chan struct{}), resume: make(chan struct{})}
+	view := monitoring.New("g", domain.View{})
+	rpc := New(nil, audit, map[string]*monitoring.Gateway{"g": view}, map[string]string{"g": "test-token"}, time.Second, time.Second)
+	listener := bufconn.Listen(1 << 20)
+	server := grpc.NewServer()
+	pb.RegisterGatewayServiceServer(server, rpc)
+	go func() { _ = server.Serve(listener) }()
+	defer server.Stop()
+	conn, err := grpc.NewClient("passthrough:///bufconn", grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	gateway, err := pb.NewGatewayServiceClient(conn).Connect(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "test-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	storageOK := model.State{Status: "OK", Timestamp: 1}
+	if err := gateway.Send(&pb.GatewayMessage{
+		RequestId: "status",
+		Body: &pb.GatewayMessage_StatusReportReq{StatusReportReq: &pb.StatusReportReq{
+			GatewayId: "g",
+			Timestamp: 1,
+			Status: wire.Runtime(model.Runtime{
+				Storage: model.Storage{Config: storageOK, Collection: storageOK},
+			}),
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-audit.started:
+	case <-ctx.Done():
+		t.Fatal("status audit did not start")
+	}
+
+	history := make(chan error, 1)
+	go func() {
+		_, err := rpc.Call(ctx, "g", &pb.AppMessage{
+			RequestId: "history",
+			Body:      &pb.AppMessage_HistoryReq{HistoryReq: &pb.HistoryReq{DeviceId: "d"}},
+		})
+		history <- err
+	}()
+	request, err := gateway.Recv()
+	if err != nil || request.GetHistoryReq().GetDeviceId() != "d" {
+		t.Fatalf("expected history request while audit is pending: %v, %v", request, err)
+	}
+	if err := gateway.Send(&pb.GatewayMessage{
+		RequestId: request.RequestId,
+		Body:      &pb.GatewayMessage_HistoryResp{HistoryResp: &pb.HistoryResp{}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-history; err != nil {
+		t.Fatalf("history response waited for audit: %v", err)
+	}
+	if view.Status().Runtime != nil {
+		t.Fatal("status projection updated before the audit was committed")
+	}
+	close(audit.resume)
+	reply, err := gateway.Recv()
+	if err != nil || reply.GetRequestId() != "status" || reply.GetReportResp() == nil || view.Status().Runtime == nil {
+		t.Fatalf("expected acknowledgement and projection after the audit: %v, %v", reply, err)
+	}
+}

@@ -174,43 +174,69 @@ func (s *Server) Connect(raw grpc.BidiStreamingServer[pb.GatewayMessage, pb.AppM
 		}
 	}()
 	go s.sendVersions(id, p)
-	in := make(chan *pb.GatewayMessage)
-	errs := make(chan error, 1)
+	requests := make(chan *pb.GatewayMessage, 8)
+	errs := make(chan error, 2)
 	go func() {
+		defer close(requests)
 		for {
 			m, err := raw.Recv()
 			if err != nil {
-				errs <- err
+				if err != io.EOF {
+					errs <- err
+				}
 				return
 			}
-			select {
-			case in <- m:
-			case <-p.stream.Context().Done():
+			if m.GetRequestId() == "" {
+				errs <- status.Error(codes.InvalidArgument, "缺少 requestId")
 				return
+			}
+			switch m.Body.(type) {
+			case *pb.GatewayMessage_ConfigReq, *pb.GatewayMessage_ReportReq, *pb.GatewayMessage_StatusReportReq:
+				// 响应必须继续匹配在途请求，业务积压时不能阻塞接收循环。
+				select {
+				case <-p.stream.Context().Done():
+					return
+				case requests <- m:
+				default:
+					errs <- status.Error(codes.ResourceExhausted, "网关业务请求积压")
+					return
+				}
+			default:
+				p.stream.Resolve(m)
 			}
 		}
 	}()
-	for {
-		select {
-		case <-p.stream.Context().Done():
-			return nil
-		case err := <-errs:
-			if err == io.EOF {
-				return nil
-			}
-			return err
-		case m := <-in:
-			if err := s.dispatch(p, id, view, m); err != nil {
-				return err
+	go func() {
+		// 单个会话按接收顺序执行配置查询及上报。
+		ctx := p.stream.Context()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case m, open := <-requests:
+				if !open {
+					errs <- nil
+					return
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				if err := s.dispatch(p, id, view, m); err != nil {
+					errs <- err
+					return
+				}
 			}
 		}
+	}()
+	select {
+	case <-p.stream.Context().Done():
+		return nil
+	case err := <-errs:
+		return err
 	}
 }
 
 func (s *Server) dispatch(p *peer, id string, view *monitoring.Gateway, m *pb.GatewayMessage) error {
-	if m.RequestId == "" {
-		return status.Error(codes.InvalidArgument, "缺少 requestId")
-	}
 	ctx := p.stream.Context()
 	out := &pb.AppMessage{RequestId: m.RequestId}
 	switch body := m.Body.(type) {
@@ -271,9 +297,6 @@ func (s *Server) dispatch(p *peer, id string, view *monitoring.Gateway, m *pb.Ga
 			view.Runtime(p.id, snapshot)
 			out.Body = &pb.AppMessage_ReportResp{ReportResp: &pb.ReportResp{Timestamp: model.Now()}}
 		}
-	default:
-		p.stream.Resolve(m)
-		return nil
 	}
 	reply, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
