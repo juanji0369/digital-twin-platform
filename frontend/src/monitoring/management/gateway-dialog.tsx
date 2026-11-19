@@ -18,7 +18,12 @@ export function GatewayDialog({
   refresh: () => Promise<void>
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [token, setToken] = useState('')
+  const tokenInput = useRef<HTMLInputElement>(null)
+  const [credentials, setCredentials] = useState<{
+    gatewayId: string
+    token: string
+  }>()
+  const [copyStatus, setCopyStatus] = useState('')
   const [error, setError] = useState('')
   const form = useForm({
     defaultValues: {
@@ -51,7 +56,8 @@ export function GatewayDialog({
                       : undefined,
                 },
               )
-        if (result.token) setToken(result.token)
+        if (result.token)
+          setCredentials({ gatewayId: value.gatewayId, token: result.token })
         else close()
         await refresh()
       } catch (err) {
@@ -62,6 +68,17 @@ export function GatewayDialog({
   useEffect(() => {
     dialog.current?.showModal()
   }, [])
+  const copyToken = async () => {
+    if (!credentials) return
+    try {
+      await navigator.clipboard.writeText(credentials.token)
+      setCopyStatus('接入凭据已复制')
+    } catch {
+      tokenInput.current?.focus()
+      tokenInput.current?.select()
+      setCopyStatus('已选中接入凭据，请手动复制')
+    }
+  }
   const title =
     action.type === 'create'
       ? '创建网关'
@@ -84,20 +101,40 @@ export function GatewayDialog({
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!token && !form.state.isSubmitting) void form.handleSubmit()
+          if (!credentials && !form.state.isSubmitting) void form.handleSubmit()
         }}
       >
         <h2 id="gateway-dialog-title">{title}</h2>
-        {token ? (
-          <label>
-            接入凭据仅显示一次，请保存到 Gateway 的 GATEWAY_TOKEN。
-            <input
-              readOnly
-              className="mono"
-              value={token}
-              onFocus={(event) => event.target.select()}
-            />
-          </label>
+        {credentials ? (
+          <div className="space-y-3">
+            <p className="text-sm">
+              Gateway 的 <code>GATEWAY_ID</code> 为{' '}
+              <code>{credentials.gatewayId}</code>。
+              接入凭据仅显示一次，请保存为 <code>GATEWAY_TOKEN</code>。
+            </p>
+            <label>
+              接入凭据
+              <input
+                ref={tokenInput}
+                readOnly
+                className="mono"
+                value={credentials.token}
+                onFocus={(event) => event.target.select()}
+              />
+            </label>
+            <div className="flex items-center gap-2">
+              <button
+                className="secondary"
+                type="button"
+                onClick={() => void copyToken()}
+              >
+                复制接入凭据
+              </button>
+              <span className="muted text-sm" role="status">
+                {copyStatus}
+              </span>
+            </div>
+          </div>
         ) : action.type === 'delete' ? (
           <p>
             确定删除 <strong>{action.item.name}</strong>（
@@ -153,14 +190,14 @@ export function GatewayDialog({
           {(busy) => (
             <footer className="flex justify-end gap-2">
               <button
-                className={token ? 'primary' : 'secondary'}
+                className={credentials ? 'primary' : 'secondary'}
                 type="button"
                 onClick={close}
                 disabled={busy}
               >
-                {token ? '完成' : '取消'}
+                {credentials ? '完成' : '取消'}
               </button>
-              {!token && (
+              {!credentials && (
                 <button
                   className={action.type === 'delete' ? 'danger' : 'primary'}
                   type="submit"
