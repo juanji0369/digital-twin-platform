@@ -22,3 +22,11 @@ func NewQueries(repo PublishedReader) *Queries {
 func (q *Queries) PublishedSnapshot(ctx context.Context, id string) (domain.View, domain.Index, error) {
 	return q.repo.Current(ctx, id)
 }
+
+func (q *Queries) GatewayDelta(ctx context.Context, id string, base uint64) (domain.Delta, error) {
+	view, index, err := q.PublishedSnapshot(ctx, id)
+	if err != nil {
+		return domain.Delta{}, err
+	}
+	return domain.PublishedDelta(base, view, index), nil
+}

@@ -1,14 +1,18 @@
-package connectivity
+package grpcapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"net"
 	"testing"
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -39,8 +43,10 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	audit := &pausedAudit{started: make(chan struct{}), resume: make(chan struct{})}
-	view := monitoring.New("g", 0, model.Configuration{})
-	rpc := New(nil, monitoring.NewReceiver(audit, time.Second), audit.Local, map[string]*monitoring.Gateway{"g": view}, map[string]string{"g": "test-token"}, time.Second, time.Second)
+	sessions := connectivity.New(time.Second, time.Second)
+	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("test-token")))
+	view := sessions.View("g")
+	rpc := New(sessions, nil, monitoring.NewReceiver(audit, time.Second), audit.Local, time.Second)
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	pb.RegisterGatewayServiceServer(server, rpc)
@@ -78,10 +84,7 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 
 	history := make(chan error, 1)
 	go func() {
-		_, err := rpc.Call(ctx, "g", &pb.AppMessage{
-			RequestId: "history",
-			Body:      &pb.AppMessage_HistoryReq{HistoryReq: &pb.HistoryReq{DeviceId: "d"}},
-		})
+		_, err := sessions.History(ctx, "g", records.Filter{Device: "d"})
 		history <- err
 	}()
 	request, err := gateway.Recv()

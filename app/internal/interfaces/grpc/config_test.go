@@ -1,4 +1,4 @@
-package connectivity
+package grpcapi
 
 import (
 	"encoding/json"
@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	cfg "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
@@ -19,6 +20,7 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer repo.Close()
+	queries := application.NewQueries(repo)
 	makeComm := func(id string, port uint16, point string) model.Communication {
 		raw, _ := json.Marshal(map[string]any{"listenHost": "127.0.0.1", "deviceIp": "127.0.0.1", "listenPort": port,
 			"framing": map[string]any{"mode": "fixedLength", "frameLength": 4, "maxFrameLength": 5}})
@@ -37,11 +39,11 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	if err != nil || !changed || !versionChanged || v1.Version != 1 {
 		t.Fatalf("unexpected publish %+v, %t, %t, %v", v1, changed, versionChanged, err)
 	}
-	v1, idx, err := repo.Current(ctx, "g")
+	full, err := queries.GatewayDelta(ctx, "g", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, err := wire.ApplyConfig(model.Configuration{GatewayID: "g"}, 0, ConfigResponse(0, v1, idx))
+	gateway, err := wire.ApplyConfig(model.Configuration{GatewayID: "g"}, 0, configResponse(full))
 	if err != nil || len(gateway.Devices) != 2 {
 		t.Fatalf("initial full configuration %+v: %v", gateway, err)
 	}
@@ -77,11 +79,11 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	if err != nil || !changed || !versionChanged || v2.Version != 2 {
 		t.Fatalf("migration %+v: %v", v2, err)
 	}
-	v2, idx, err = repo.Current(ctx, "g")
+	update, err := queries.GatewayDelta(ctx, "g", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	delta := ConfigResponse(1, v2, idx)
+	delta := configResponse(update)
 	if len(delta.Devices) != 1 || len(delta.Ignore) != 1 || delta.Ignore[0] != "ignored" ||
 		len(delta.Devices[0].Ignore) != 1 || delta.Devices[0].Ignore[0] != "same" {
 		t.Fatalf("unexpected delta: %v", delta)
@@ -91,11 +93,17 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 		merged.Devices[0].Communication[0].ID != "b" || merged.Devices[0].Communication[0].Properties[0].ID != "point" {
 		t.Fatalf("migrated configuration %+v: %v", merged, err)
 	}
-	same := ConfigResponse(2, v2, idx)
+	same, err := queries.GatewayDelta(ctx, "g", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(same.Devices) != 0 || len(same.Ignore) != 2 {
 		t.Fatalf("same version result %v", same)
 	}
-	ahead := ConfigResponse(8, v2, idx)
+	ahead, err := queries.GatewayDelta(ctx, "g", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(ahead.Ignore) != 0 || len(ahead.Devices) != 2 {
 		t.Fatalf("gateway-ahead result %v", ahead)
 	}

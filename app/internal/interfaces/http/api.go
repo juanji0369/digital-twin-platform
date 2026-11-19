@@ -39,16 +39,16 @@ type eventReader interface {
 }
 
 type API struct {
-	config   *application.Service
-	rpc      *connectivity.Server
-	events   eventReader
-	users    authenticator
-	mu       sync.Mutex
-	sessions map[string]*session
+	config          *application.Service
+	gatewaysService *connectivity.Service
+	events          eventReader
+	users           authenticator
+	mu              sync.Mutex
+	sessions        map[string]*session
 }
 
-func New(config *application.Service, rpc *connectivity.Server, events eventReader, users authenticator) *API {
-	return &API{config: config, rpc: rpc, events: events, users: users, sessions: map[string]*session{}}
+func New(config *application.Service, sessions *connectivity.Service, events eventReader, users authenticator) *API {
+	return &API{config: config, gatewaysService: sessions, events: events, users: users, sessions: map[string]*session{}}
 }
 
 func (a *API) Register(mux *http.ServeMux) {
@@ -211,7 +211,7 @@ func (a *API) authenticated(next func(http.ResponseWriter, *http.Request, *sessi
 func (a *API) gateway(next func(http.ResponseWriter, *http.Request, *session, string)) http.HandlerFunc {
 	return a.authenticated(func(w http.ResponseWriter, r *http.Request, s *session) {
 		id := r.PathValue("gatewayId")
-		if a.rpc.View(id) == nil {
+		if a.gatewaysService.View(id) == nil {
 			respond(w, 404, "网关不存在")
 			return
 		}
@@ -227,6 +227,8 @@ func result(w http.ResponseWriter, data any, err error) {
 		respond(w, 400, err.Error())
 	case errors.Is(err, domain.ErrNoDraft), errors.Is(err, domain.ErrGatewayExists):
 		respond(w, 409, err.Error())
+	case errors.Is(err, connectivity.ErrGatewayOffline):
+		respond(w, 503, "网关离线或暂不可用")
 	case errors.Is(err, records.ErrFilter):
 		respond(w, 400, err.Error())
 	case errors.Is(err, domain.ErrGatewayNotFound):
@@ -262,7 +264,7 @@ func (a *API) published(w http.ResponseWriter, r *http.Request, _ *session, id s
 	result(w, v, e)
 }
 func (a *API) runtime(w http.ResponseWriter, _ *http.Request, _ *session, id string) {
-	view := a.rpc.View(id)
+	view := a.gatewaysService.View(id)
 	if view == nil {
 		respond(w, 404, "网关不存在")
 		return
@@ -310,7 +312,7 @@ func (a *API) history(w http.ResponseWriter, r *http.Request, _ *session, id str
 		result(w, nil, records.ErrFilter)
 		return
 	}
-	page, err := a.rpc.History(r.Context(), id, f)
+	page, err := a.gatewaysService.History(r.Context(), id, f)
 	result(w, page, err)
 }
 
@@ -320,7 +322,7 @@ func (a *API) statusHistory(w http.ResponseWriter, r *http.Request, _ *session, 
 		result(w, nil, err)
 		return
 	}
-	page, err := a.rpc.StatusHistory(r.Context(), id, f)
+	page, err := a.gatewaysService.StatusHistory(r.Context(), id, f)
 	result(w, page, err)
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
 	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
+	grpcapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/grpc"
 	httpapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/http"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
@@ -92,17 +93,17 @@ func Run(ctx context.Context) error {
 	auditing := audit.New(events)
 	queries := application.NewQueries(repo)
 	receiver := monitoring.NewReceiver(auditing, timeout)
-	rpc := connectivity.New(queries.PublishedSnapshot, receiver, auditing.Local, map[string]*monitoring.Gateway{}, nil, timeout, retry)
+	sessions := connectivity.New(timeout, retry)
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)
 		if e != nil {
 			return e
 		}
-		rpc.Register(item.ID, v, item.Digest)
+		sessions.Register(item.ID, v, item.Digest)
 	}
-	config := application.New(repo, rpc, auditing.Operation)
+	config := application.New(repo, sessions, auditing.Operation)
 	mux := http.NewServeMux()
-	httpapi.New(config, rpc, auditing, users).Register(mux)
+	httpapi.New(config, sessions, auditing, users).Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"code":404,"message":"接口不存在"}`, 404)
@@ -133,7 +134,7 @@ func Run(ctx context.Context) error {
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: keepaliveEvery, Timeout: 10 * time.Second}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second}),
 		grpc.MaxRecvMsgSize(32<<20), grpc.MaxSendMsgSize(32<<20))
-	pb.RegisterGatewayServiceServer(rpcServer, rpc)
+	pb.RegisterGatewayServiceServer(rpcServer, grpcapi.New(sessions, queries.GatewayDelta, receiver, auditing.Local, timeout))
 	web := &http.Server{Handler: mux, TLSConfig: tlsConfig.Clone(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	errs := make(chan error, 2)

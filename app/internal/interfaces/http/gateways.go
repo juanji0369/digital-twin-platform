@@ -21,7 +21,7 @@ func (a *API) gateways(w http.ResponseWriter, r *http.Request, _ *session) {
 	}
 	out := make([]gatewayInfo, 0, len(items))
 	for _, item := range items {
-		if view := a.rpc.View(item.ID); view != nil {
+		if view := a.gatewaysService.View(item.ID); view != nil {
 			out = append(out, gatewayInfo{
 				ID: item.ID, InstanceID: view.InstanceID(), Name: item.Name, Status: view.Status(),
 			})

@@ -13,7 +13,7 @@ App 采用 DDD 模块化单体，在一个进程内按业务边界组织模块�
 | --- | --- | --- |
 | configuration：配置管理，核心领域 | 网关登记、草稿、已发布配置、设备与通信配置及功能、发布版本；负责完整性、归属、差异与版本规则 | 管理网关登记和接入凭据，保存、查询及撤回草稿，发布配置，读取已发布配置及网关同步增量 |
 | monitoring：运行监控领域 | 当前配置的只读索引、功能最新记录、网关运行快照及连接问题；负责功能存在性、时间顺序和当前状态替换规则 | 应用配置索引、接收读数及状态快照、读取当前视图并产生变化通知 |
-| connectivity：网关接入支撑模块 | 当前会话、会话标识、待响应请求及配置通知任务；负责流替换、请求关联、取消、超时及通知重试 | 登记及结束会话、提交响应、发送请求、转发历史查询、通知配置版本 |
+| connectivity：网关接入支撑模块 | 当前会话、会话标识及配置通知任务；负责流替换、查询超时及通知重试 | 核验凭据、登记及结束会话、转发历史查询、通知配置版本 |
 | audit：事件审计支撑模块 | App 接收的状态事件、用户操作与报错事件及去重标记 | 幂等提交状态事件、追加操作与报错事件、查询 App 事件 |
 
 配置管理拥有配置事实，运行监控仅维护服务于查询和接收校验的内存投影。连接是否在线来自当前平台流，设备连接问题来自网关快照，功能读数状态来自最新结果，分别建模。网关历史数据归 Gateway 所有，App 的历史查询是 connectivity 的代理用例，不建立本地历史聚合。
@@ -44,7 +44,7 @@ SQLite 配置提交、DuckDB 审计提交和内存投影更新分别有自己的
 
 ### 分层职责与依赖
 
-图中实线表示源码依赖，虚线表示适配器实现内部端口；端口由使用方声明，运行时通过装配注入实现。
+图中实线表示源码依赖，虚线表示适配器实现内部端口。端口由使用方声明，bootstrap 负责装配。
 
 ```mermaid
 flowchart TB
@@ -55,12 +55,11 @@ flowchart TB
         Domain["domain<br/>聚合 · 实体 · 值对象 · 业务规则"]
     end
     Infra["infrastructure<br/>SQLite · DuckDB · 内存投影 · 流发送"]
-    Platform["platform<br/>日志 · 进程内通知分发"]
     Bootstrap --> Interfaces
     Bootstrap --> Application
     Bootstrap --> Infra
-    Bootstrap --> Platform
     Interfaces --> Application
+    Interfaces -.->|"实现网关发送端口"| Application
     Application --> Domain
     Infra --> Domain
     Infra -.->|"实现仓储及应用端口"| Application
@@ -70,100 +69,72 @@ flowchart TB
 | --- | --- |
 | domain | 维护业务不变量并返回业务结果及变化事实；不依赖 SQL、网络、框架、调度器、事件分发器或其他模块内部模型 |
 | application | 提供命令与查询入口，完成权限及归属检查、加载模型、调用领域行为、事务编排、必要投影更新和提交后通知；不实现数据库及网络细节 |
-| interfaces/http | 认证、输入结构校验、DTO 转换及结果映射，调用应用入口；权限最终由应用入口检查，接口契约见 [App 前端接口](./api.md) |
-| interfaces/grpc | 认证流身份、编解码、消息路由；将生命周期与响应交给 connectivity，将配置请求及上报交给对应应用入口；不修改领域和投影 |
+| interfaces/http | 校验浏览器会话与来源，转换输入和结果，调用应用入口。接口契约见 [App 前端接口](./api.md) |
+| interfaces/grpc | 提取流凭据，调用 connectivity 核验并登记会话；编解码、关联在途响应，将配置查询和上报路由到应用入口 |
 | interfaces/websocket | 管理连接及授权订阅，消费应用通知、读取应用查询视图并推送；持有有界推送队列，不修改业务状态 |
 | infrastructure | 实现内部接口，负责 SQL、数据映射、事务资源、归档、内存同步和每条流的串行写入；不自行决定发布版本或接收规则 |
-| bootstrap / platform | bootstrap 装配全部实现并管理生命周期；platform 提供窄小技术能力，不放业务流程和通用业务仓储 |
+| bootstrap | 装配实现、注册入口、管理服务与存储的生命周期 |
 
 领域仓储接口位于所属 domain，工作单元、审计写入、投影更新、消息发送、通知发布等用例端口位于使用方 application。application 只依赖接口，具体实现位于 infrastructure，由 bootstrap 注入。模块间通过公开 application 契约和不可变 DTO 协作，不读取对方表、缓存或聚合内部对象；跨模块适配器调用目标模块应用入口。
 
-网关接收循环负责解码、路由和交付响应。每个网关会话使用有界队列顺序处理配置查询及上报；在途响应直接按请求 ID 交付。队列满时以 RESOURCE_EXHAUSTED 结束该会话。connectivity 通过注入的发送端口使用当前流；gRPC 适配器通过应用入口登记会话并交付响应，双方不相互构造或管理资源。
+网关接收循环负责解码、路由和交付响应。每个网关会话使用有界队列顺序处理配置查询及上报；在途响应直接按请求 ID 交付。队列满时以 RESOURCE_EXHAUSTED 结束该会话。connectivity 持有当前会话的发送端口，按查询及通知语义调用。gRPC 流适配器实现该端口，负责消息组装、串行写入和响应匹配。
 
 设计依据：[DDD 分层与领域模型](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/ddd-oriented-microservice)、[领域事件与应用处理](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/domain-events-design-implementation)。
 
 ### 项目目录
 
-以下是 App 服务端目录；前端和 Gateway 分别维护自己的结构。业务模块内部再分层，目录表示职责位置，按实际类型创建文件。
+以下是 App 服务端目录。相邻职责需要独立依赖边界时拆分子包。
 
 ```text
 app/
-├── cmd/app/                         # main：调用 bootstrap 启停
+├── cmd/app/                         # 启动入口
 └── internal/
-    ├── bootstrap/                   # 装配、注册入口与订阅、启动关闭
+    ├── bootstrap/                   # 依赖装配、注册入口与启停
+    ├── accounts/                    # SQLite 预设账号及密码核验
     ├── configuration/
-    │   ├── domain/                  # GatewayConfiguration、GatewayDraft、规则、仓储接口
-    │   ├── application/             # 草稿/发布/配置查询用例、工作单元和跨模块端口
-    │   └── infrastructure/          # SQLite 仓储与工作单元、跨模块端口适配
-    ├── monitoring/
-    │   ├── domain/                  # 采集结果、快照、时间及状态替换规则
-    │   ├── application/             # 接收用例、当前视图查询、投影及审计端口
-    │   └── infrastructure/          # 内存索引和同步、审计端口适配
-    ├── connectivity/
-    │   ├── application/             # 会话、请求关联、历史代理、配置通知任务及端口
-    │   └── infrastructure/          # 流发送端口实现、配置查询端口适配
-    ├── audit/
-    │   ├── application/             # 幂等状态提交、事件追加及查询、存储端口
-    │   └── infrastructure/          # DuckDB 写入/去重、Parquet 归档和查询
-    ├── interfaces/
-    │   ├── http/                    # 配置、当前视图、历史与事件接口
-    │   ├── grpc/                    # 认证流、协议映射、生命周期和消息路由
-    │   └── websocket/               # 订阅、当前快照衔接、推送消费任务
-    └── platform/
-        ├── notification/            # 类型化进程内通知分发
-        └── logging/                 # 结构化诊断
+    │   ├── domain/                  # 配置规则、版本增量及仓储端口
+    │   ├── application/             # 网关登记、凭据、草稿、发布与查询
+    │   └── infrastructure/          # SQLite 仓储与事务
+    ├── monitoring/                  # 接收用例、内存投影与订阅
+    │   └── domain/                  # 批次和快照校验
+    ├── connectivity/                # 网关会话、历史代理、版本通知及发送端口
+    ├── audit/                       # 操作与状态审计、事件查询及存储端口
+    └── interfaces/
+        ├── http/                    # 登录认证、HTTP 接口与 WebSocket 握手鉴权
+        ├── grpc/                    # 双向流、协议转换和请求响应关联
+        └── websocket/               # 快照衔接、订阅与推送
 ```
 
-配置同步属于 connectivity 的应用任务，数据接收属于 monitoring 的应用用例，当前视图属于 monitoring 的查询投影，持久化事件属于 audit。协议生成类型留在通信适配边界，不进入 domain；基础设施数据行仅用于持久化映射。目录边界通过包依赖检查和代码评审维护。
+共享持久化适配器位于 `internal/records` 和 `internal/sqlite`，双向流串行写入和请求关联位于 `internal/wire`。生成的 Protobuf 类型用于通信接入与适配器。
 
-### 事件分发与模块协作
-
-下图表示运行时模块协作，实线是应用入口调用，虚线是提交后的进程内通知，均通过前述契约及端口连接。
+### 模块协作与通知
 
 ```mermaid
 flowchart LR
-    HTTP["HTTP"] --> Config["configuration<br/>草稿 · 发布 · 配置查询"]
-    HTTP --> Monitor["monitoring<br/>接收 · 当前视图"]
-    HTTP --> Connect["connectivity<br/>会话 · 通知 · 历史代理"]
-    HTTP --> Audit["audit<br/>幂等状态事件 · 操作事件"]
+    HTTP["HTTP"] --> Config["configuration"]
+    HTTP --> Connect["connectivity"]
+    HTTP --> Audit["audit"]
     GRPC["gRPC"] --> Config
-    GRPC --> Monitor
+    GRPC --> Monitor["monitoring"]
     GRPC --> Connect
-    Config -->|"提交后更新配置索引"| Monitor
-    Config -->|"操作审计"| Audit
+    Config -->|"提交后应用配置"| Connect
+    Connect -->|"更新配置索引与会话状态"| Monitor
+    Config -->|"记录操作"| Audit
     Monitor -->|"先提交状态事件"| Audit
-    Connect -->|"读取最新发布配置"| Config
-    Config -.->|"ConfigPublished"| Connect
-    Config -.->|"ConfigPublished"| WS["WebSocket"]
-    Connect -.->|"SessionChanged"| WS
-    Monitor -.->|"LatestRecordsUpdated / RuntimeUpdated"| WS
-    WS -->|"读取当前视图"| Monitor
-    WS -->|"读取连接状态"| Connect
+    Connect -.->|"版本通知与历史请求"| GRPC
+    Monitor -.->|"快照后的订阅更新"| WS["WebSocket"]
 ```
 
-领域行为只产生配置发布等业务事实，不直接调用分发器。应用服务在事务提交及必要投影更新完成后，将事实转换为进程内通知；SessionChanged、LatestRecordsUpdated、RuntimeUpdated 是会话或查询投影的应用通知，不作为领域聚合事件。
+配置提交后，connectivity 先更新 monitoring 的配置索引，再登记当前会话要接收的最新版本。版本通知由会话任务发送，失败或超时按间隔重试。会话替换或关闭后取消该会话中的请求和通知。
 
-内部事件携带事件类型、gatewayId、发生时间及必要的版本、会话或对象标识；关联请求时携带 requestId。事件载荷使用不可变的变更摘要，不传递可修改的共享状态。内部事件与事件库记录各有用途，内部通知不逐条入库。
-
-| 内部事件 | 生产者与发布时机 | 消费者与动作 |
-| --- | --- | --- |
-| ConfigPublished | configuration 应用服务：发布事务提交且 monitoring 配置索引更新完成后；仅有实际变更时发布，携带 version、受影响对象及采集配置是否变化 | 配置同步在采集配置变化时通知当前最新版本；前端通信推送配置变化及受影响视图 |
-| SessionChanged | connectivity 应用服务：认证流登记、替换或结束且当前会话状态更新后，携带会话标识和连接状态 | 配置同步在连接可用时检查最新发布版本，离线时取消等待；前端通信推送当前连接状态 |
-| LatestRecordsUpdated | monitoring 应用服务：通过时间与存在性检查、完成最新记录写入后，携带实际更新的功能标识 | 前端通信读取对应功能当前记录并推送 |
-| RuntimeUpdated | monitoring 应用服务：状态事件提交成功，且较新快照完成当前状态替换后 | 前端通信读取网关运行状态与连接问题并推送；未改变当前视图的旧快照或重复快照不触发 |
-
-分发器在发布调用中按类型调用已注册的轻量处理入口，处理入口只登记待处理工作，不执行数据库或网络操作。配置同步按 gatewayId 合并待通知版本，前端通信按订阅对象合并待推送变化，各自由所属模块消费。通知表示需要检查当前状态，消费者执行时读取当前版本、会话和视图，不依赖不同请求之间的事件到达顺序。
-
-配置索引更新、功能存在性检查、最新记录写入和状态快照替换由当前视图统一提供同步入口；会话状态由会话管理保护。完成状态变更后，在状态锁外发布事件并调用其他模块。配置同步处理会话事件时核对当前会话标识，旧流事件无法取消新流任务。
-
-前端推送队列有界，同一对象的变化合并；慢连接无法继续接收时断开，由前端重连后读取当前视图。配置通知的发送失败与超时由配置同步按版本通知规则重试，网关离线后等待重新连接。处理入口异常由分发器记录诊断并继续投递其他订阅者；版本通知通过重试与接入同步恢复，前端通过重新读取恢复。
+监控投影在同一同步边界下读取初始快照、登记订阅和记录后续变化。订阅合并待推送的最新记录、运行状态、连接状态和配置变化。积压超出容量时关闭慢连接，前端重连后重新读取快照。通知仅在内存流转，操作和状态审计由 audit 写入事件库。
 
 ### 关键调用顺序与生命周期
 
-1. **配置发布**：HTTP → configuration 发布用例 → 配置聚合校验及事务提交 → monitoring 更新索引、清理已删除对象 → 发布 ConfigPublished。发布接口按事务结果返回；配置同步异步处理版本通知，操作事件写入失败记录诊断，不回滚已提交配置。
-2. **周期记录**：gRPC → monitoring 接收用例 → 领域规则判断并更新当前视图 → 发布 LatestRecordsUpdated。ReportReq 无响应，接收失败通过业务事件管理记录本地报错。
-3. **状态快照**：gRPC → monitoring 接收用例 → audit 提交快照与去重标记 → monitoring 按领域时间规则更新当前视图 → 发布 RuntimeUpdated → 返回 ReportResp。重复快照仍需检查是否应更新当前视图；事件写入失败返回 INTERNAL，Gateway 将该次上报记为失败且不补发。
-4. **网关数据查询**：HTTP → connectivity 历史代理用例 → 会话登记等待并发送 → gRPC 接收响应 → connectivity 匹配请求 → 返回采集历史或状态变动历史。查询结果直接交还调用方。
+1. **配置发布**：HTTP → configuration 发布用例 → 配置聚合校验及事务提交 → monitoring 更新索引、清理已删除对象 → 登记版本通知并更新前端订阅。发布接口按事务结果返回；配置同步异步处理版本通知，操作事件写入失败记录诊断，不回滚已提交配置。
+2. **周期记录**：gRPC → monitoring 接收用例 → 领域规则判断并更新当前视图 → 登记最新记录变化。ReportReq 无响应，接收失败通过业务事件管理记录本地报错。
+3. **状态快照**：gRPC → monitoring 接收用例 → audit 提交快照与去重标记 → monitoring 按领域时间规则更新当前视图 → 登记运行状态变化 → 返回 ReportResp。重复快照仍需检查是否应更新当前视图；事件写入失败返回 INTERNAL，Gateway 将该次上报记为失败且不补发。
+4. **网关数据查询**：HTTP → connectivity 历史代理用例 → 会话登记等待并发送 → gRPC 接收响应并匹配请求 → 返回采集历史或状态变动历史。查询结果直接交还调用方。
 
 启动时先初始化存储、载入已发布配置并建立当前配置索引，再注册消息入口和事件订阅、启动消费任务，最后开放 HTTP、WebSocket 与 gRPC 接入。关闭时停止新请求、取消在途查询与通知等待，结束推送和事件消费任务，再关闭会话及存储。内部通知不持久化；进程重启后从配置库恢复配置，运行状态和最新记录等待网关重新上报。
 
@@ -177,7 +148,7 @@ flowchart LR
 同一网关的发布串行执行，在同一事务内完成：
 
 1. 按对象 ID 读取配置，比较提交字段，确定实际变化及受影响对象。
-2. 校验归属、ID 唯一性、协议参数及配置完整性；任一通信配置的功能列表为空时直接拒绝发布。
+2. 校验归属、ID 唯一性、协议参数及配置完整性。设备至少有一个通信配置，每个通信配置至少有一个功能。
 3. 保存变化，更新关联版本并提交。
 
 提交值相同时结束处理。仅修改展示字段时保存字段并记录操作；采集配置变化时推进网关 version，并更新受影响行的 version。

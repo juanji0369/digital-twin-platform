@@ -20,8 +20,8 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
+	grpcapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/grpc"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -33,9 +33,10 @@ import (
 
 func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 	ctx := t.Context()
-	view := monitoring.New("g", 0, model.Configuration{})
-	views := map[string]*monitoring.Gateway{"g": view}
-	rpc := connectivity.New(nil, nil, nil, views, map[string]string{"g": "token"}, 80*time.Millisecond, 50*time.Millisecond)
+	sessions := connectivity.New(80*time.Millisecond, 50*time.Millisecond)
+	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("token")))
+	view := sessions.View("g")
+	rpc := grpcapi.New(sessions, nil, nil, nil, 80*time.Millisecond)
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	pb.RegisterGatewayServiceServer(server, rpc)
@@ -71,7 +72,7 @@ func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 		t.Fatalf("connection is %s, expected %s", view.Status().Connection, want)
 	}
 	mux := http.NewServeMux()
-	New(nil, rpc, nil, testAccounts(t)).Register(mux)
+	New(nil, sessions, nil, testAccounts(t)).Register(mux)
 	login := httptest.NewRecorder()
 	mux.ServeHTTP(login, httptest.NewRequest("POST", "https://example/api/session/login", strings.NewReader(`{"username":"operator","password":"test-password"}`)))
 	if login.Code != 200 || len(login.Result().Cookies()) != 1 {
@@ -131,10 +132,11 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	auditing := audit.New(events)
 	queries := application.NewQueries(repo)
 	receiver := monitoring.NewReceiver(auditing, time.Second)
-	rpc := connectivity.New(queries.PublishedSnapshot, receiver, auditing.Local, map[string]*monitoring.Gateway{}, nil, time.Second, time.Second)
-	configService := application.New(repo, rpc, auditing.Operation)
+	sessions := connectivity.New(time.Second, time.Second)
+	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver, auditing.Local, time.Second)
+	configService := application.New(repo, sessions, auditing.Operation)
 	mux := http.NewServeMux()
-	New(configService, rpc, auditing, testAccounts(t)).Register(mux)
+	New(configService, sessions, auditing, testAccounts(t)).Register(mux)
 	request := func(method, path, body string, cookie *http.Cookie, want int, data any) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://example/api"+path, strings.NewReader(body))
@@ -264,7 +266,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	request("DELETE", "/gateways/g1", "", operator, 404, nil)
 	request("GET", config+"/draft", "", operator, 404, nil)
 	request("GET", "/gateways", "", operator, 200, &list)
-	if len(list) != 1 || list[0].ID != "g2" || rpc.View("g1") != nil {
+	if len(list) != 1 || list[0].ID != "g2" || sessions.View("g1") != nil {
 		t.Fatalf("unexpected gateways after deletion: %+v", list)
 	}
 	if _, err := active.Recv(); err == nil || status.Code(err) == codes.DeadlineExceeded {

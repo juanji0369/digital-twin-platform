@@ -1,4 +1,4 @@
-package connectivity
+package grpcapi
 
 import (
 	"context"
@@ -10,8 +10,23 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 )
 
-func (s *Server) History(ctx context.Context, id string, f records.Filter) (records.Page[records.HistoryRecord], error) {
-	response, err := s.Call(ctx, id, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_HistoryReq{
+type gatewayLink struct {
+	*wire.Stream[*pb.AppMessage, *pb.GatewayMessage]
+	gatewayID string
+}
+
+func (l *gatewayLink) NotifyVersion(ctx context.Context, version uint64) error {
+	response, err := l.Call(ctx, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_ConfigVersionReq{
+		ConfigVersionReq: &pb.ConfigVersionReq{GatewayId: l.gatewayID, Timestamp: model.Now(), Version: version},
+	}})
+	if err == nil && response.GetConfigVersionResp() == nil {
+		return errors.New("配置通知响应缺少数据")
+	}
+	return err
+}
+
+func (l *gatewayLink) History(ctx context.Context, f records.Filter) (records.Page[records.HistoryRecord], error) {
+	response, err := l.Call(ctx, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_HistoryReq{
 		HistoryReq: &pb.HistoryReq{DeviceId: f.Device, PropertyIds: f.Properties, From: f.From, To: f.To, PageSize: f.Size, Cursor: f.Cursor, Timestamp: model.Now()}}})
 	if err != nil {
 		return records.Page[records.HistoryRecord]{}, err
@@ -27,8 +42,8 @@ func (s *Server) History(ctx context.Context, id string, f records.Filter) (reco
 	return page, nil
 }
 
-func (s *Server) StatusHistory(ctx context.Context, id string, f records.Filter) (records.Page[records.StatusRecord], error) {
-	response, err := s.Call(ctx, id, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_StatusHistoryReq{
+func (l *gatewayLink) StatusHistory(ctx context.Context, f records.Filter) (records.Page[records.StatusRecord], error) {
+	response, err := l.Call(ctx, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_StatusHistoryReq{
 		StatusHistoryReq: &pb.StatusHistoryReq{From: f.From, To: f.To, PageSize: f.Size, Cursor: f.Cursor, Timestamp: model.Now()}}})
 	if err != nil {
 		return records.Page[records.StatusRecord]{}, err
@@ -39,7 +54,7 @@ func (s *Server) StatusHistory(ctx context.Context, id string, f records.Filter)
 	}
 	page := records.Page[records.StatusRecord]{Data: []records.StatusRecord{}, NextCursor: h.NextCursor}
 	for _, r := range h.Records {
-		item := records.StatusRecord{ID: r.EventId, GatewayID: id, OccurredAt: r.OccurredAt, Version: r.Version, Issues: []model.Issue{},
+		item := records.StatusRecord{ID: r.EventId, GatewayID: l.gatewayID, OccurredAt: r.OccurredAt, Version: r.Version, Issues: []model.Issue{},
 			Storage: map[string]model.State{}, RequestID: r.RequestId, CompletedAt: r.CompletedAt, Success: r.Success, FailureReason: r.FailureReason, StoredAt: r.StoredAt}
 		for _, i := range r.ConnectionIssues {
 			item.Issues = append(item.Issues, wire.IssueModel(i))
