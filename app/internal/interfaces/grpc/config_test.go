@@ -28,7 +28,7 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 			{ID: point, Config: json.RawMessage(`{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}`)},
 		}}
 	}
-	template := model.Configuration{GatewayID: "g", ReportInterval: 1000, Devices: []model.Device{
+	template := model.Configuration{Name: "主网关", GatewayID: "g", ReportInterval: 1000, Devices: []model.Device{
 		{ID: "d", GatewayID: "g", Communication: []model.Communication{makeComm("a", 9101, "point"), makeComm("b", 9102, "same")}},
 		{ID: "ignored", GatewayID: "g", Communication: []model.Communication{makeComm("c", 9103, "q")}},
 	}}
@@ -108,7 +108,7 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 		t.Fatalf("gateway-ahead result %v", ahead)
 	}
 	// 两个网关可使用相同端点。一个网关修改端口后，只迁移自身功能。
-	second := model.Configuration{GatewayID: "other", Devices: []model.Device{{ID: "other-device", Communication: []model.Communication{makeComm("", 9102, "point")}}}}
+	second := model.Configuration{Name: "备用", GatewayID: "other", Devices: []model.Device{{ID: "other-device", Communication: []model.Communication{makeComm("", 9102, "point")}}}}
 	if _, err := repo.SaveDraft(ctx, "other", second); err != nil {
 		t.Fatal(err)
 	}

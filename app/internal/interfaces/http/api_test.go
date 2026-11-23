@@ -167,35 +167,30 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"一号"}`, nil, 401, nil)
 	request("POST", "/management/login", `{"username":"operator","password":"wrong-password"}`, nil, 401, nil)
 	operator := request("POST", "/management/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
-	draftMatch := func(revision string) http.Header { return http.Header{draftRevisionHeader: {revision}} }
 	var created, rotated map[string]string
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"一号"}`, operator, 200, &created)
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"重复"}`, operator, 409, nil)
 	request("POST", "/gateways", `{"gatewayId":"g2","name":"二号"}`, operator, 200, nil)
 	other := request("POST", "/management/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
 	config2 := "/gateway/g2/config"
-	const draftA = `{"gatewayId":"g2","reportInterval":1500,"devices":[]}`
-	const draftB = `{"gatewayId":"g2","reportInterval":2300,"devices":[]}`
-	var baseline, first, second, afterPublish, afterRead application.DraftView
-	request("GET", config2+"/draft", "", operator, 200, &baseline)
-	request("PUT", config2+"/draft", draftA, operator, 200, &first, draftMatch(baseline.Revision))
-	request("PUT", config2+"/draft", draftB, other, 409, nil, draftMatch(baseline.Revision))
-	request("PUT", config2+"/draft", draftB, other, 200, &second, draftMatch(first.Revision))
-	request("POST", config2+"/publish", "", operator, 409, nil, draftMatch(first.Revision))
-	request("DELETE", config2+"/draft", "", operator, 409, nil, draftMatch(first.Revision))
+	const draftA = `{"name":"二号","gatewayId":"g2","reportInterval":1500,"devices":[]}`
+	const draftB = `{"name":"二号","gatewayId":"g2","reportInterval":2300,"devices":[]}`
+	var afterRead application.DraftView
+	request("PUT", config2+"/draft", draftA, operator, 200, nil)
+	request("PUT", config2+"/draft", draftB, other, 200, nil)
 	var untouched domain.View
 	request("GET", config2, "", operator, 200, &untouched)
 	if untouched.Version != 0 {
-		t.Fatalf("stale publish changed the published version: %+v", untouched)
+		t.Fatal("draft changed published version")
 	}
-	request("POST", config2+"/publish", "", other, 200, &afterPublish, draftMatch(second.Revision))
+	request("POST", config2+"/publish", "", other, 200, nil)
 	request("GET", config2+"/draft", "", operator, 200, &afterRead)
-	if afterRead.Version != 1 || afterRead.Config.ReportInterval != 2300 || afterRead.Revision != afterPublish.Revision || afterRead.Revision == second.Revision {
-		t.Fatalf("unexpected published revision: %+v", afterRead)
+	if afterRead.Version != 1 || afterRead.Config.ReportInterval != 2300 {
+		t.Fatalf("published draft: %+v", afterRead)
 	}
-	request("DELETE", config2+"/draft", "", operator, 200, nil, draftMatch(afterRead.Revision))
+	request("DELETE", config2+"/draft", "", operator, 200, nil)
 	const duplicateMQTT = `{
-		"gatewayId":"g2","reportInterval":1000,"devices":[
+		"name":"二号","gatewayId":"g2","reportInterval":1000,"devices":[
 			{"id":"mqtt-a","gatewayId":"g2","communication":[{"id":"client-a","protocol":"MQTT",
 				"config":{"broker":"tcp://Broker.test:1883","clientId":"worker","timeout":1000},
 				"properties":[{"id":"p","config":{"topic":"a","payloadType":"json","valuePath":"$.value"}}]}]},
@@ -214,7 +209,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	}
 	request("PUT", config2+"/draft", strings.Replace(duplicateMQTT, "01883", "1884", 1), operator, 200, nil)
 	request("POST", config2+"/publish", "", operator, 200, nil)
-	request("PATCH", "/gateways/g1", `{"name":"一号机组"}`, operator, 200, nil)
+
 	request("POST", "/gateways/g1/token", "", nil, 401, nil)
 	request("POST", "/gateways/g1/token", "", operator, 200, &rotated)
 	if len(created["token"]) != 64 || len(rotated["token"]) != 64 || created["token"] == rotated["token"] {
@@ -225,30 +220,38 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	if err != nil || len(registered) != 2 || registered[0].Digest != wantDigest {
 		t.Fatalf("unexpected durable registration: %v", err)
 	}
-	var list []gatewayInfo
-	request("GET", "/gateways", "", operator, 200, &list)
-	if len(list) != 2 || list[0].ID != "g1" || list[0].Name != "一号机组" || list[0].Status.Connection != "unknown" {
+	var list records.Page[monitoring.SummaryRow]
+	request("GET", "/gateways?pageSize=10", "", operator, 200, &list)
+	if len(list.Data) != 2 || list.Data[0].ID != "g1" || list.Data[0].Name != "一号" || list.Data[0].Status.Connection != "unknown" {
 		t.Fatalf("unexpected visible gateways: %+v", list)
 	}
 
-	oldInstance := list[0].InstanceID
+	request("GET", "/gateways", "", operator, 400, nil)
+	request("GET", "/gateways?keyword=二&pageSize=1", "", operator, 200, &list)
+	if list.Total != 1 || len(list.Data) != 1 || list.Data[0].ID != "g2" {
+		t.Fatalf("search results: %+v", list)
+	}
+	request("GET", "/gateways?pageSize=1&page=3", "", operator, 200, &list)
+	if list.Page != 3 || list.Total != 2 || len(list.Data) != 0 {
+		t.Fatalf("past last page: %+v", list)
+	}
+	oldInstance := sessions.InstanceID("g1")
 	config := "/gateway/g1/config"
 	readDraft := func(method, body string, version float64, hasDraft bool) {
 		t.Helper()
 		var draft map[string]any
 		request(method, config+"/draft", body, operator, 200, &draft)
-		revision, _ := draft["revision"].(string)
-		if len(revision) != 64 || draft["config"] == nil || draft["version"] != version || draft["hasDraft"] != hasDraft {
+		if (method == "PUT") != (draft["config"] == nil) || draft["version"] != version || draft["hasDraft"] != hasDraft {
 			t.Fatalf("unexpected draft response: %+v", draft)
 		}
 	}
 	readDraft("GET", "", 0, false)
 	request("POST", config+"/publish", "", operator, 409, nil)
-	draft := `{"gatewayId":"g1","reportInterval":500,"devices":[{"id":"d1","gatewayId":"g1","communication":[{"id":"c1","protocol":"TCP","config":{"listenHost":"127.0.0.1","deviceIp":"127.0.0.1","listenPort":9101,"framing":{"mode":"fixedLength","frameLength":4,"maxFrameLength":5}},"properties":[{"id":"p1","config":{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}}]}]}]}`
+	draft := `{"name":"一号机组","gatewayId":"g1","reportInterval":500,"devices":[{"id":"d1","gatewayId":"g1","communication":[{"id":"c1","protocol":"TCP","config":{"listenHost":"127.0.0.1","deviceIp":"127.0.0.1","listenPort":9101,"framing":{"mode":"fixedLength","frameLength":4,"maxFrameLength":5}},"properties":[{"id":"p1","config":{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}}]}]}]}`
 	readDraft("PUT", draft, 0, true)
 	request("POST", config+"/publish", "", operator, 200, nil)
 	readDraft("GET", "", 1, true)
-	readDraft("PUT", `{"gatewayId":"g1","reportInterval":1000,"devices":[{"id":"d1","gatewayId":"g1","communication":[]}]}`, 1, true)
+	readDraft("PUT", `{"name":"一号机组","gatewayId":"g1","reportInterval":1000,"devices":[{"id":"d1","gatewayId":"g1","communication":[]}]}`, 1, true)
 	rejected := request("POST", config+"/publish", "", operator, 400, nil)
 	if !strings.Contains(rejected.Body.String(), "至少需要一个通信配置") {
 		t.Fatalf("unexpected publish error: %s", rejected.Body)
@@ -319,8 +322,8 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	request("DELETE", "/gateways/g1", "", operator, 200, nil)
 	request("DELETE", "/gateways/g1", "", operator, 404, nil)
 	request("GET", config+"/draft", "", operator, 404, nil)
-	request("GET", "/gateways", "", operator, 200, &list)
-	if len(list) != 1 || list[0].ID != "g2" || sessions.View("g1") != nil {
+	request("GET", "/gateways?pageSize=10", "", operator, 200, &list)
+	if len(list.Data) != 1 || list.Data[0].ID != "g2" || sessions.View("g1") != nil {
 		t.Fatalf("unexpected gateways after deletion: %+v", list)
 	}
 	if _, err := active.Recv(); err == nil || status.Code(err) == codes.DeadlineExceeded {
@@ -328,11 +331,10 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	}
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"重新登记"}`, operator, 200, nil)
 	stale := http.Header{gatewayInstanceHeader: {oldInstance}}
-	request("PATCH", "/gateways/g1", `{"name":"旧窗口"}`, operator, 409, nil, stale)
 	request("POST", "/gateways/g1/token", "", operator, 409, nil, stale)
 	request("DELETE", "/gateways/g1", "", operator, 409, nil, stale)
-	request("GET", "/gateways", "", operator, 200, &list)
-	if len(list) != 2 || list[0].Name != "重新登记" || list[0].InstanceID == oldInstance {
+	request("GET", "/gateways?pageSize=10", "", operator, 200, &list)
+	if len(list.Data) != 2 || list.Data[0].Name != "重新登记" || sessions.InstanceID("g1") == oldInstance {
 		t.Fatalf("stale operations affected the replacement gateway: %+v", list)
 	}
 	if _, err := connect(reissued["token"]).Recv(); status.Code(err) != codes.Unauthenticated {
@@ -357,7 +359,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		}
 		seen[details.Operation] = true
 	}
-	for _, operation := range []string{"gateway.created", "gateway.renamed", "gateway.token.rotated", "gateway.deleted", "config.published"} {
+	for _, operation := range []string{"gateway.created", "gateway.token.rotated", "gateway.deleted", "config.published"} {
 		if !seen[operation] {
 			t.Errorf("audit entry missing for %s", operation)
 		}

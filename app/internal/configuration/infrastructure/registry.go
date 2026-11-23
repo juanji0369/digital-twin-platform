@@ -9,7 +9,7 @@ import (
 )
 
 func (r *Repository) Registrations(ctx context.Context) ([]domain.Registration, error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT gateway_id,name,token_digest FROM gateway_registry ORDER BY gateway_id")
+	rows, err := r.db.QueryContext(ctx, "SELECT id,name,token_digest FROM gateways WHERE token_digest IS NOT NULL ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -39,10 +39,8 @@ func (r *Repository) Register(ctx context.Context, item domain.Registration) (do
 		return domain.View{}, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO gateways(id) VALUES(?)", item.ID); err != nil {
-		return domain.View{}, err
-	}
-	result, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO gateway_registry VALUES(?,?,?)", item.ID, item.Name, item.Digest[:])
+	result, err := tx.ExecContext(ctx, `INSERT INTO gateways(id,name,token_digest) VALUES(?,?,?)
+	ON CONFLICT(id) DO UPDATE SET name=excluded.name,token_digest=excluded.token_digest WHERE gateways.token_digest IS NULL`, item.ID, item.Name, item.Digest[:])
 	if err != nil {
 		return domain.View{}, err
 	}
@@ -67,7 +65,7 @@ func (r *Repository) UpdateRegistration(ctx context.Context, id, name string, di
 	if digest != nil {
 		token = digest[:]
 	}
-	result, err := r.db.ExecContext(ctx, "UPDATE gateway_registry SET name=COALESCE(NULLIF(?,''),name),token_digest=COALESCE(?,token_digest) WHERE gateway_id=?", name, token, id)
+	result, err := r.db.ExecContext(ctx, "UPDATE gateways SET name=COALESCE(NULLIF(?,''),name),token_digest=COALESCE(?,token_digest) WHERE id=? AND token_digest IS NOT NULL", name, token, id)
 	if err != nil {
 		return err
 	}
@@ -87,28 +85,27 @@ func (r *Repository) DeleteRegistration(ctx context.Context, id string) error {
 	}
 	defer tx.Rollback()
 
-	result, err := tx.ExecContext(ctx, "DELETE FROM gateway_registry WHERE gateway_id=?", id)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return domain.ErrGatewayNotFound
-	}
 	// 按外键依赖顺序删除 App 配置。业务事件和 Gateway 本地数据由各自的存储保留。
 	for _, query := range []string{
 		"DELETE FROM properties WHERE device_id IN (SELECT id FROM devices WHERE gateway_id=?)",
 		"DELETE FROM communications WHERE device_id IN (SELECT id FROM devices WHERE gateway_id=?)",
 		"DELETE FROM devices WHERE gateway_id=?",
 		"DELETE FROM gateway_drafts WHERE gateway_id=?",
-		"DELETE FROM gateways WHERE id=?",
 	} {
 		if _, err := tx.ExecContext(ctx, query, id); err != nil {
 			return err
 		}
+	}
+	result, err := tx.ExecContext(ctx, "DELETE FROM gateways WHERE id=? AND token_digest IS NOT NULL", id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return domain.ErrGatewayNotFound
 	}
 	return tx.Commit()
 }

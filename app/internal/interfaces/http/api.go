@@ -56,7 +56,6 @@ func (a *API) Register(mux *http.ServeMux) {
 	register("POST /api/management/logout", a.logout)
 	register("GET /api/gateways", a.authenticated(a.gateways))
 	register("POST /api/gateways", a.authenticated(a.createGateway))
-	register("PATCH /api/gateways/{gatewayId}", a.authenticated(a.renameGateway))
 	register("DELETE /api/gateways/{gatewayId}", a.authenticated(a.deleteGateway))
 	register("POST /api/gateways/{gatewayId}/token", a.authenticated(a.rotateGateway))
 	register("GET /api/events", a.authenticated(func(w http.ResponseWriter, r *http.Request, s *session) { a.eventPage(w, r, s, "") }))
@@ -199,7 +198,7 @@ func result(w http.ResponseWriter, data any, err error) {
 		respond(w, 200, data)
 	case errors.Is(err, domain.ErrInvalid), errors.Is(err, domain.ErrInvalidGateway):
 		respond(w, 400, err.Error())
-	case errors.Is(err, domain.ErrNoDraft), errors.Is(err, domain.ErrGatewayExists), errors.Is(err, application.ErrDraftConflict), errors.Is(err, application.ErrGatewayReplaced):
+	case errors.Is(err, domain.ErrNoDraft), errors.Is(err, domain.ErrGatewayExists), errors.Is(err, application.ErrGatewayReplaced):
 		respond(w, 409, err.Error())
 	case errors.Is(err, connectivity.ErrGatewayOffline):
 		respond(w, 503, "网关离线或暂不可用")
@@ -226,8 +225,6 @@ func result(w http.ResponseWriter, data any, err error) {
 	}
 }
 
-const draftRevisionHeader = "X-Draft-Revision"
-
 func (a *API) draft(w http.ResponseWriter, r *http.Request, _ *session, id string) {
 	v, err := a.config.Draft(r.Context(), id)
 	result(w, v, err)
@@ -251,37 +248,45 @@ func (a *API) save(w http.ResponseWriter, r *http.Request, s *session, id string
 		respond(w, 400, "配置 JSON 非法")
 		return
 	}
-	v, err := a.config.SaveDraft(r.Context(), id, r.Header.Get(draftRevisionHeader), c)
-	result(w, v, err)
+	v, err := a.config.SaveDraft(r.Context(), id, c)
+	result(w, map[string]any{"version": v, "hasDraft": true}, err)
 }
 
 func (a *API) discardDraft(w http.ResponseWriter, r *http.Request, s *session, id string) {
-	v, err := a.config.DiscardDraft(r.Context(), id, r.Header.Get(draftRevisionHeader))
+	v, err := a.config.DiscardDraft(r.Context(), id)
 	result(w, v, err)
 }
 
 func (a *API) publish(w http.ResponseWriter, r *http.Request, s *session, id string) {
-	v, err := a.config.Publish(r.Context(), id, s.username, r.Header.Get(draftRevisionHeader))
-	result(w, v, err)
+	v, err := a.config.Publish(r.Context(), id, s.username)
+	result(w, map[string]uint64{"version": v}, err)
 }
 
 func filter(r *http.Request) (records.Filter, error) {
 	q := r.URL.Query()
 	from, e1 := strconv.ParseUint(q.Get("from"), 10, 64)
 	to, e2 := strconv.ParseUint(q.Get("to"), 10, 64)
-	size, e3 := strconv.ParseUint(q.Get("pageSize"), 10, 32)
-	if e1 != nil || e2 != nil || e3 != nil || from >= to || size == 0 || size > 1000 {
+	page, size, err := pagination(r)
+	if e1 != nil || e2 != nil || from >= to || err != nil {
 		return records.Filter{}, records.ErrFilter
+	}
+	return records.Filter{From: from, To: to, Size: size, Page: page}, nil
+}
+
+func pagination(r *http.Request) (uint32, uint32, error) {
+	q := r.URL.Query()
+	size, err := strconv.ParseUint(q.Get("pageSize"), 10, 32)
+	if err != nil || size < 1 || size > 1000 {
+		return 0, 0, records.ErrFilter
 	}
 	page := uint64(1)
 	if q.Has("page") {
-		var err error
 		page, err = strconv.ParseUint(q.Get("page"), 10, 32)
 		if err != nil || page == 0 {
-			return records.Filter{}, records.ErrFilter
+			return 0, 0, records.ErrFilter
 		}
 	}
-	return records.Filter{From: from, To: to, Size: uint32(size), Page: uint32(page)}, nil
+	return uint32(page), uint32(size), nil
 }
 
 func (a *API) history(w http.ResponseWriter, r *http.Request, _ *session, id string) {

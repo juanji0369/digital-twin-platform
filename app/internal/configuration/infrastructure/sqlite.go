@@ -38,10 +38,9 @@ func Open(path string, gateways []string) (*Repository, error) {
 	if err == nil {
 		_, err = tx.Exec(`
 CREATE TABLE IF NOT EXISTS gateways (
- id TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
+ id TEXT PRIMARY KEY NOT NULL, name TEXT, token_digest BLOB, version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
  report_interval INTEGER NOT NULL DEFAULT 1000 CHECK(report_interval > 0));
-CREATE TABLE IF NOT EXISTS gateway_registry (
- gateway_id TEXT PRIMARY KEY NOT NULL REFERENCES gateways(id), name TEXT NOT NULL, token_digest BLOB NOT NULL);
+
 CREATE TABLE IF NOT EXISTS gateway_drafts (
  gateway_id TEXT PRIMARY KEY NOT NULL REFERENCES gateways(id), config TEXT NOT NULL CHECK(json_valid(config)));
 CREATE TABLE IF NOT EXISTS devices (
@@ -63,6 +62,21 @@ CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,comm
 	}
 	if err == nil && legacy {
 		_, err = tx.Exec(`INSERT INTO communications SELECT d.gateway_id,c.id,c.device_id,c.protocol,c.config FROM legacy_communications c JOIN devices d ON c.device_id=d.id; INSERT INTO properties SELECT * FROM legacy_properties; DROP TABLE legacy_properties; DROP TABLE legacy_communications;`)
+	}
+	if err == nil {
+		var upgrade bool
+		err = tx.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('gateways') WHERE name='token_digest')").Scan(&upgrade)
+		if err == nil && upgrade {
+			_, err = tx.Exec(`ALTER TABLE gateways ADD COLUMN name TEXT; ALTER TABLE gateways ADD COLUMN token_digest BLOB`)
+			if err == nil {
+				var registry bool
+				err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateway_registry')").Scan(&registry)
+				if err == nil && registry {
+					_, err = tx.Exec(`UPDATE gateways SET (name,token_digest)=(SELECT name,token_digest FROM gateway_registry WHERE gateway_id=gateways.id);
+					DROP TABLE gateway_registry;`)
+				}
+			}
+		}
 	}
 	for _, id := range gateways {
 		if err != nil {
@@ -95,7 +109,7 @@ func (r *Repository) Current(ctx context.Context, id string) (domain.View, domai
 func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.Index, error) {
 	view := domain.View{Config: model.Configuration{GatewayID: id, Devices: []model.Device{}}}
 	index := domain.NewIndex()
-	if err := tx.QueryRowContext(ctx, "SELECT version,report_interval,COALESCE((SELECT name FROM gateway_registry WHERE gateway_id=id),id) FROM gateways WHERE id=?", id).
+	if err := tx.QueryRowContext(ctx, "SELECT version,report_interval,COALESCE(name,id) FROM gateways WHERE id=?", id).
 		Scan(&view.Version, &view.Config.ReportInterval, &view.Config.Name); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = domain.ErrGatewayNotFound
@@ -173,7 +187,7 @@ func (r *Repository) Draft(ctx context.Context, id string) (domain.View, bool, e
 	defer tx.Rollback()
 	var raw string
 	var view domain.View
-	err = tx.QueryRowContext(ctx, "SELECT g.version,d.config FROM gateway_drafts d JOIN gateways g ON g.id=d.gateway_id WHERE g.id=?", id).Scan(&view.Version, &raw)
+	err = tx.QueryRowContext(ctx, "SELECT g.version,COALESCE(g.name,g.id),d.config FROM gateway_drafts d JOIN gateways g ON g.id=d.gateway_id WHERE g.id=?", id).Scan(&view.Version, &view.Config.Name, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		view, _, err = current(ctx, tx, id)
 		return view, false, err
@@ -286,12 +300,10 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 		}
 		return old, false, false, err
 	}
-	var c model.Configuration
+	// 早期保存的草稿没有 name 字段，载入时继承当时的登记名。
+	c := model.Configuration{Name: old.Config.Name}
 	if err = json.Unmarshal([]byte(raw), &c); err != nil {
 		return old, false, false, err
-	}
-	if c.Name == "" {
-		c.Name = old.Config.Name
 	}
 	c.Name = strings.TrimSpace(c.Name)
 	if len([]rune(c.Name)) == 0 || len([]rune(c.Name)) > 100 {
@@ -306,7 +318,7 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 	change := domain.Compare(old, previous, c)
 	if old.Config.Name != c.Name {
 		change.Changed = true
-		if _, err = tx.ExecContext(ctx, "UPDATE gateway_registry SET name=? WHERE gateway_id=?", c.Name, id); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE gateways SET name=? WHERE id=?", c.Name, id); err != nil {
 			return old, false, false, err
 		}
 	}
