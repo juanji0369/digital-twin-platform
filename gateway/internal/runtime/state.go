@@ -4,15 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"sort"
-	"strings"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 func (g *Gateway) setConnection(id string, co *connection, device, code string) {
@@ -98,7 +93,16 @@ func (g *Gateway) snapshotLocked() model.Snapshot {
 
 func (g *Gateway) changedLocked() {
 	g.dirty = true
-	if g.closing || g.applying || g.debounce {
+	if g.closing || g.applying {
+		return
+	}
+	g.latestSnapshot = g.snapshotLocked()
+	if g.storage.Collection.Status == "OK" && len(g.statusQueue) < cap(g.statusQueue) {
+		r := records.SnapshotRecord(g.id, g.latestSnapshot)
+		r.ID = model.ID()
+		g.statusQueue = append(g.statusQueue, r)
+	}
+	if g.debounce {
 		return
 	}
 	g.debounce = true
@@ -133,11 +137,10 @@ func (g *Gateway) streamReady() {
 func (g *Gateway) takeSnapshotLocked() {
 	g.dirty = false
 	g.streamSnapshot = false
-	snapshot := g.snapshotLocked()
-	if snapshot.Timestamp <= g.lastSnapshot {
-		snapshot.Timestamp = g.lastSnapshot + 1
+	snapshot := g.latestSnapshot
+	if snapshot.Timestamp == 0 {
+		snapshot = g.snapshotLocked()
 	}
-	g.lastSnapshot = snapshot.Timestamp
 	if len(g.pending) == g.stateCapacity {
 		slog.Warn("网关状态队列已满", "discardedAt", g.pending[0].Timestamp)
 		copy(g.pending, g.pending[1:])
@@ -167,41 +170,22 @@ func (g *Gateway) sendStates(ctx context.Context) {
 }
 
 func (g *Gateway) reportState(parent context.Context, s model.Snapshot) {
-	id := model.ID()
-	client := g.currentStream()
-	err := status.Error(codes.Unavailable, "网关离线")
-	if client != nil {
-		ctx, cancel := context.WithTimeout(parent, g.timeout)
-		response, e := client.Call(ctx, &pb.GatewayMessage{RequestId: id, Body: &pb.GatewayMessage_StatusReportReq{
-			StatusReportReq: &pb.StatusReportReq{GatewayId: g.id, Timestamp: s.Timestamp, Version: s.Version, Status: wire.Runtime(s.Status)}}})
-		cancel()
-		err = e
-		if err == nil && response.GetReportResp() == nil {
-			err = status.Error(codes.Internal, "确认响应无效")
-		}
-	}
-	r := records.StatusRecord{ID: model.ID(), OccurredAt: s.Timestamp, Version: s.Version, Issues: s.Status.ConnectionIssues,
-		RequestID: id, CompletedAt: model.Now(), Success: err == nil, Storage: map[string]model.State{}}
-	if err != nil {
-		r.FailureReason = strings.TrimSpace(err.Error())
-		slog.Warn("网关状态上报失败", "request", id, "reason", r.FailureReason)
-	}
-	if s.Status.Storage.Config.Status != "OK" {
-		r.Storage["configDatabase"] = s.Status.Storage.Config
-	}
-	if s.Status.Storage.Collection.Status != "OK" {
-		r.Storage["collectionDatabase"] = s.Status.Storage.Collection
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ch := g.statusReports
+	if ch == nil || parent.Err() != nil {
+		return
 	}
 	select {
-	case g.statusQueue <- r:
-	case <-parent.Done():
-		// 退出取消发送时仍尽量保存已尝试快照，排空由写入协程负责。
-		select {
-		case g.statusQueue <- r:
-		default:
-			slog.Error("退出时状态历史队列已满", "request", id)
-		}
+	case ch <- s:
+		return
+	default:
 	}
+	select {
+	case <-ch:
+	default:
+	}
+	ch <- s
 }
 
 func (g *Gateway) finishStates(ctx context.Context) {

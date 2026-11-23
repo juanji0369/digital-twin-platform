@@ -2,31 +2,27 @@ package runtime
 
 import (
 	"context"
-	"path/filepath"
+
 	"testing"
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/sqlite"
+
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 )
 
 func TestConfigSyncInvalidatesWaitingRequestButFinishesCommittedRound(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	db, err := sqlite.Open(filepath.Join(t.TempDir(), "config.sqlite"))
+	dir := t.TempDir()
+	cfg, version, err := loadConfig(dir, "g")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	cfg, version, err := loadConfig(db, "g")
-	if err != nil {
-		t.Fatal(err)
-	}
-	g := &Gateway{id: "g", config: cfg, version: version, db: db, life: ctx, deviceCtx: ctx,
+	g := &Gateway{id: "g", config: cfg, version: version, configDir: dir, life: ctx, deviceCtx: ctx,
 		scheduler: scheduler.New(ctx, 1), timeout: 3 * time.Second, retry: 10 * time.Millisecond, debounceDelay: time.Hour,
-		configFaults: map[string]string{}, intervalChanged: make(chan struct{}, 1)}
+		configFaults: map[string]string{}}
 	messages := make(chan *pb.GatewayMessage, 8)
 	s := wire.New[*pb.GatewayMessage, *pb.AppMessage](ctx, func(m *pb.GatewayMessage) error { messages <- m; return nil })
 	u := &syncSignal{wake: make(chan struct{}, 1)}
@@ -54,7 +50,7 @@ func TestConfigSyncInvalidatesWaitingRequestButFinishesCommittedRound(t *testing
 	g.notice(u, 2)
 	latest := request(0, initial.RequestId)
 	respond(initial, 1)
-	if _, disk, e := loadConfig(db, "g"); e != nil || disk != 0 {
+	if _, disk, e := loadConfig(dir, "g"); e != nil || disk != 0 {
 		t.Fatalf("stale response persisted version %d: %v", disk, e)
 	}
 
@@ -67,15 +63,14 @@ func TestConfigSyncInvalidatesWaitingRequestButFinishesCommittedRound(t *testing
 	}()
 	respond(latest, 2)
 	for i := 0; i < 100; i++ {
-		_, disk, e := loadConfig(db, "g")
-		if e != nil {
-			t.Fatal(e)
-		}
-		if disk == 2 {
+		g.mu.Lock()
+		applying := g.request != nil && g.request.applying
+		g.mu.Unlock()
+		if applying {
 			break
 		}
 		if i == 99 {
-			t.Fatal("candidate did not persist")
+			t.Fatal("round did not start applying")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}

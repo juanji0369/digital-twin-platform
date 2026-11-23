@@ -2,7 +2,7 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,16 +21,19 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/sqlite"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 )
 
 type Gateway struct {
+	logDir                                                  string
+	sampleReports                                           chan *pb.CollectionReportReq
+	statusReports                                           chan model.Snapshot
 	id                                                      string
-	db                                                      *sql.DB
-	business                                                *records.Store
+	configDir                                               string
+	business                                                atomic.Pointer[records.Store]
 	life, deviceCtx                                         context.Context
 	scheduler                                               *scheduler.Scheduler
 	drivers                                                 map[string]drivers.Constructor
@@ -53,19 +56,19 @@ type Gateway struct {
 	configFaults, collectionFaults                              map[string]string
 	beforeApply                                                 model.Snapshot
 	applying, closing, debounce, dirty, sending, streamSnapshot bool
-	lastSnapshot, debounceVersion                               uint64
+	debounceVersion                                             uint64
+	latestSnapshot                                              model.Snapshot
 	pending                                                     []model.Snapshot
 
-	latestMu        sync.Mutex
-	latest          map[model.Key]model.Sample
-	interval        atomic.Uint32
-	intervalChanged chan struct{}
-	historyQueue    chan records.HistoryRecord
-	statusQueue     chan records.StatusRecord
+	latestMu     sync.Mutex
+	latest       map[model.Key]model.Sample
+	interval     atomic.Uint32
+	historyQueue []records.HistoryRecord
+	statusQueue  []records.StatusRecord
 }
 
 type config struct {
-	id, token, platform, statusAddr, sqlitePath, businessPath               string
+	id, token, platform, statusAddr, configDir, businessPath                string
 	concurrency, historyQueue, statusQueue, stateQueue, latest              uint64
 	historyDays, stateDays, historyLimit, stateLimit                        uint64
 	timeout, retry, keepalive, shutdown, debounce, archiveEvery, archiveAge time.Duration
@@ -73,7 +76,7 @@ type config struct {
 
 func readSettings() (config, error) {
 	c := config{id: os.Getenv("GATEWAY_ID"), token: os.Getenv("GATEWAY_TOKEN"), platform: os.Getenv("APP_GRPC_ADDR"),
-		statusAddr: settings.Env("GATEWAY_STATUS_ADDR", "127.0.0.1:9080"), sqlitePath: settings.Env("SQLITE_PATH", "./data/gateway/configuration.sqlite"),
+		statusAddr: settings.Env("GATEWAY_STATUS_ADDR", "127.0.0.1:9080"), configDir: settings.Env("GATEWAY_CONFIG_DIR", "./data/gateway/config"),
 		businessPath: settings.Env("BUSINESS_DATA_PATH", "./data/gateway/business")}
 	if c.id == "" || c.token == "" || c.platform == "" {
 		return c, fmt.Errorf("需要 GATEWAY_ID、GATEWAY_TOKEN 和 APP_GRPC_ADDR")
@@ -128,32 +131,13 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	path, err := filepath.Abs(c.sqlitePath)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	db, err := sqlite.Open(path)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	business, err := records.Open(filepath.Join(c.businessPath, "gateway.duckdb"), map[records.Table]records.Policy{
-		records.History:       {Retention: time.Duration(c.historyDays) * 24 * time.Hour, Limit: c.historyLimit},
-		records.StatusHistory: {Retention: time.Duration(c.stateDays) * 24 * time.Hour, Limit: c.stateLimit}})
-	if err != nil {
-		return err
-	}
-	defer business.Close()
-	cfg, version, err := loadConfig(db, c.id)
-	if err != nil {
-		return err
-	}
+	cfg, version, readErr := loadConfig(c.configDir, c.id)
 	plans, err := prepare(cfg)
 	if err != nil {
-		return err
+		readErr = fmt.Errorf("%w: %v", errConfigInvalid, err)
+		cfg = emptyConfig(c.id)
+		version = 0
+		plans = nil
 	}
 	tlsConfig, err := settings.ClientTLS(os.Getenv("APP_CA_CERT"), "", "")
 	if err != nil {
@@ -179,35 +163,59 @@ func Run(ctx context.Context) error {
 	defer stopTasks()
 	platformCtx, stopPlatform := context.WithCancel(life)
 	defer stopPlatform()
-	writerCtx, stopWriter := context.WithCancel(life)
-	defer stopWriter()
 	unknown := model.State{Status: "UNKNOWN", Timestamp: model.Now()}
 	tcp := drivers.NewTCP()
-	g := &Gateway{id: c.id, db: db, business: business, life: life, deviceCtx: deviceCtx, scheduler: scheduler.New(taskCtx, int(c.concurrency)),
+	g := &Gateway{id: c.id, logDir: settings.Env("GATEWAY_LOG_DIR", "./data/gateway/logs"), configDir: c.configDir, life: life, deviceCtx: deviceCtx, scheduler: scheduler.New(taskCtx, int(c.concurrency)),
 		drivers:     map[string]drivers.Constructor{"TCP": tcp.Open, "MODBUS_TCP": drivers.Modbus, "MQTT": drivers.MQTT, "OPC_UA": drivers.OPCUA},
 		connections: map[string]*connection{}, timeout: c.timeout, retry: c.retry, debounceDelay: c.debounce, archiveEvery: c.archiveEvery, archiveAge: c.archiveAge,
 		stateCapacity: int(c.stateQueue), latestCapacity: int(c.latest), active: map[string]*connection{}, issues: map[string]model.Issue{},
-		storage: model.Storage{Config: unknown, Collection: unknown}, configFaults: map[string]string{}, collectionFaults: map[string]string{},
-		latest: map[model.Key]model.Sample{}, intervalChanged: make(chan struct{}, 1), historyQueue: make(chan records.HistoryRecord, int(c.historyQueue)),
-		statusQueue: make(chan records.StatusRecord, int(c.statusQueue))}
+		storage: model.Storage{Config: unknown, Collection: unknown, Log: unknown}, configFaults: map[string]string{}, collectionFaults: map[string]string{},
+		latest: map[model.Key]model.Sample{}, historyQueue: make([]records.HistoryRecord, 0, c.historyQueue),
+		statusQueue: make([]records.StatusRecord, 0, c.statusQueue)}
+	stopLogging := g.startLogging(life)
+	defer stopLogging()
 	g.apply(cfg, version, plans)
-	g.storageResult(true, "read", "", nil)
-	g.storageResult(false, "open", "", nil)
+	g.storageResult(true, "config", fileErrorCode(readErr, "FILE_READ_ERROR"), readErr)
+	openStore := func(context.Context) {
+		store, err := records.Open(filepath.Join(c.businessPath, "gateway.duckdb"), map[records.Table]records.Policy{
+			records.History:       {Retention: time.Duration(c.historyDays) * 24 * time.Hour, Limit: c.historyLimit},
+			records.StatusHistory: {Retention: time.Duration(c.stateDays) * 24 * time.Hour, Limit: c.stateLimit}})
+		if err == nil {
+			g.business.Store(store)
+			g.scheduler.Remove("history.open")
+		}
+		g.storageResult(false, "open", databaseError(err, "COLLECTION_DB_OPEN_ERROR"), err)
+	}
+	openStore(ctx)
+	if g.business.Load() == nil {
+		g.scheduler.Schedule(scheduler.Task{ID: "history.open", Interval: g.retry, Run: openStore}, g.retry)
+	}
+	defer func() {
+		if store := g.business.Load(); store != nil {
+			store.Close()
+		}
+	}()
+	g.scheduler.Schedule(scheduler.Task{ID: "history.write", Interval: time.Second, Run: g.writeBatch}, time.Second)
+	g.scheduler.Schedule(scheduler.Task{ID: "history.archive", Interval: c.archiveEvery, Run: func(ctx context.Context) {
+		if store := g.business.Load(); store != nil {
+			err := store.Maintain(ctx, uint64(time.Now().Add(-g.archiveAge).UnixMilli()))
+			if ctx.Err() == nil {
+				g.storageResult(false, "archive", databaseError(err, "COLLECTION_DB_WRITE_ERROR"), err)
+			}
+		}
+	}}, c.archiveEvery)
 	retryDone := make(chan struct{})
 	go func() { defer close(retryDone); g.retryConnections(deviceCtx) }()
-	var writer sync.WaitGroup
-	writer.Add(1)
-	go g.writer(writerCtx, &writer)
 	platformDone := make(chan struct{})
-	go func() { defer close(platformDone); g.platform(platformCtx, pb.NewGatewayServiceClient(conn), c.token) }()
+	go func() {
+		defer close(platformDone)
+		g.runStreams(platformCtx, pb.NewGatewayServiceClient(conn), c.token)
+	}()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
 		s := g.snapshot()
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": struct {
-			GatewayID string `json:"gatewayId"`
-			model.Snapshot
-		}{c.id, s}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": records.SnapshotRecord(c.id, s)})
 	})
 	web := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	webDone := make(chan error, 1)
@@ -244,8 +252,7 @@ func Run(ctx context.Context) error {
 		}
 	}
 	// 让写入协程完成当前事务，再排空已接收的剩余记录。
-	stopWriter()
-	writer.Wait()
+
 	g.writeBatch(shutdown)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil

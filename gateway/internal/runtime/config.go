@@ -2,9 +2,9 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"log/slog"
 	"time"
@@ -13,49 +13,6 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
-
-func loadConfig(db *sql.DB, id string) (model.Configuration, uint64, error) {
-	c := model.Configuration{GatewayID: id, ReportInterval: 1000, Devices: []model.Device{}}
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS gateway_config (
- gateway_id TEXT PRIMARY KEY NOT NULL,version INTEGER NOT NULL CHECK(version>=0),config_json TEXT NOT NULL CHECK(json_valid(config_json)))`)
-	if err != nil {
-		return c, 0, err
-	}
-	var version uint64
-	var raw string
-	err = db.QueryRow("SELECT version,config_json FROM gateway_config WHERE gateway_id=?", id).Scan(&version, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return c, 0, nil
-	}
-	if err != nil {
-		return c, 0, err
-	}
-	if err = json.Unmarshal([]byte(raw), &c); err != nil {
-		return c, 0, err
-	}
-	if c.GatewayID != id || c.ReportInterval == 0 {
-		return c, 0, fmt.Errorf("本地网关配置不完整")
-	}
-	return c, version, nil
-}
-
-func (g *Gateway) saveConfig(ctx context.Context, c model.Configuration, version uint64) error {
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	tx, err := g.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO gateway_config VALUES(?,?,?) ON CONFLICT (gateway_id)
- DO UPDATE SET version=excluded.version,config_json=excluded.config_json`, g.id, version, string(raw))
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
-}
 
 type connectionPlan struct {
 	config  model.Communication
@@ -66,14 +23,27 @@ type connectionPlan struct {
 
 func prepare(c model.Configuration) (map[string]connectionPlan, error) {
 	plans := map[string]connectionPlan{}
+	devices := map[string]bool{}
 	for _, device := range c.Devices {
+		if device.ID == "" || devices[device.ID] || len(device.Communication) == 0 {
+			return nil, fmt.Errorf("设备标识重复、缺失或通信配置为空: %q", device.ID)
+		}
+		devices[device.ID] = true
+		points := map[string]bool{}
 		for _, comm := range device.Communication {
-			o, err := model.DecodeOptions[model.ConnectionOptions](comm.Config)
+			if _, exists := plans[comm.ID]; exists || comm.ID == "" {
+				return nil, fmt.Errorf("通信配置标识重复或缺失: %q", comm.ID)
+			}
+			o, err := model.ValidateCommunication(comm)
 			if err != nil {
 				return nil, err
 			}
 			p := connectionPlan{config: comm, device: device.ID, options: o}
 			for _, property := range comm.Properties {
+				if property.ID == "" || points[property.ID] {
+					return nil, fmt.Errorf("功能标识重复或缺失: %q", property.ID)
+				}
+				points[property.ID] = true
 				point, err := model.DecodeOptions[model.PointOptions](property.Config)
 				if err != nil {
 					return nil, err
@@ -182,6 +152,11 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 	}
 	g.mu.Lock()
 	change := g.version != version || g.connectionTotal != uint32(len(plans)) || g.propertyTotal != total || g.deviceTotal != uint32(len(c.Devices))
+	if g.version != version {
+		g.latestMu.Lock()
+		clear(g.latest)
+		g.latestMu.Unlock()
+	}
 	g.version = version
 	g.config = c
 	g.connectionTotal = uint32(len(plans))
@@ -257,4 +232,17 @@ func (g *Gateway) retryConnections(ctx context.Context) {
 		}
 		g.configMu.Unlock()
 	}
+}
+
+// 每轮重试读取当时的生效版本，避免旧任务覆盖刚发布的配置。
+func (g *Gateway) persistCurrent() {
+	g.configMu.Lock()
+	defer g.configMu.Unlock()
+	err := saveConfig(g.configDir, g.config, g.version)
+	g.storageResult(true, "config", fileErrorCode(err, "FILE_WRITE_ERROR"), err)
+	if err == nil {
+		g.scheduler.Remove("config.save")
+		return
+	}
+	g.scheduler.Schedule(scheduler.Task{ID: "config.save", Interval: g.retry, Run: func(context.Context) { g.persistCurrent() }}, g.retry)
 }

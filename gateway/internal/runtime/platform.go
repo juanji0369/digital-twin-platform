@@ -7,6 +7,7 @@ import (
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
@@ -130,6 +131,13 @@ func (g *Gateway) notice(updates *syncSignal, version uint64) {
 }
 
 func (g *Gateway) sync(s *stream, u *syncSignal) {
+	g.scheduler.Schedule(scheduler.Task{ID: "config.sync", Interval: 30 * time.Second, Run: func(context.Context) {
+		select {
+		case u.wake <- struct{}{}:
+		default:
+		}
+	}}, 30*time.Second)
+	defer g.scheduler.Remove("config.sync")
 	need := true
 	for s.Context().Err() == nil {
 		if !need {
@@ -167,13 +175,8 @@ func (g *Gateway) sync(s *stream, u *syncSignal) {
 						}
 						g.mu.Unlock()
 						if !stale {
-							persist, stop := context.WithTimeout(g.life, g.timeout)
-							e = g.saveConfig(persist, next, result.Version)
-							stop()
-							g.storageResult(true, "write", "CONFIG_WRITE_FAILED", e)
-							if e == nil {
-								g.apply(next, result.Version, plans)
-							}
+							g.apply(next, result.Version, plans)
+							g.persistCurrent()
 						}
 					}
 				}
@@ -220,46 +223,45 @@ func (g *Gateway) reply(s *stream, r *pb.GatewayMessage) {
 }
 
 func (g *Gateway) handleQuery(s *stream, m *pb.AppMessage) {
-	ctx, cancel := context.WithTimeout(s.Context(), g.timeout)
+	g.reply(s, g.query(s.Context(), m))
+}
+func (g *Gateway) query(parent context.Context, m *pb.AppMessage) *pb.GatewayMessage {
+	ctx, cancel := context.WithTimeout(parent, g.timeout)
 	defer cancel()
 	r := &pb.GatewayMessage{RequestId: m.RequestId}
+	store := g.business.Load()
+	if store == nil {
+		r.Code = uint32(codes.Unavailable)
+		r.Message = "历史库暂不可用"
+		return r
+	}
 	var err error
 	switch b := m.Body.(type) {
 	case *pb.AppMessage_HistoryReq:
 		q := b.HistoryReq
-		f := records.Filter{Device: q.DeviceId, Properties: q.PropertyIds, From: q.From, To: q.To, Size: q.PageSize, Cursor: q.Cursor}
+		f := records.Filter{Device: q.DeviceId, Properties: q.PropertyIds, From: q.From, To: q.To, Size: q.PageSize, Page: q.Page}
 		var p records.Page[records.HistoryRecord]
-		p, err = g.business.History(ctx, f)
-		if !errors.Is(err, records.ErrFilter) && ctx.Err() == nil {
-			g.storageResult(false, "history.read", "HISTORY_READ_FAILED", err)
-		}
+		p, err = store.History(ctx, f)
 		if err == nil {
-			out := &pb.HistoryResp{Timestamp: model.Now(), NextCursor: p.NextCursor}
+			out := &pb.HistoryResp{Timestamp: model.Now(), Page: p.Page, PageSize: p.Size, Total: p.Total}
 			for _, row := range p.Data {
-				out.Records = append(out.Records, &pb.HistoryRecord{RecordId: row.ID, Sample: wire.Sample(row.Sample), StoredAt: row.StoredAt})
+				out.List = append(out.List, wire.Sample(row.Sample))
 			}
 			r.Body = &pb.GatewayMessage_HistoryResp{HistoryResp: out}
 		}
 	case *pb.AppMessage_StatusHistoryReq:
 		q := b.StatusHistoryReq
 		var p records.Page[records.StatusRecord]
-		p, err = g.business.StatusHistory(ctx, records.Filter{From: q.From, To: q.To, Size: q.PageSize, Cursor: q.Cursor})
-		if !errors.Is(err, records.ErrFilter) && ctx.Err() == nil {
-			g.storageResult(false, "status.read", "EVENT_READ_FAILED", err)
-		}
+		p, err = store.StatusHistory(ctx, records.Filter{From: q.From, To: q.To, Size: q.PageSize, Page: q.Page})
 		if err == nil {
-			out := &pb.StatusHistoryResp{Timestamp: model.Now(), NextCursor: p.NextCursor}
+			out := &pb.StatusHistoryResp{Timestamp: model.Now(), Page: p.Page, PageSize: p.Size, Total: p.Total}
 			for _, row := range p.Data {
-				item := &pb.StatusHistoryRecord{EventId: row.ID, GatewayId: g.id, OccurredAt: row.OccurredAt, Version: row.Version,
-					RequestId: row.RequestID, CompletedAt: row.CompletedAt, Success: row.Success, FailureReason: row.FailureReason, StoredAt: row.StoredAt,
-					StorageIssues: map[string]*pb.StorageState{}}
-				for _, i := range row.Issues {
-					item.ConnectionIssues = append(item.ConnectionIssues, wire.Issue(i))
+				gateway := row.GatewayID
+				if gateway == "" {
+					gateway = g.id
 				}
-				for k, v := range row.Storage {
-					item.StorageIssues[k] = wire.State(v)
-				}
-				out.Records = append(out.Records, item)
+				item := &pb.StatusResp{GatewayId: gateway, Timestamp: row.Timestamp, Version: row.Version, Status: wire.HistoryStatus(row.Status)}
+				out.List = append(out.List, item)
 			}
 			r.Body = &pb.GatewayMessage_StatusHistoryResp{StatusHistoryResp: out}
 		}
@@ -277,5 +279,5 @@ func (g *Gateway) handleQuery(s *stream, m *pb.AppMessage) {
 			r.Message = "本地历史查询失败"
 		}
 	}
-	g.reply(s, r)
+	return r
 }
