@@ -1,4 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { Dashboard } from '@/monitoring/dashboard/dashboard'
+import { DashboardPage } from '@/pages/dashboard'
 
-export const Route = createFileRoute('/dashboard/')({ component: Dashboard })
+export const Route = createFileRoute('/dashboard/')({
+  component: DashboardPage,
+})

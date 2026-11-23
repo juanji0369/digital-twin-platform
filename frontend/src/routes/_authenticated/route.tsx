@@ -1,5 +1,6 @@
 import { Outlet, createFileRoute, redirect } from '@tanstack/react-router'
-import { readSession, SessionProvider } from '@/shared/session'
+import { SessionProvider } from '@/components/common/session-provider'
+import { readSession } from '@/lib/session'
 
 export const Route = createFileRoute('/_authenticated')({
   beforeLoad: async ({ location }) => {

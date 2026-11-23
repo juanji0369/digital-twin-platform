@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { ConfigurationEditor } from '@/monitoring/configuration/editor'
+import { GatewayConfigurationPage } from '@/pages/gateways/configuration'
 
 export const Route = createFileRoute(
   '/_authenticated/management/gateways/$gatewayId/config',
@@ -9,5 +9,12 @@ export const Route = createFileRoute(
 
 function ConfigRoute() {
   const { gatewayId } = Route.useParams()
-  return <ConfigurationEditor key={gatewayId} gateway={gatewayId} />
+  const listSearch = Route.useSearch()
+  return (
+    <GatewayConfigurationPage
+      key={gatewayId}
+      gateway={gatewayId}
+      listSearch={listSearch}
+    />
+  )
 }

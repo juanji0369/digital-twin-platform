@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { History } from '@/monitoring/history'
-import { api, pathFor } from '@/monitoring/api'
-import type { ConfigView } from '@/monitoring/api'
+import { GatewayHistoryPage } from '@/pages/gateways/history'
+import { api, pathFor } from '@/lib/api'
+import type { ConfigView } from '@/types/api'
 
 export const Route = createFileRoute(
   '/_authenticated/management/gateways/$gatewayId/history',
@@ -16,5 +16,13 @@ export const Route = createFileRoute(
 function HistoryRoute() {
   const { gatewayId } = Route.useParams()
   const { config } = Route.useLoaderData()
-  return <History key={gatewayId} gateway={gatewayId} config={config} />
+  const listSearch = Route.useSearch()
+  return (
+    <GatewayHistoryPage
+      key={gatewayId}
+      gateway={gatewayId}
+      config={config}
+      listSearch={listSearch}
+    />
+  )
 }
