@@ -33,11 +33,11 @@ type Policy struct {
 type tableSpec struct{ time, id, fields, schema string }
 
 var specs = map[Table]tableSpec{
-	History: {"collected_at", "record_id", "record_id,device_id,property_id,collected_at,value_float32,value_float64,transform_type,code,stored_at", `
-record_id VARCHAR PRIMARY KEY, device_id VARCHAR NOT NULL, property_id VARCHAR NOT NULL,
+	History: {"collected_at", "(device_id,property_id,collected_at)", "device_id,property_id,collected_at,value_float32,value_float64,transform_type,code,stored_at", `
+device_id VARCHAR NOT NULL, property_id VARCHAR NOT NULL,
 collected_at UBIGINT NOT NULL CHECK(collected_at>0), value_float32 FLOAT, value_float64 DOUBLE,
 transform_type VARCHAR NOT NULL CHECK(transform_type IN ('float32','float64')), code VARCHAR,
-stored_at UBIGINT NOT NULL CHECK(stored_at>0),
+stored_at UBIGINT NOT NULL CHECK(stored_at>0), PRIMARY KEY(device_id,property_id,collected_at),
 CHECK ((code IS NOT NULL AND code<>'' AND value_float32 IS NULL AND value_float64 IS NULL)
 OR (code IS NULL AND ((transform_type='float32' AND value_float32 IS NOT NULL AND isfinite(value_float32) AND value_float64 IS NULL)
 OR (transform_type='float64' AND value_float64 IS NOT NULL AND isfinite(value_float64) AND value_float32 IS NULL))))`},
@@ -91,6 +91,11 @@ func (s *Store) initialize() error {
 			return fmt.Errorf("未知记录表")
 		}
 		if _, err = s.db.Exec("CREATE TABLE IF NOT EXISTS " + string(table) + " (" + spec.schema + ", archive_id VARCHAR)"); err != nil {
+			return err
+		}
+	}
+	if _, ok := s.policies[History]; ok {
+		if err = s.migrateHistory(); err != nil {
 			return err
 		}
 	}
@@ -217,7 +222,7 @@ func query[T any](ctx context.Context, s *Store, table Table, f Filter, scan fun
 	args = append(args, f.Size, uint64(page.Page-1)*uint64(f.Size))
 	order := spec.time + "," + spec.id
 	if table == History {
-		order = spec.time + ",property_id," + spec.id
+		order = spec.time + ",property_id"
 	}
 	selected := spec.fields
 	switch table {
@@ -254,7 +259,11 @@ func (s *Store) insert(ctx context.Context, table Table, items [][]any) error {
 	defer tx.Rollback()
 	fields := specs[table].fields
 	values := strings.TrimSuffix(strings.Repeat("?,", len(items[0])), ",")
-	stmt, err := tx.PrepareContext(ctx, "INSERT INTO "+string(table)+" ("+fields+") VALUES("+values+")")
+	statement := "INSERT INTO " + string(table) + " (" + fields + ") VALUES(" + values + ")"
+	if table == History {
+		statement += " ON CONFLICT (device_id, property_id, collected_at) DO UPDATE SET value_float32=excluded.value_float32, value_float64=excluded.value_float64, transform_type=excluded.transform_type, code=excluded.code, stored_at=excluded.stored_at, archive_id=NULL"
+	}
+	stmt, err := tx.PrepareContext(ctx, statement)
 	if err != nil {
 		return err
 	}
@@ -317,6 +326,11 @@ func (s *Store) source(ctx context.Context, q queryer, t Table, from, to uint64)
 		files[i] = literal(j.File)
 	}
 	fields := specs[t].fields
+	if t == History {
+		// 旧归档仍可能含有同毫秒多条结果。在分页和计数前合并，近期表优先于旧归档。
+		archives := "read_parquet([" + strings.Join(files, ",") + "], union_by_name=true, filename=true, file_row_number=true)"
+		return "(SELECT " + fields + " FROM (SELECT " + fields + ",true AS recent,'' AS filename,0 AS file_row_number FROM history UNION ALL SELECT " + fields + ",false AS recent,filename,file_row_number FROM " + archives + ") QUALIFY row_number() OVER(PARTITION BY device_id,property_id,collected_at ORDER BY recent DESC,stored_at DESC,filename DESC,file_row_number DESC)=1) AS records", nil
+	}
 	if t == StatusHistory {
 		// 空的类型行提供旧、新两套列名，单独查询任一代归档也能绑定查询。
 		archives := "(SELECT NULL::JSON AS connection_issues,NULL::JSON AS storage_issues,NULL::JSON AS status,NULL::VARCHAR AS gateway_id WHERE false UNION ALL BY NAME SELECT * FROM read_parquet([" + strings.Join(files, ",") + "],union_by_name=true))"

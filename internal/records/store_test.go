@@ -28,9 +28,9 @@ func TestArchiveRecoveryPaginationAndDedup(t *testing.T) {
 	gateway := "gateway"
 	sample := model.Sample{DeviceID: "device", PropertyID: "speed", Timestamp: at, Value: &value}
 	if err = store.WriteHistory(ctx, []HistoryRecord{
-		{ID: "c", Sample: sample, Precision: "float64"},
-		{ID: "a", Sample: sample, Precision: "float32"},
-		{ID: "b", Sample: model.Sample{DeviceID: "device", PropertyID: "speed", Timestamp: at, Code: "TIMEOUT"}, Precision: "float64"},
+		{Sample: sample, Precision: "float64"},
+		{Sample: sample, Precision: "float32"},
+		{Sample: model.Sample{DeviceID: "device", PropertyID: "speed", Timestamp: at, Code: "TIMEOUT"}, Precision: "float64"},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestArchiveRecoveryPaginationAndDedup(t *testing.T) {
 	}
 	f := Filter{From: at - 1, To: at + 1, Size: 1, Device: "device", Properties: []string{"speed"}}
 	before := readHistory(t, store, f)
-	if len(before) != 3 || before[0].ID != "a" || before[1].Sample.Code != "TIMEOUT" || before[2].Sample.TransformType != "float64" || *before[0].Sample.Value != 0 {
+	if len(before) != 1 || before[0].Sample.Code != "TIMEOUT" || before[0].Sample.Value != nil {
 		t.Fatalf("unexpected history %+v", before)
 	}
 	pending, err := store.planArchive(ctx, History, at+1)
@@ -71,7 +71,7 @@ func TestArchiveRecoveryPaginationAndDedup(t *testing.T) {
 	overflow := f
 	overflow.Page = 4
 	empty, err := store.History(ctx, overflow)
-	if err != nil || len(empty.Data) != 0 || empty.Total != 3 {
+	if err != nil || len(empty.Data) != 0 || empty.Total != 1 {
 		t.Fatalf("invalid page past end: %+v %v", empty, err)
 	}
 	if err = store.Maintain(ctx, at+1); err != nil {
@@ -119,7 +119,7 @@ func TestRetentionAndCapacityCoverArchives(t *testing.T) {
 	value := float64(1)
 	times := []uint64{now - 8*dayMillis, now - 3*dayMillis, now - 2*dayMillis, now - dayMillis, now}
 	for i, at := range times {
-		if err = store.WriteHistory(ctx, []HistoryRecord{{ID: string(rune('a' + i)), Sample: model.Sample{
+		if err = store.WriteHistory(ctx, []HistoryRecord{{Sample: model.Sample{
 			DeviceID: "device", PropertyID: "property", Timestamp: at, Value: &value}, Precision: "float32"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -140,17 +140,17 @@ func TestRetentionAndCapacityCoverArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Data) != 4 || page.Data[0].ID != "b" || page.Data[3].ID != "e" {
+	if len(page.Data) != 4 || page.Data[0].Sample.Timestamp != times[1] || page.Data[3].Sample.Timestamp != times[4] {
 		t.Fatalf("unexpected retention result %+v", page.Data)
 	}
-	if err = store.WriteHistory(ctx, []HistoryRecord{{ID: "extra", Sample: model.Sample{DeviceID: "device", PropertyID: "property", Timestamp: now + 1, Value: &value}, Precision: "float32"}}); err != nil {
+	if err = store.WriteHistory(ctx, []HistoryRecord{{Sample: model.Sample{DeviceID: "device", PropertyID: "property", Timestamp: now + 1, Value: &value}, Precision: "float32"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.Maintain(ctx, now); err != nil {
 		t.Fatal(err)
 	}
 	page, err = store.History(ctx, Filter{Device: "device", From: times[0], To: now + 2, Size: 10})
-	if err != nil || len(page.Data) != 4 || page.Data[0].ID != "c" {
+	if err != nil || len(page.Data) != 4 || page.Data[0].Sample.Timestamp != times[2] {
 		t.Fatalf("over capacity: %+v, %v", page, err)
 	}
 
@@ -221,5 +221,50 @@ func TestStatusHistoryUpgradeAcrossArchivesAndRecentRows(t *testing.T) {
 		if page == 2 && (len(r.Status.Issues) != 1 || r.Status.Issues[0].CommunicationID != "c") {
 			t.Fatalf("lost connection issue: %+v", r)
 		}
+	}
+}
+
+func TestLegacySampleOverwriteIncludesArchivedValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gateway.duckdb")
+	file := filepath.Join(filepath.Dir(path), "legacy.parquet")
+	db, err := sql.Open("duckdb", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE history(record_id VARCHAR,device_id VARCHAR,property_id VARCHAR,collected_at UBIGINT,value_float32 FLOAT,value_float64 DOUBLE,transform_type VARCHAR,code VARCHAR,stored_at UBIGINT,archive_id VARCHAR);
+	CREATE TABLE archive_jobs(archive_id VARCHAR PRIMARY KEY,source_table VARCHAR,file_path VARCHAR,state VARCHAR,min_time UBIGINT,max_time UBIGINT);
+	INSERT INTO history VALUES ('a','d','p',1,42,NULL,'float32',NULL,3,NULL),('b','d','p',1,0,NULL,'float32',NULL,3,NULL);
+	COPY (SELECT * EXCLUDE (archive_id) FROM history) TO ` + literal(file) + ` (FORMAT PARQUET);
+	DELETE FROM history;
+	INSERT INTO history VALUES ('x','d','p',2,1,NULL,'float32',NULL,5,NULL),('y','d','p',2,NULL,NULL,'float32','TIMEOUT',5,NULL)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO archive_jobs VALUES ('j','history',?,'completed',1,1)", file); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(path, map[Table]Policy{History: {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	f := Filter{Device: "d", From: 0, To: 3, Size: 1}
+	initial := readHistory(t, store, f)
+	if len(initial) != 2 || initial[0].Sample.Value == nil || *initial[0].Sample.Value != 0 || initial[1].Sample.Code != "TIMEOUT" {
+		t.Fatalf("migration: %+v", initial)
+	}
+	if err := store.WriteHistory(t.Context(), []HistoryRecord{{Precision: "float32", Sample: model.Sample{DeviceID: "d", PropertyID: "p", Timestamp: 1, Code: "OUT_OF_RANGE"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Maintain(t.Context(), 3); err != nil {
+		t.Fatal(err)
+	}
+	updated := readHistory(t, store, f)
+	if len(updated) != 2 || updated[0].Sample.Code != "OUT_OF_RANGE" || updated[0].Sample.Value != nil {
+		t.Fatalf("archive overwrite: %+v", updated)
 	}
 }

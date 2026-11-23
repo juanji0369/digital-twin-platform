@@ -10,10 +10,33 @@ import (
 )
 
 type HistoryRecord struct {
-	ID        string       `json:"recordId"`
 	Sample    model.Sample `json:"sample"`
 	StoredAt  uint64       `json:"storedAt"`
 	Precision string       `json:"-"`
+}
+
+func (s *Store) migrateHistory() error {
+	var legacy bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_name='history' AND column_name='record_id')").Scan(&legacy); err != nil || !legacy {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	spec := specs[History]
+	_, err = tx.Exec("CREATE TABLE history_upgrade (" + spec.schema + ",archive_id VARCHAR)")
+	if err == nil {
+		_, err = tx.Exec("INSERT INTO history_upgrade SELECT " + spec.fields + ",archive_id FROM history QUALIFY row_number() OVER(PARTITION BY device_id,property_id,collected_at ORDER BY stored_at DESC,rowid DESC)=1")
+	}
+	if err == nil {
+		_, err = tx.Exec("DROP TABLE history; ALTER TABLE history_upgrade RENAME TO history")
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) WriteHistory(ctx context.Context, batch []HistoryRecord) error {
@@ -28,7 +51,7 @@ func (s *Store) WriteHistory(ctx context.Context, batch []HistoryRecord) error {
 		default:
 			f32 = float32(*r.Sample.Value)
 		}
-		items = append(items, []any{r.ID, r.Sample.DeviceID, r.Sample.PropertyID, r.Sample.Timestamp, f32, f64, r.Precision, code, model.Now()})
+		items = append(items, []any{r.Sample.DeviceID, r.Sample.PropertyID, r.Sample.Timestamp, f32, f64, r.Precision, code, model.Now()})
 	}
 	return s.insert(ctx, History, items)
 }
@@ -41,7 +64,7 @@ func (s *Store) History(ctx context.Context, f Filter) (Page[HistoryRecord], err
 		var r HistoryRecord
 		var value32, value64 *float64
 		var code *string
-		err := rows.Scan(&r.ID, &r.Sample.DeviceID, &r.Sample.PropertyID, &r.Sample.Timestamp, &value32, &value64, &r.Precision, &code, &r.StoredAt)
+		err := rows.Scan(&r.Sample.DeviceID, &r.Sample.PropertyID, &r.Sample.Timestamp, &value32, &value64, &r.Precision, &code, &r.StoredAt)
 		if code != nil {
 			r.Sample.Code = *code
 		} else if value64 != nil {

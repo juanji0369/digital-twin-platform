@@ -42,7 +42,7 @@ func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 	}
 	for _, r := range batch {
 		if r.Store && len(g.historyQueue) < cap(g.historyQueue) {
-			g.historyQueue = append(g.historyQueue, records.HistoryRecord{ID: model.ID(), Sample: r.Sample, Precision: r.Precision})
+			g.historyQueue = append(g.historyQueue, records.HistoryRecord{Sample: r.Sample, Precision: r.Precision})
 		}
 	}
 
