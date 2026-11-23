@@ -31,8 +31,8 @@ func (a *API) createGateway(w http.ResponseWriter, r *http.Request, s *session) 
 		respond(w, 400, "网关参数非法")
 		return
 	}
-	item, token, err := a.config.CreateGateway(r.Context(), input.ID, input.Name)
-	result(w, map[string]string{"gatewayId": item.ID, "name": item.Name, "token": token}, err)
+	item, err := a.config.CreateGateway(r.Context(), input.ID, input.Name)
+	result(w, map[string]string{"gatewayId": item.ID, "name": item.Name, "token": item.Token}, err)
 }
 
 func (a *API) rotateGateway(w http.ResponseWriter, r *http.Request, s *session) {

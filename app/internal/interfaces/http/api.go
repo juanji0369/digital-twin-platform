@@ -58,7 +58,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	register("POST /api/gateways", a.authenticated(a.createGateway))
 	register("DELETE /api/gateways/{gatewayId}", a.authenticated(a.deleteGateway))
 	register("POST /api/gateways/{gatewayId}/token", a.authenticated(a.rotateGateway))
-	register("GET /api/events", a.authenticated(func(w http.ResponseWriter, r *http.Request, s *session) { a.eventPage(w, r, s, "") }))
+	register("GET /api/events", a.authenticated(a.eventPage))
 	register("GET /api/dashboard/gateways/{gatewayId}/properties", a.properties)
 	register("GET /api/ws", a.websocket)
 	register("GET /api/gateway/{gatewayId}/config", a.gateway(a.published))
@@ -71,7 +71,6 @@ func (a *API) Register(mux *http.ServeMux) {
 	register("GET /api/gateway/{gatewayId}/logs", a.gateway(a.downloadLog))
 	register("GET /api/gateway/{gatewayId}/history", a.gateway(a.history))
 	register("GET /api/gateway/{gatewayId}/status-history", a.gateway(a.statusHistory))
-	register("GET /api/gateway/{gatewayId}/events", a.gateway(a.eventPage))
 }
 
 func respond(w http.ResponseWriter, code int, data any) {
@@ -316,19 +315,13 @@ func (a *API) statusHistory(w http.ResponseWriter, r *http.Request, _ *session, 
 	result(w, page, err)
 }
 
-func (a *API) eventPage(w http.ResponseWriter, r *http.Request, _ *session, id string) {
+func (a *API) eventPage(w http.ResponseWriter, r *http.Request, _ *session) {
 	f, err := filter(r)
 	if err != nil {
 		result(w, nil, err)
 		return
 	}
-	q := r.URL.Query()
-	f.Gateway = id
-	f.Device = q.Get("deviceId")
-	f.Type = q.Get("type")
-	if p := q.Get("propertyId"); p != "" {
-		f.Properties = []string{p}
-	}
+	f.Type = r.URL.Query().Get("type")
 	page, err := a.events.Events(r.Context(), f)
 	result(w, page, err)
 }

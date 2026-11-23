@@ -153,6 +153,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	sessions := connectivity.New(time.Second, auditing.PublishDevice)
 	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver)
 	configService := application.New(repo, sessions, auditing.Publish)
+	defer configService.Close()
 	mux := http.NewServeMux()
 	New(configService, sessions, auditing, testAccounts(t)).Register(mux)
 	request := func(method, path, body string, cookie *http.Cookie, want int, data any, headers ...http.Header) *httptest.ResponseRecorder {

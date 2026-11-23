@@ -103,6 +103,7 @@ func Run(ctx context.Context) error {
 		sessions.Register(item.ID, v, item.Digest)
 	}
 	config := application.New(repo, sessions, auditing.Publish)
+	defer config.Close()
 	mux := http.NewServeMux()
 	httpapi.New(config, sessions, auditing, users).Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
