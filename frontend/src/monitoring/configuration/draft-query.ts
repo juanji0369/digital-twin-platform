@@ -4,12 +4,20 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import { api, pathFor } from '@/monitoring/api'
-import type { Configuration, DraftView } from '@/monitoring/api'
+import type { Configuration, ConfigView, DraftView } from '@/monitoring/api'
 
 import { communicationId } from './protocol'
 
 type DraftCommand =
   { type: 'save'; config: Configuration } | { type: 'publish' | 'discard' }
+
+export function publishedQuery(gateway: string) {
+  return queryOptions({
+    queryKey: ['gateway', gateway, 'published'],
+    queryFn: ({ signal }) =>
+      api<ConfigView>(pathFor(gateway) + '/config', { signal }),
+  })
+}
 
 export function draftQuery(gateway: string) {
   return queryOptions({
@@ -55,7 +63,7 @@ export function useSaveDraft(gateway: string) {
       } else {
         await api(path + '/publish', { method: 'POST' })
         await client.invalidateQueries({
-          queryKey: ['gateway', gateway, 'published'],
+          queryKey: publishedQuery(gateway).queryKey,
         })
       }
       const draft = await api<DraftView>(path + '/draft')

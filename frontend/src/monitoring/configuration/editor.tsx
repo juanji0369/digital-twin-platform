@@ -3,20 +3,16 @@ import { useQuery } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { FieldLabel } from '@/shared/field-label'
-import { api, pathFor, messageFor } from '@/monitoring/api'
-import type { ConfigView, DraftView } from '@/monitoring/api'
-import { draftQuery, useSaveDraft } from './draft-query'
+import { messageFor } from '@/monitoring/api'
+import type { DraftView } from '@/monitoring/api'
+import { draftQuery, publishedQuery, useSaveDraft } from './draft-query'
 import { editableConfig } from './protocol'
 import { ConfigurationStructure } from './structure'
 import './editor.css'
 
 export function ConfigurationEditor({ gateway }: { gateway: string }) {
   const [tab, setTab] = useState<'published' | 'draft'>('published')
-  const published = useQuery({
-    queryKey: ['gateway', gateway, 'published'],
-    queryFn: ({ signal }) =>
-      api<ConfigView>(pathFor(gateway) + '/config', { signal }),
-  })
+  const published = useQuery(publishedQuery(gateway))
   const draft = useQuery(draftQuery(gateway))
   return (
     <section className="space-y-4">

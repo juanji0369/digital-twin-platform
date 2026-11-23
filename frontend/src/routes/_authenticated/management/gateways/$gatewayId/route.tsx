@@ -1,22 +1,16 @@
 import { Link, Outlet, createFileRoute } from '@tanstack/react-router'
-import { api, pathFor } from '@/monitoring/api'
-import type { ConfigView } from '@/monitoring/api'
+import { useSuspenseQuery } from '@tanstack/react-query'
+import { publishedQuery } from '@/monitoring/configuration/draft-query'
 
 export const Route = createFileRoute(
   '/_authenticated/management/gateways/$gatewayId',
 )({
-  loader: async ({ params, abortController }) => {
-    const view = await api<ConfigView>(pathFor(params.gatewayId) + '/config', {
-      signal: abortController.signal,
-    })
-    return { gatewayId: params.gatewayId, name: view.config.name }
-  },
   component: GatewayRoute,
 })
 
 function GatewayRoute() {
-  const gateway = Route.useLoaderData()
-  const params = { gatewayId: gateway.gatewayId }
+  const params = Route.useParams()
+  const { data } = useSuspenseQuery(publishedQuery(params.gatewayId))
   return (
     <article className="space-y-5">
       <header className="space-y-2">
@@ -26,8 +20,8 @@ function GatewayRoute() {
         >
           返回网关列表
         </Link>
-        <h1>{gateway.name}</h1>
-        <p className="mono muted text-sm">{gateway.gatewayId}</p>
+        <h1>{data.config.name}</h1>
+        <p className="mono muted text-sm">{params.gatewayId}</p>
       </header>
       <nav aria-label="网关管理" className="tabs">
         <Link

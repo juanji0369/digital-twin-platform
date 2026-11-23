@@ -57,7 +57,7 @@ export const TrendChart = memo(function TrendChart({
   if (!samples.some((sample) => sample.value !== undefined)) {
     return (
       <p className="muted p-3 text-xs">
-        {compact ? '等待固定后的有效数据' : '所选记录没有有效读数'}
+        {compact ? '等待功能上报有效读数' : '所选记录没有有效读数'}
       </p>
     )
   }
