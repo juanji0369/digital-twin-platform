@@ -159,6 +159,8 @@ function DraftEditor({
           type: 'publish',
         })
         resetBaseline(result)
+        // 入库后设备和功能按 ID 排序，清除基于旧数组下标的选中项。
+        setRevision((value) => value + 1)
         setNotice({ text: `已发布 · 版本 ${result.version}`, bad: false })
       } else {
         setNotice({ text: '草稿已保存', bad: false })
