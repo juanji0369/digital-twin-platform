@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"io"
 	"log/slog"
@@ -88,12 +89,12 @@ func (g *Gateway) runStreams(ctx context.Context, c pb.GatewayServiceClient, tok
 		if _, err = st.Header(); err != nil {
 			return err
 		}
-		g.latestMu.Lock()
+		g.mu.Lock()
 		clear(g.latest)
 		ch := make(chan *pb.CollectionReportReq)
 		g.sampleReports = ch
-		g.latestMu.Unlock()
-		defer func() { g.latestMu.Lock(); g.sampleReports = nil; clear(g.latest); g.latestMu.Unlock() }()
+		g.mu.Unlock()
+		defer func() { g.mu.Lock(); g.sampleReports = nil; clear(g.latest); g.mu.Unlock() }()
 		// 客户端流的服务端可在没有新采集时撤销凭据。
 		done := make(chan error, 1)
 		go func() { done <- st.RecvMsg(new(emptypb.Empty)) }()
@@ -245,10 +246,15 @@ var logName = regexp.MustCompile(`^gateway(?:-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2
 func (g *Gateway) logRequest(req *pb.AppLogMessage, st grpc.BidiStreamingClient[pb.GatewayLogMessage, pb.AppLogMessage]) error {
 	out := &pb.GatewayLogMessage{RequestId: req.RequestId}
 	failure := func(code codes.Code) error { out.Body = nil; out.Code = uint32(code); return st.Send(out) }
+	readFailure := func(err error) error {
+		fmt.Fprintln(os.Stderr, err)
+		g.setLogState(true, fileErrorCode(err, "FILE_READ_ERROR"))
+		return failure(codes.Internal)
+	}
 	if req.GetListLogFilesReq() != nil {
 		entries, err := os.ReadDir(g.logDir)
 		if err != nil {
-			return failure(codes.Internal)
+			return readFailure(err)
 		}
 		list := &pb.ListLogFilesResp{}
 		for _, entry := range entries {
@@ -260,11 +266,12 @@ func (g *Gateway) logRequest(req *pb.AppLogMessage, st grpc.BidiStreamingClient[
 				continue
 			}
 			if err != nil {
-				return failure(codes.Internal)
+				return readFailure(err)
 			}
 			list.List = append(list.List, &pb.LogFileInfo{FileName: entry.Name(), Size: uint64(info.Size())})
 		}
 		sort.Slice(list.List, func(i, j int) bool { return list.List[i].FileName > list.List[j].FileName })
+		g.setLogState(true, "OK")
 		out.Body = &pb.GatewayLogMessage_ListLogFilesResp{ListLogFilesResp: list}
 		return st.Send(out)
 	}
@@ -283,7 +290,10 @@ func (g *Gateway) logRequest(req *pb.AppLogMessage, st grpc.BidiStreamingClient[
 	if errors.Is(err, os.ErrNotExist) {
 		return failure(codes.NotFound)
 	}
-	if err != nil || !info.Mode().IsRegular() {
+	if err != nil {
+		return readFailure(err)
+	}
+	if !info.Mode().IsRegular() {
 		return failure(codes.InvalidArgument)
 	}
 	file, err := os.Open(path)
@@ -291,12 +301,12 @@ func (g *Gateway) logRequest(req *pb.AppLogMessage, st grpc.BidiStreamingClient[
 		return failure(codes.NotFound)
 	}
 	if err != nil {
-		return failure(codes.Internal)
+		return readFailure(err)
 	}
 	defer file.Close()
 	info, err = file.Stat()
 	if err != nil {
-		return failure(codes.Internal)
+		return readFailure(err)
 	}
 	out.Body = &pb.GatewayLogMessage_LogFileResp{LogFileResp: &pb.LogFileResp{Data: &pb.LogFileResp_File{File: &pb.LogFileInfo{FileName: name, Size: uint64(info.Size())}}}}
 	if err = st.Send(out); err != nil {
@@ -305,7 +315,7 @@ func (g *Gateway) logRequest(req *pb.AppLogMessage, st grpc.BidiStreamingClient[
 	for left := info.Size(); left > 0; {
 		chunk := make([]byte, min(left, 65536))
 		if _, err = io.ReadFull(file, chunk); err != nil {
-			return failure(codes.Internal)
+			return readFailure(err)
 		}
 		out.Body = &pb.GatewayLogMessage_LogFileResp{LogFileResp: &pb.LogFileResp{Data: &pb.LogFileResp_Chunk{Chunk: chunk}}}
 		if err = st.Send(out); err != nil {
@@ -313,5 +323,6 @@ func (g *Gateway) logRequest(req *pb.AppLogMessage, st grpc.BidiStreamingClient[
 		}
 		left -= int64(len(chunk))
 	}
+	g.setLogState(true, "OK")
 	return nil
 }

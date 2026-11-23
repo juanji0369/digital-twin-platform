@@ -11,12 +11,14 @@ import (
 )
 
 type Point struct {
+	Version  uint64
 	Device   string
 	Property model.Property
 	Options  model.PointOptions
 }
 
 type Result struct {
+	Version   uint64
 	Sample    model.Sample
 	Store     bool
 	Precision string
@@ -45,7 +47,7 @@ func (p Point) Result(at uint64, value float64, code string) Result {
 			s.TransformType = kind
 		}
 	}
-	return Result{s, p.Property.History(), kind}
+	return Result{Version: p.Version, Sample: s, Store: p.Property.History(), Precision: kind}
 }
 
 func (p Point) Field(payload []byte) (float64, string) {

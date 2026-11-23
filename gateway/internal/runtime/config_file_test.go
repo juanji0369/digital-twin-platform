@@ -12,6 +12,7 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 )
 
 type constantDriver struct{}
@@ -47,9 +48,9 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	}
 	until := time.Now().Add(2 * time.Second)
 	for {
-		g.latestMu.Lock()
+		g.mu.Lock()
 		sample := g.latest[model.Key{Device: "d", Property: "p"}]
-		g.latestMu.Unlock()
+		g.mu.Unlock()
 		if sample.Value != nil && *sample.Value == 17 {
 			break
 		}
@@ -76,5 +77,21 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(dir, "config.2.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("old config: %v", err)
+	}
+}
+
+func TestLatePollAfterConfigurationChange(t *testing.T) {
+	g := &Gateway{version: 2, latest: map[model.Key]model.Sample{}, latestCapacity: 1,
+		historyQueue: make([]records.HistoryRecord, 0, 4), storage: model.Storage{Collection: model.State{Status: "OK"}}}
+	p := drivers.Point{Version: 1, Device: "d", Property: model.Property{ID: "p"}}
+	old := p.Result(12, 1, "")
+	p.Version = 2
+	current := p.Result(11, 2, "")
+	g.accept(t.Context(), []drivers.Result{current, old})
+	if sample := g.latest[current.Sample.Key()]; sample.Value == nil || *sample.Value != 2 {
+		t.Fatalf("late old-version result replaced the current sample: %+v", sample)
+	}
+	if len(g.historyQueue) != 2 || g.historyQueue[1].Sample.Timestamp != 12 {
+		t.Fatalf("old-version result missing from history: %+v", g.historyQueue)
 	}
 }

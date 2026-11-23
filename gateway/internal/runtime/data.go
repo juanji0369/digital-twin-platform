@@ -20,8 +20,12 @@ func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 	if ctx.Err() != nil {
 		return
 	}
-	g.latestMu.Lock()
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	for _, r := range batch {
+		if g.applying || r.Version != g.version {
+			continue
+		}
 		key := r.Sample.Key()
 		if old, exists := g.latest[key]; exists {
 			if old.Timestamp > r.Sample.Timestamp {
@@ -33,10 +37,7 @@ func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 		}
 		g.latest[key] = r.Sample
 	}
-	g.latestMu.Unlock()
 	// 实时上报按采集项合并，历史入库仍使用整批采样和采集时的存储选项。
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.storage.Collection.Status != "OK" {
 		return
 	}
@@ -45,17 +46,14 @@ func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 			g.historyQueue = append(g.historyQueue, records.HistoryRecord{Sample: r.Sample, Precision: r.Precision})
 		}
 	}
-
 }
 
 func (g *Gateway) reportCollection(ctx context.Context) {
 	g.mu.Lock()
-	g.latestMu.Lock()
 	batch := g.latest
 	g.latest = map[model.Key]model.Sample{}
 	st := g.sampleReports
 	version := g.version
-	g.latestMu.Unlock()
 	g.mu.Unlock()
 	if len(batch) == 0 || st == nil {
 		return
@@ -78,7 +76,6 @@ func (g *Gateway) reportCollection(ctx context.Context) {
 	case <-ctx.Done():
 	case <-time.After(g.timeout):
 	}
-
 }
 
 func (g *Gateway) updateInterval(milliseconds uint32) {

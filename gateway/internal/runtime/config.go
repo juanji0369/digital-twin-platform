@@ -2,9 +2,7 @@ package runtime
 
 import (
 	"context"
-
 	"encoding/json"
-
 	"fmt"
 	"log/slog"
 	"time"
@@ -119,6 +117,9 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 	}
 	var total uint32
 	for id, p := range plans {
+		for i := range p.points {
+			p.points[i].Version = version
+		}
 		co := g.connections[id]
 		previous := map[string]drivers.Point{}
 		if co == nil {
@@ -144,18 +145,15 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			if !poll(point, p) || co.driver == nil {
 				continue
 			}
-			if before, ok := previous[point.Property.ID]; ok && poll(before, p) && model.SameProperty(before.Property, point.Property) {
-				continue
-			}
-			g.schedulePoll(id, co, point)
+			before, exists := previous[point.Property.ID]
+			same := exists && poll(before, p) && model.SameProperty(before.Property, point.Property)
+			g.schedulePoll(id, co, point, same)
 		}
 	}
 	g.mu.Lock()
 	change := g.version != version || g.connectionTotal != uint32(len(plans)) || g.propertyTotal != total || g.deviceTotal != uint32(len(c.Devices))
 	if g.version != version {
-		g.latestMu.Lock()
 		clear(g.latest)
-		g.latestMu.Unlock()
 	}
 	g.version = version
 	g.config = c
@@ -188,15 +186,20 @@ func (g *Gateway) openConnection(id string, co *connection, p connectionPlan) {
 	co.driver = driver
 }
 
-func (g *Gateway) schedulePoll(id string, co *connection, point drivers.Point) {
+func (g *Gateway) schedulePoll(id string, co *connection, point drivers.Point, keepDeadline bool) {
 	interval := time.Duration(*point.Property.SamplingInterval) * time.Millisecond
 	driver := co.driver
-	g.scheduler.Schedule(scheduler.Task{ID: taskID(point), Connection: id, Interval: interval, Run: func(ctx context.Context) {
+	task := scheduler.Task{ID: taskID(point), Connection: id, Interval: interval, Run: func(ctx context.Context) {
 		value, code := driver.Poll(ctx, point)
 		if ctx.Err() == nil {
 			g.accept(ctx, []drivers.Result{point.Result(model.Now(), value, code)})
 		}
-	}}, interval)
+	}}
+	if keepDeadline {
+		g.scheduler.UpdateRun(task.ID, task.Run)
+	} else {
+		g.scheduler.Schedule(task, interval)
+	}
 }
 
 func (g *Gateway) retryConnections(ctx context.Context) {
@@ -221,7 +224,7 @@ func (g *Gateway) retryConnections(ctx context.Context) {
 				co.driver.Update(co.plan.points)
 				for _, point := range co.plan.points {
 					if poll(point, co.plan) {
-						g.schedulePoll(id, co, point)
+						g.schedulePoll(id, co, point, false)
 					}
 				}
 			}

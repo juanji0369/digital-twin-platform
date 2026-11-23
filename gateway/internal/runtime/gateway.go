@@ -49,6 +49,7 @@ type Gateway struct {
 	active                                      map[string]*connection
 	issues                                      map[string]model.Issue
 	storage                                     model.Storage
+	logRead, logWrite                           string
 	configFaults, collectionFaults              map[string]string
 	beforeApply                                 model.Snapshot
 	applying, closing, debounce, dirty, sending bool
@@ -56,7 +57,6 @@ type Gateway struct {
 	latestSnapshot                              model.Snapshot
 	pending                                     []model.Snapshot
 
-	latestMu     sync.Mutex
 	latest       map[model.Key]model.Sample
 	interval     atomic.Uint32
 	historyQueue []records.HistoryRecord

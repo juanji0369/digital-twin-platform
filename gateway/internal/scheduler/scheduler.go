@@ -85,6 +85,15 @@ func (s *Scheduler) Schedule(t Task, delay time.Duration) {
 	s.signal()
 }
 
+// UpdateRun 保留下次轮询时间；已经派发的读取继续使用启动时的版本。
+func (s *Scheduler) UpdateRun(id string, run func(context.Context)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.tasks[id]; e != nil {
+		e.task.Run = run
+	}
+}
+
 func (s *Scheduler) Remove(id string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
