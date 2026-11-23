@@ -167,7 +167,7 @@ func (h *Hub) samples(id string, at uint64, items []model.Sample) {
 }
 
 type functionState struct {
-	channel string
+	channel connectionKey
 	state   string
 	at      uint64
 }
@@ -175,8 +175,8 @@ type tracking struct {
 	version     uint64
 	matched     bool
 	points      map[model.Key]functionState
-	connections map[string]string
-	recovered   map[string]uint64
+	connections map[connectionKey]string
+	recovered   map[connectionKey]uint64
 }
 
 func (g *Gateway) AttachDashboard(name string, h *Hub) {
@@ -190,50 +190,12 @@ func (g *Gateway) publishSummary() {
 	if g.hub == nil || g.removed {
 		return
 	}
-	s := Summary{Connection: g.connection, Config: "unknown", Collection: "unknown", Log: "unknown"}
-	if r := g.runtime; r != nil {
-		s.Devices = r.Status.DeviceTotal
-		s.Properties = r.Status.PropertyTotal
-		s.Connections = r.Status.ConnectionTotal
-		storage := func(v string) string {
-			switch v {
-			case "OK":
-				return "ok"
-			case "UNKNOWN", "":
-				return "unknown"
-			default:
-				return v
-			}
-		}
-		s.Config = storage(r.Status.Storage.Config.Status)
-		s.Collection = storage(r.Status.Storage.Collection.Status)
-		s.Log = storage(r.Status.Storage.Log.Status)
-		for _, i := range r.Status.ConnectionIssues {
-			if i.Status == "UNKNOWN" {
-				s.UnknownConnections++
-			} else {
-				s.BadConnections++
-			}
-		}
-		if !g.track.matched {
-			s.UnknownProperties = s.Properties
-		} else {
-			for _, p := range g.track.points {
-				switch p.state {
-				case "unknown":
-					s.UnknownProperties++
-				case "issue":
-					s.BadProperties++
-				}
-			}
-		}
-	}
-	g.hub.change(SummaryRow{g.id, g.name, s})
+	g.hub.change(SummaryRow{g.id, g.name, g.summary})
 }
 func (g *Gateway) trackSnapshot(s model.Snapshot) {
 	t := &g.track
 	if !t.matched || t.version != s.Version {
-		next := tracking{version: s.Version, matched: s.Version == 0 || s.Version == g.version, connections: map[string]string{}, recovered: map[string]uint64{}, points: map[model.Key]functionState{}}
+		next := tracking{version: s.Version, matched: s.Version == 0 || s.Version == g.version, connections: map[connectionKey]string{}, recovered: map[connectionKey]uint64{}, points: map[model.Key]functionState{}}
 		if next.matched && s.Version != 0 {
 			for key, channel := range g.configPoints {
 				p, ok := t.points[key]
@@ -253,9 +215,9 @@ func (g *Gateway) trackSnapshot(s model.Snapshot) {
 		}
 		*t = next
 	}
-	issues := map[string]string{}
+	issues := map[connectionKey]string{}
 	for _, i := range s.Status.ConnectionIssues {
-		issues[i.CommunicationID] = i.Status
+		issues[connectionKey{i.DeviceID, i.CommunicationID}] = i.Status
 	}
 	for ch, prev := range t.connections {
 		cur := issues[ch]

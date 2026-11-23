@@ -149,7 +149,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	auditing := audit.New(events)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
-	receiver := monitoring.NewReceiver(auditing, time.Second)
+	receiver := monitoring.NewReceiver(auditing)
 	sessions := connectivity.New(time.Second, auditing.PublishDevice)
 	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver)
 	configService := application.New(repo, sessions, auditing.Publish)

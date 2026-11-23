@@ -46,7 +46,7 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 	sessions := connectivity.New(time.Second, nil)
 	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("test-token")))
 	view := sessions.View("g")
-	rpc := New(sessions, nil, monitoring.NewReceiver(audit, time.Second))
+	rpc := New(sessions, nil, monitoring.NewReceiver(audit))
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	pb.RegisterGatewayServiceServer(server, rpc)
@@ -107,7 +107,7 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 	if err := <-history; err != nil {
 		t.Fatalf("history response waited for audit: %v", err)
 	}
-	if view.Status().Runtime == nil {
+	if view.Status().Log != "ok" {
 		t.Fatal("status projection waited for the audit")
 	}
 	close(audit.resume)

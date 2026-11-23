@@ -13,7 +13,6 @@ type Runtime interface {
 	Register(string, domain.View, [sha256.Size]byte)
 	Rotate(string, [sha256.Size]byte)
 	Remove(string)
-	Version(string) uint64
 	InstanceID(string) string
 	ApplyConfiguration(string, domain.View, bool)
 }

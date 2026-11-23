@@ -93,7 +93,7 @@ func Run(ctx context.Context) error {
 	auditing := audit.New(events)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
-	receiver := monitoring.NewReceiver(auditing, timeout)
+	receiver := monitoring.NewReceiver(auditing)
 	sessions := connectivity.New(timeout, auditing.PublishDevice)
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)

@@ -54,13 +54,6 @@ func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte
 	s.tokens[id] = digest
 }
 
-func (s *Service) Version(id string) uint64 {
-	if view := s.View(id); view != nil {
-		return view.Status().Version
-	}
-	return 0
-}
-
 func (s *Service) InstanceID(id string) string {
 	if view := s.View(id); view != nil {
 		return view.InstanceID()
