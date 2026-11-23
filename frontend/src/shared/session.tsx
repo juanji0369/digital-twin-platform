@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import { useRouter } from '@tanstack/react-router'
 import { api, ApiError } from '@/monitoring/api'
 import type { Session } from '@/monitoring/api'
-import { transport } from '@/monitoring/live'
 
 const SessionContext = createContext<Session | null>(null)
 
@@ -32,14 +31,15 @@ export function SessionProvider({
   const router = useRouter()
   useEffect(() => {
     const expired = () => {
-      transport.reset()
-      void router.navigate({ to: '/login', replace: true, ignoreBlocker: true })
+      void router.navigate({
+        to: '/login',
+        search: { next: router.state.location.pathname },
+        replace: true,
+        ignoreBlocker: true,
+      })
     }
-    transport.session(expired)
     window.addEventListener('monitoring:expired', expired)
     return () => {
-      transport.session()
-      transport.reset()
       window.removeEventListener('monitoring:expired', expired)
     }
   }, [router])

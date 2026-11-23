@@ -23,6 +23,7 @@ export interface Device {
   communication: Channel[]
 }
 export interface Configuration {
+  name: string
   gatewayId: string
   reportInterval: number
   devices: Device[]
@@ -34,7 +35,6 @@ export interface ConfigView {
 
 export interface DraftView extends ConfigView {
   hasDraft: boolean
-  revision: string
 }
 export interface Sample {
   deviceId: string
@@ -88,6 +88,7 @@ export interface StatusRecord {
   }
 }
 export interface EventRecord {
+  gatewayId: string | null
   eventId: string
   type: string
   occurredAt: number

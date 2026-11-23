@@ -3,28 +3,73 @@ import { useQuery } from '@tanstack/react-query'
 import { useBlocker } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { FieldLabel } from '@/shared/field-label'
-import { ApiError, messageFor } from '@/monitoring/api'
-import type { DraftView } from '@/monitoring/api'
+import { api, pathFor, messageFor } from '@/monitoring/api'
+import type { ConfigView, DraftView } from '@/monitoring/api'
 import { draftQuery, useSaveDraft } from './draft-query'
 import { editableConfig } from './protocol'
 import { ConfigurationStructure } from './structure'
 import './editor.css'
 
 export function ConfigurationEditor({ gateway }: { gateway: string }) {
-  const { data: draft, error } = useQuery(draftQuery(gateway))
-  if (!draft && error)
-    return (
-      <p role="alert" className="notice bad">
-        {messageFor(error)}
-      </p>
-    )
-  if (!draft)
-    return (
-      <p className="muted" role="status">
-        正在加载配置…
-      </p>
-    )
-  return <DraftEditor key={gateway} gateway={gateway} draft={draft} />
+  const [tab, setTab] = useState<'published' | 'draft'>('published')
+  const published = useQuery({
+    queryKey: ['gateway', gateway, 'published'],
+    queryFn: ({ signal }) =>
+      api<ConfigView>(pathFor(gateway) + '/config', { signal }),
+  })
+  const draft = useQuery(draftQuery(gateway))
+  return (
+    <section className="space-y-4">
+      <nav className="tabs" aria-label="配置视图">
+        <button
+          aria-pressed={tab === 'published'}
+          onClick={() => setTab('published')}
+        >
+          已发布配置
+        </button>
+        <button aria-pressed={tab === 'draft'} onClick={() => setTab('draft')}>
+          草稿
+        </button>
+      </nav>
+      <div hidden={tab !== 'published'}>
+        {published.error && <p role="alert">{messageFor(published.error)}</p>}
+        {published.data && (
+          <section className="surface space-y-3 p-4">
+            <h2>
+              {published.data.config.name} · 版本 {published.data.version}
+            </h2>
+            <p>上报间隔 {published.data.config.reportInterval} ms</p>
+            {published.data.config.devices.map((d) => (
+              <details key={d.id}>
+                <summary>{d.remark || d.id}</summary>
+                <div className="space-y-2 pl-4">
+                  {d.communication.map((c) => (
+                    <details key={c.id}>
+                      <summary>{c.id}</summary>
+                      <pre>{JSON.stringify(c.config, null, 2)}</pre>
+                      {c.properties.map((p) => (
+                        <details key={p.id}>
+                          <summary>{p.remark || p.id}</summary>
+                          <pre>{JSON.stringify(p, null, 2)}</pre>
+                        </details>
+                      ))}
+                    </details>
+                  ))}
+                </div>
+              </details>
+            ))}
+            {!published.data.config.devices.length && <p>暂无已发布设备</p>}
+          </section>
+        )}
+      </div>
+      <div hidden={tab !== 'draft'}>
+        {draft.error && <p role="alert">{messageFor(draft.error)}</p>}
+        {draft.data && (
+          <DraftEditor key={gateway} gateway={gateway} draft={draft.data} />
+        )}
+      </div>
+    </section>
+  )
 }
 
 function DraftEditor({
@@ -39,7 +84,6 @@ function DraftEditor({
     config: editableConfig(draft.config),
   }))
   const [notice, setNotice] = useState({ text: '', bad: false })
-  const [conflict, setConflict] = useState(false)
   const [revision, setRevision] = useState(0)
   const inFlight = useRef(false)
   const leaveDialog = useRef<HTMLDialogElement>(null)
@@ -67,38 +111,15 @@ function DraftEditor({
     form.reset({ config })
   }
 
-  const resolveConflict = async (keepLocal: boolean) => {
-    if (inFlight.current) return
-    inFlight.current = true
-    const local = form.state.values.config
-    try {
-      resetBaseline(await mutateAsync({ type: 'reload' }))
-      if (keepLocal) form.setFieldValue('config', local)
-      setRevision((value) => value + 1)
-      setConflict(false)
-      setNotice({
-        text: keepLocal ? '已保留本地内容，请核对后保存。' : '已载入最新配置',
-        bad: false,
-      })
-    } catch (error) {
-      setNotice({ text: messageFor(error), bad: true })
-    } finally {
-      inFlight.current = false
-    }
-  }
-
   const discardDraft = async () => {
-    if (inFlight.current || conflict) return
+    if (inFlight.current) return
     inFlight.current = true
     setNotice({ text: '', bad: false })
     try {
-      resetBaseline(
-        await mutateAsync({ type: 'discard', revision: saved.revision }),
-      )
+      resetBaseline(await mutateAsync({ type: 'discard' }))
       setRevision((value) => value + 1)
       setNotice({ text: '草稿已撤回', bad: false })
     } catch (error) {
-      setConflict(error instanceof ApiError && error.code === 409)
       setNotice({ text: messageFor(error), bad: true })
     } finally {
       inFlight.current = false
@@ -106,65 +127,23 @@ function DraftEditor({
   }
 
   const save = async (publish: boolean) => {
-    if (inFlight.current || conflict || !(publish ? canPublish : dirty))
-      return false
+    if (inFlight.current || !(publish ? canPublish : dirty)) return false
     const config = form.state.values.config
-    if (!Number.isInteger(config.reportInterval) || config.reportInterval < 1) {
-      setNotice({ text: '上报间隔必须是正整数。', bad: true })
-      return false
-    }
-    const deviceWithoutConnection = publish
-      ? config.devices.find((device) => !device.communication.length)
-      : undefined
-    if (deviceWithoutConnection) {
-      const name = deviceWithoutConnection.remark || deviceWithoutConnection.id
-      setNotice({
-        text: `设备「${name}」至少需要一个通信配置。`,
-        bad: true,
-      })
-      return false
-    }
-    if (
-      publish &&
-      config.devices.some((device) =>
-        device.communication.some(
-          (channel) =>
-            !channel.properties.length ||
-            channel.properties.some(
-              (point) =>
-                (channel.protocol === 'MODBUS_TCP' ||
-                  (channel.protocol === 'OPC_UA' &&
-                    point.config.mode === 'poll')) &&
-                !point.samplingInterval,
-            ),
-        ),
-      )
-    ) {
-      setNotice({
-        text: '每个通信配置至少需要一个功能，轮询功能需要正数采样间隔。',
-        bad: true,
-      })
-      return false
-    }
     inFlight.current = true
     setNotice({ text: '', bad: false })
     let draftSaved = false
-    let expected = saved.revision
     try {
       if (dirty) {
         const result = await mutateAsync({
           type: 'save',
           config,
-          revision: expected,
         })
         resetBaseline(result)
-        expected = result.revision
         draftSaved = true
       }
       if (publish) {
         const result = await mutateAsync({
           type: 'publish',
-          revision: expected,
         })
         resetBaseline(result)
         setNotice({ text: `已发布 · 版本 ${result.version}`, bad: false })
@@ -173,7 +152,6 @@ function DraftEditor({
       }
       return true
     } catch (error) {
-      setConflict(error instanceof ApiError && error.code === 409)
       const detail = messageFor(error)
       setNotice({
         text: draftSaved ? `草稿已保存，发布失败：${detail}` : detail,
@@ -195,31 +173,20 @@ function DraftEditor({
           {notice.text}
         </p>
       )}
-      {conflict && (
-        <div className="surface space-y-2 p-4">
-          <p className="text-sm">
-            载入最新配置会替换当前内容。保留本地内容后，可以核对并重新保存。
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => void resolveConflict(false)}
-            >
-              载入最新配置
-            </button>
-            <button
-              className="secondary"
-              disabled={busy}
-              onClick={() => void resolveConflict(true)}
-            >
-              保留我的内容
-            </button>
-          </div>
-        </div>
-      )}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
         <div className="surface flex flex-wrap items-end justify-between gap-4 p-4">
+          <form.Field name="config.name">
+            {(field) => (
+              <label>
+                <FieldLabel required>网关名称</FieldLabel>
+                <input
+                  maxLength={100}
+                  value={field.state.value}
+                  onChange={(e) => field.handleChange(e.target.value)}
+                />
+              </label>
+            )}
+          </form.Field>
           <form.Field name="config.reportInterval">
             {(field) => (
               <label>
@@ -254,7 +221,6 @@ function DraftEditor({
             {saved.hasDraft && (
               <button
                 className="ghost"
-                disabled={conflict}
                 onClick={() => discardDialog.current?.showModal()}
               >
                 撤回草稿
@@ -262,14 +228,14 @@ function DraftEditor({
             )}
             <button
               className="secondary"
-              disabled={!dirty || conflict}
+              disabled={!dirty}
               onClick={() => void save(false)}
             >
               保存草稿
             </button>
             <button
               className="primary"
-              disabled={!canPublish || conflict}
+              disabled={!canPublish}
               onClick={() => void save(true)}
             >
               {dirty ? '保存并发布' : '发布'}
@@ -333,7 +299,7 @@ function DraftEditor({
             {dirty && (
               <button
                 className="primary"
-                disabled={busy || conflict}
+                disabled={busy}
                 onClick={async () => {
                   if (await save(false)) blocker.proceed()
                 }}

@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useForm } from '@tanstack/react-form'
 import { FieldLabel } from '@/shared/field-label'
 import { api, ApiError, messageFor } from '@/monitoring/api'
-import type { GatewayInfo } from '@/monitoring/api'
+import type { GatewayRow } from '@/monitoring/dashboard/feed'
 
 export type GatewayAction =
-  | { type: 'create' }
-  | { type: 'rename' | 'rotate' | 'delete'; item: GatewayInfo }
+  { type: 'create' } | { type: 'rotate' | 'delete'; item: GatewayRow }
 
 export function GatewayDialog({
   action,
@@ -35,34 +34,19 @@ export function GatewayDialog({
       setError('')
       try {
         const path = '/gateways/' + encodeURIComponent(value.gatewayId)
-        const headers =
-          action.type === 'create'
-            ? undefined
-            : { 'X-Gateway-Instance': action.item.instanceId }
         if (action.type === 'delete') {
-          await api(path, { method: 'DELETE', headers })
+          await api(path, { method: 'DELETE' })
           await refresh()
           close()
           return
         }
-        const result =
-          action.type === 'rename'
-            ? await api<{ token?: string }>(path, {
-                method: 'PATCH',
-                headers,
-                body: JSON.stringify({ name: value.name }),
-              })
-            : await api<{ token: string }>(
-                action.type === 'create' ? '/gateways' : path + '/token',
-                {
-                  method: 'POST',
-                  headers,
-                  body:
-                    action.type === 'create'
-                      ? JSON.stringify(value)
-                      : undefined,
-                },
-              )
+        const result = await api<{ token: string }>(
+          action.type === 'create' ? '/gateways' : path + '/token',
+          {
+            method: 'POST',
+            body: action.type === 'create' ? JSON.stringify(value) : undefined,
+          },
+        )
         if (result.token)
           setCredentials({ gatewayId: value.gatewayId, token: result.token })
         else close()
@@ -94,11 +78,9 @@ export function GatewayDialog({
   const title =
     action.type === 'create'
       ? '创建网关'
-      : action.type === 'rename'
-        ? '修改网关名称'
-        : action.type === 'delete'
-          ? '删除网关'
-          : '轮换接入凭据'
+      : action.type === 'delete'
+        ? '删除网关'
+        : '轮换接入凭据'
   return (
     <dialog
       ref={dialog}
@@ -162,29 +144,24 @@ export function GatewayDialog({
           </p>
         ) : (
           <>
-            {action.type === 'create' && (
-              <form.Field name="gatewayId">
-                {(field) => (
-                  <label>
-                    <FieldLabel required>网关 ID</FieldLabel>
-                    <input
-                      required
-                      pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_\-]{0,63}`}
-                      value={field.state.value}
-                      onChange={(event) =>
-                        field.handleChange(event.target.value)
-                      }
-                    />
-                  </label>
-                )}
-              </form.Field>
-            )}
+            <form.Field name="gatewayId">
+              {(field) => (
+                <label>
+                  <FieldLabel required>网关 ID</FieldLabel>
+                  <input
+                    required
+                    pattern={String.raw`[A-Za-z0-9][A-Za-z0-9_\-]{0,63}`}
+                    value={field.state.value}
+                    onChange={(event) => field.handleChange(event.target.value)}
+                  />
+                </label>
+              )}
+            </form.Field>
             <form.Field name="name">
               {(field) => (
                 <label>
-                  <FieldLabel required>名称</FieldLabel>
+                  名称
                   <input
-                    required
                     maxLength={100}
                     value={field.state.value}
                     onChange={(event) => field.handleChange(event.target.value)}
@@ -229,7 +206,7 @@ export function GatewayDialog({
                   type="submit"
                   disabled={busy}
                 >
-                  {action.type === 'rename' ? '保存' : title}
+                  {title}
                 </button>
               )}
             </footer>

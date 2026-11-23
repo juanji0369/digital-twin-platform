@@ -1,19 +1,15 @@
-import { Link, Outlet, createFileRoute, notFound } from '@tanstack/react-router'
-import { api } from '@/monitoring/api'
-import type { GatewayInfo } from '@/monitoring/api'
+import { Link, Outlet, createFileRoute } from '@tanstack/react-router'
+import { api, pathFor } from '@/monitoring/api'
+import type { ConfigView } from '@/monitoring/api'
 
 export const Route = createFileRoute(
   '/_authenticated/management/gateways/$gatewayId',
 )({
   loader: async ({ params, abortController }) => {
-    const gateways = await api<GatewayInfo[]>('/gateways', {
+    const view = await api<ConfigView>(pathFor(params.gatewayId) + '/config', {
       signal: abortController.signal,
     })
-    const item = gateways.find(
-      (gateway) => gateway.gatewayId === params.gatewayId,
-    )
-    if (!item) throw notFound()
-    return item
+    return { gatewayId: params.gatewayId, name: view.config.name }
   },
   component: GatewayRoute,
 })
@@ -46,7 +42,7 @@ function GatewayRoute() {
           to="/management/gateways/$gatewayId/history"
           params={params}
         >
-          历史与事件
+          历史
         </Link>
       </nav>
       <Outlet />

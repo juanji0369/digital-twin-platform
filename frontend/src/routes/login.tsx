@@ -16,7 +16,7 @@ export const Route = createFileRoute('/login')({
   }),
   beforeLoad: async ({ search }) => {
     if (await readSession())
-      throw redirect({ href: search.next ?? '/dashboard' })
+      throw redirect({ href: search.next ?? '/management/gateways' })
   },
   component: Login,
 })
@@ -34,7 +34,7 @@ function Login() {
           method: 'POST',
           body: JSON.stringify(value),
         })
-        await navigate({ href: next ?? '/dashboard', replace: true })
+        await navigate({ href: next ?? '/management/gateways', replace: true })
       } catch (err) {
         setError(messageFor(err))
       }

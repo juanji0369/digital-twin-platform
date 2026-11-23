@@ -15,7 +15,7 @@ import './history.css'
 import { Icon } from '@/monitoring/icons'
 
 type Kind = 'history' | 'status-history' | 'events'
-const kinds: Kind[] = ['history', 'status-history', 'events']
+const kinds: Kind[] = ['history', 'status-history']
 const names: Record<Kind, string> = {
   history: '采集历史',
   'status-history': '状态变动',
@@ -99,7 +99,7 @@ export function History({
   )
 }
 
-function Query({
+export function Query({
   gateway,
   kind,
   config,
@@ -139,14 +139,12 @@ function Query({
     devices
       .find((item) => item.id === selectedDevice)
       ?.communication.flatMap((channel) => channel.properties) ?? []
-  const run = async (
-    targetPage: number,
-    { from, to, device, point, type } = form.state.values,
-  ) => {
+  const run = async (targetPage: number, filters?: typeof initialFilters) => {
+    const { from, to, device, point, type } = filters ?? form.state.values
     const min = new Date(from).getTime()
     const max = new Date(to).getTime()
     if (
-      targetPage === 1 &&
+      filters &&
       (!Number.isFinite(min) ||
         !Number.isFinite(max) ||
         min >= max ||
@@ -155,27 +153,22 @@ function Query({
       setError('请选择有效时间范围，采集历史还需要设备 ID。')
       return
     }
-    const params =
-      targetPage !== 1
-        ? new URLSearchParams(query)
-        : new URLSearchParams({
-            from: String(min),
-            to: String(max),
-            pageSize: '100',
-          })
+    const params = !filters
+      ? new URLSearchParams(query)
+      : new URLSearchParams({
+          from: String(min),
+          to: String(max),
+          pageSize: '100',
+        })
     params.set('page', String(targetPage))
-    if (targetPage === 1) {
-      if (kind !== 'status-history' && device.trim())
+    if (filters) {
+      if (kind === 'history' && device.trim())
         params.set('deviceId', device.trim())
       for (const id of point
         .split(',')
         .map((value) => value.trim())
         .filter(Boolean)) {
         if (kind === 'history') params.append('propertyId', id)
-        else if (kind === 'events') {
-          params.set('propertyId', id)
-          break
-        }
       }
       if (kind === 'events' && type) params.set('type', type)
     }
@@ -186,11 +179,13 @@ function Query({
     setError('')
     try {
       const page = await api<Page<Entry>>(
-        pathFor(gateway) + '/' + kind + '?' + params,
+        (kind === 'events' ? '/events' : pathFor(gateway) + '/' + kind) +
+          '?' +
+          params,
         { signal: request.signal },
       )
       if (request.signal.aborted) return
-      if (targetPage === 1) setQuery(params.toString())
+      if (filters) setQuery(params.toString())
       setItems(page.list)
       setPageNumber(page.page)
       setTotal(page.total)
@@ -243,21 +238,17 @@ function Query({
               </label>
             )}
           </form.Field>
-          {kind !== 'status-history' && (
+          {kind === 'history' && (
             <>
               <form.Field name="device">
                 {(field) => (
                   <label>
-                    <FieldLabel required={kind === 'history'}>
-                      设备 ID
-                    </FieldLabel>
+                    <FieldLabel required>设备 ID</FieldLabel>
                     <input
                       list={`history-devices-${kind}`}
-                      required={kind === 'history'}
+                      required
                       value={field.state.value}
-                      placeholder={
-                        kind === 'history' ? '输入或选择设备' : '全部设备'
-                      }
+                      placeholder="输入或选择设备"
                       onChange={(event) => {
                         field.handleChange(event.target.value)
                         form.setFieldValue('point', '')
@@ -280,11 +271,7 @@ function Query({
                     <input
                       list={`history-points-${kind}`}
                       value={field.state.value}
-                      placeholder={
-                        kind === 'history'
-                          ? '全部功能，或用逗号分隔'
-                          : '全部功能'
-                      }
+                      placeholder="全部功能，或用逗号分隔"
                       onChange={(event) =>
                         field.handleChange(event.target.value)
                       }
@@ -306,15 +293,11 @@ function Query({
               {(field) => (
                 <label>
                   事件类型
-                  <select
+                  <input
+                    placeholder="例如 api.req"
                     value={field.state.value}
                     onChange={(event) => field.handleChange(event.target.value)}
-                  >
-                    <option value="">全部事件</option>
-                    <option value="gateway.status">网关状态</option>
-                    <option value="app.operation">用户操作</option>
-                    <option value="app.error">运行报错</option>
-                  </select>
+                  />
                 </label>
               )}
             </form.Field>

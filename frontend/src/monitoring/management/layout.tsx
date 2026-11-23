@@ -14,6 +14,10 @@ export function Management({ children }: { children: ReactNode }) {
               <Icon name="cpu" size={16} />
               网关管理
             </Link>
+            <Link to="/management/events" className="nav-link">
+              <Icon name="history" size={16} />
+              平台事件
+            </Link>
           </nav>
         </aside>
         <main className="min-w-0 p-4 sm:p-7 md:min-h-[calc(100dvh-58px)]">

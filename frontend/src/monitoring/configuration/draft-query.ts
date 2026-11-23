@@ -9,9 +9,7 @@ import type { Configuration, DraftView } from '@/monitoring/api'
 import { communicationId } from './protocol'
 
 type DraftCommand =
-  | { type: 'save'; config: Configuration; revision: string }
-  | { type: 'publish' | 'discard'; revision: string }
-  | { type: 'reload' }
+  { type: 'save'; config: Configuration } | { type: 'publish' | 'discard' }
 
 export function draftQuery(gateway: string) {
   return queryOptions({
@@ -34,23 +32,8 @@ export function useSaveDraft(gateway: string) {
     networkMode: 'always',
     onMutate: () => client.cancelQueries({ queryKey, exact: true }),
     mutationFn: async (command: DraftCommand) => {
-      if (command.type === 'reload') {
-        const draft = await api<DraftView>(path + '/draft')
-        client.setQueryData(queryKey, draft)
-        return draft
-      }
-      const headers = { 'X-Draft-Revision': command.revision }
-      if (command.type === 'discard') {
-        const draft = await api<DraftView>(path + '/draft', {
-          method: 'DELETE',
-          headers,
-        })
-        client.setQueryData(queryKey, draft)
-        return draft
-      }
-
       if (command.type === 'save') {
-        const draft = await api<DraftView>(path + '/draft', {
+        await api(path + '/draft', {
           method: 'PUT',
           body: JSON.stringify({
             ...command.config,
@@ -62,18 +45,22 @@ export function useSaveDraft(gateway: string) {
               })),
             })),
           }),
-          headers,
+        })
+      } else if (command.type === 'discard') {
+        const draft = await api<DraftView>(path + '/draft', {
+          method: 'DELETE',
         })
         client.setQueryData(queryKey, draft)
         return draft
+      } else {
+        await api(path + '/publish', { method: 'POST' })
+        await client.invalidateQueries({
+          queryKey: ['gateway', gateway, 'published'],
+        })
       }
-
-      const published = await api<DraftView>(path + '/publish', {
-        method: 'POST',
-        headers,
-      })
-      client.setQueryData(queryKey, published)
-      return published
+      const draft = await api<DraftView>(path + '/draft')
+      client.setQueryData(queryKey, draft)
+      return draft
     },
   })
 }

@@ -15,6 +15,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthenticatedManagementRouteRouteImport } from './routes/_authenticated/management/route'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as AuthenticatedManagementIndexRouteImport } from './routes/_authenticated/management/index'
+import { Route as AuthenticatedManagementEventsRouteImport } from './routes/_authenticated/management/events'
 import { Route as AuthenticatedManagementGatewaysIndexRouteImport } from './routes/_authenticated/management/gateways/index'
 import { Route as AuthenticatedManagementGatewaysGatewayIdRouteRouteImport } from './routes/_authenticated/management/gateways/$gatewayId/route'
 import { Route as AuthenticatedManagementGatewaysGatewayIdIndexRouteImport } from './routes/_authenticated/management/gateways/$gatewayId/index'
@@ -50,6 +51,12 @@ const AuthenticatedManagementIndexRoute =
   AuthenticatedManagementIndexRouteImport.update({
     id: '/',
     path: '/',
+    getParentRoute: () => AuthenticatedManagementRouteRoute,
+  } as any)
+const AuthenticatedManagementEventsRoute =
+  AuthenticatedManagementEventsRouteImport.update({
+    id: '/events',
+    path: '/events',
     getParentRoute: () => AuthenticatedManagementRouteRoute,
   } as any)
 const AuthenticatedManagementGatewaysIndexRoute =
@@ -88,6 +95,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/management': typeof AuthenticatedManagementRouteRouteWithChildren
   '/dashboard/': typeof DashboardIndexRoute
+  '/management/events': typeof AuthenticatedManagementEventsRoute
   '/management/': typeof AuthenticatedManagementIndexRoute
   '/management/gateways/$gatewayId': typeof AuthenticatedManagementGatewaysGatewayIdRouteRouteWithChildren
   '/management/gateways/': typeof AuthenticatedManagementGatewaysIndexRoute
@@ -99,6 +107,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/dashboard': typeof DashboardIndexRoute
+  '/management/events': typeof AuthenticatedManagementEventsRoute
   '/management': typeof AuthenticatedManagementIndexRoute
   '/management/gateways': typeof AuthenticatedManagementGatewaysIndexRoute
   '/management/gateways/$gatewayId/config': typeof AuthenticatedManagementGatewaysGatewayIdConfigRoute
@@ -112,6 +121,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/_authenticated/management': typeof AuthenticatedManagementRouteRouteWithChildren
   '/dashboard/': typeof DashboardIndexRoute
+  '/_authenticated/management/events': typeof AuthenticatedManagementEventsRoute
   '/_authenticated/management/': typeof AuthenticatedManagementIndexRoute
   '/_authenticated/management/gateways/$gatewayId': typeof AuthenticatedManagementGatewaysGatewayIdRouteRouteWithChildren
   '/_authenticated/management/gateways/': typeof AuthenticatedManagementGatewaysIndexRoute
@@ -126,6 +136,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/management'
     | '/dashboard/'
+    | '/management/events'
     | '/management/'
     | '/management/gateways/$gatewayId'
     | '/management/gateways/'
@@ -137,6 +148,7 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/dashboard'
+    | '/management/events'
     | '/management'
     | '/management/gateways'
     | '/management/gateways/$gatewayId/config'
@@ -149,6 +161,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/_authenticated/management'
     | '/dashboard/'
+    | '/_authenticated/management/events'
     | '/_authenticated/management/'
     | '/_authenticated/management/gateways/$gatewayId'
     | '/_authenticated/management/gateways/'
@@ -206,6 +219,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/management/'
       preLoaderRoute: typeof AuthenticatedManagementIndexRouteImport
+      parentRoute: typeof AuthenticatedManagementRouteRoute
+    }
+    '/_authenticated/management/events': {
+      id: '/_authenticated/management/events'
+      path: '/events'
+      fullPath: '/management/events'
+      preLoaderRoute: typeof AuthenticatedManagementEventsRouteImport
       parentRoute: typeof AuthenticatedManagementRouteRoute
     }
     '/_authenticated/management/gateways/': {
@@ -268,6 +288,7 @@ const AuthenticatedManagementGatewaysGatewayIdRouteRouteWithChildren =
   )
 
 interface AuthenticatedManagementRouteRouteChildren {
+  AuthenticatedManagementEventsRoute: typeof AuthenticatedManagementEventsRoute
   AuthenticatedManagementIndexRoute: typeof AuthenticatedManagementIndexRoute
   AuthenticatedManagementGatewaysGatewayIdRouteRoute: typeof AuthenticatedManagementGatewaysGatewayIdRouteRouteWithChildren
   AuthenticatedManagementGatewaysIndexRoute: typeof AuthenticatedManagementGatewaysIndexRoute
@@ -275,6 +296,7 @@ interface AuthenticatedManagementRouteRouteChildren {
 
 const AuthenticatedManagementRouteRouteChildren: AuthenticatedManagementRouteRouteChildren =
   {
+    AuthenticatedManagementEventsRoute: AuthenticatedManagementEventsRoute,
     AuthenticatedManagementIndexRoute: AuthenticatedManagementIndexRoute,
     AuthenticatedManagementGatewaysGatewayIdRouteRoute:
       AuthenticatedManagementGatewaysGatewayIdRouteRouteWithChildren,

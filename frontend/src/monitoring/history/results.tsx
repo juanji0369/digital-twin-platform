@@ -119,7 +119,7 @@ export function EventRows({ items }: { items: EventRecord[] }) {
           <th>事件类型</th>
           <th>对象</th>
           <th>事件内容</th>
-          <th>入库时间</th>
+          <th>接收时间</th>
         </tr>
       </thead>
       <tbody>
@@ -128,7 +128,9 @@ export function EventRows({ items }: { items: EventRecord[] }) {
             <td>{dateTime(e.occurredAt)}</td>
             <td>{labels[e.type] ?? e.type}</td>
             <td>
-              {[e.deviceId, e.propertyId].filter(Boolean).join(' / ') || '—'}
+              {[e.gatewayId, e.deviceId, e.propertyId]
+                .filter(Boolean)
+                .join(' / ') || '—'}
             </td>
             <td>
               <details>
@@ -136,7 +138,7 @@ export function EventRows({ items }: { items: EventRecord[] }) {
                 <pre>{JSON.stringify(e.details, null, 2)}</pre>
               </details>
             </td>
-            <td>{dateTime(e.storedAt)}</td>
+            <td>{dateTime(e.receivedAt)}</td>
           </tr>
         ))}
       </tbody>
