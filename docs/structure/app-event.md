@@ -82,6 +82,7 @@
 ```json
 {
   "timestamp": 1794355200100,
+  "version": 4,
   "sampleCount": 1
 }
 ```

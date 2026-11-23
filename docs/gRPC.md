@@ -82,7 +82,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 
 ### 拉取增量配置
 
-`GetConfigDelta` 使用 unary。网关携带本地生效版本主动拉取配置。同步时机见[网关配置应用](gateway.md#配置应用)。
+`GetConfigDelta` 使用 unary。网关携带本地生效版本主动拉取连接、采集和上报所需的运行配置。同步时机见[网关配置应用](gateway.md#配置应用)。
 
 **请求 `ConfigReq`**
 

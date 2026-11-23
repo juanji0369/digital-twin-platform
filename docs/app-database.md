@@ -8,7 +8,7 @@ SQLite 启用 WAL、FULL 同步与外键约束。
 
 ### 配置库
 
-`configuration.sqlite` 按网关保存完整配置草稿。发布时在同一事务提交配置变更和版本更新。
+`configuration.sqlite` 按网关保存一份完整配置草稿，每次保存覆盖该网关的草稿。发布在同一事务内读取当前草稿并提交配置和版本变更。
 
 #### gateways
 
@@ -34,17 +34,17 @@ SQLite 启用 WAL、FULL 同步与外键约束。
 | 约束 | 非空，主键 | 非空，引用 `gateways.id` | | |
 | 说明 | 设备 ID | 所属网关 ID | 设备配置版本 | 展示备注，未填写时保存空字符串 |
 
-索引为 `(gateway_id, version)`。
+唯一约束为 `(gateway_id, id)`，供通信配置表引用。索引为 `(gateway_id, version)`。
 
 #### communications
 
-| 项目 | `id` | `device_id` | `protocol` | `config` |
-| --- | --- | --- | --- | --- |
-| 类型 | TEXT | TEXT | TEXT | TEXT |
-| 约束 | 非空，主键 | 非空，引用 `devices.id` | | 非空，合法 JSON |
-| 说明 | 通信配置 ID | 所属设备 ID | 通信协议 | 协议配置 |
+| 项目 | `gateway_id` | `id` | `device_id` | `protocol` | `config` |
+| --- | --- | --- | --- | --- | --- |
+| 类型 | TEXT | TEXT | TEXT | TEXT | TEXT |
+| 约束 | 非空，联合主键 | 非空，联合主键 | 非空 | | 非空，合法 JSON |
+| 说明 | 所属网关 ID | 网关内唯一的通信配置 ID | 所属设备 ID | 通信协议 | 协议配置 |
 
-唯一约束为 `(device_id, id)`，供功能表的复合外键引用。
+复合外键 `(gateway_id, device_id)` 引用 `devices(gateway_id, id)`，保证通信配置和设备属于同一网关。唯一约束 `(device_id, id)` 供功能表引用。
 
 #### properties
 

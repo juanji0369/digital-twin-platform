@@ -24,9 +24,10 @@
 
 ## 采集数据上报结构
 
-`CollectionReportReq` 上报批次，WebSocket `samplesReported` 的 `data` 使用同样的结构。
+网关通过 `CollectionReportReq` 上报同一配置版本的采集结果。
 
 - `timestamp`（`integer`）。网关生成上报批次的时间，适用于批次中的所有样本。
+- `version`（`uint64`）。批次中样本使用的网关生效配置版本。
 - `samples`（非空数组）。每个设备与功能组合最多一项。
   - `deviceId`（非空 `string`）。设备 ID。
   - `propertyId`（非空 `string`）。功能 ID。
@@ -39,6 +40,7 @@
 ```json
 {
   "timestamp": 1794355200100,
+  "version": 4,
   "samples": [
     {
       "deviceId": "device_001",

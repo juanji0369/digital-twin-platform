@@ -10,12 +10,14 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| `config.<version>.json` | 完整的[网关配置](structure/gateway-configuration.md) |
+| `config.<version>.json` | 全量配置或合并增量后的完整运行配置 |
 | `version` | 十进制版本号，用于定位最近成功保存的配置 JSON |
+
+运行配置取自 [gRPC 配置响应](gRPC.md#拉取增量配置)。JSON 根字段为 `reportInterval` 和 `devices`。设备包含 `id` 和 `communication`，通信配置包含 `id`、`protocol`、`config` 和 `properties`，功能包含 `id`、`samplingInterval`、`transformType`、`storeHistory` 和 `config`。两个 `config` 均保存解码后的[协议参数](structure/gateway-configuration.md#协议参数)。运行字段的取值和默认值沿用配置响应，`transformType` 使用 `float32` 或 `float64`。
 
 ### 更新
 
-1. 将完整配置写入同目录的临时文件并同步落盘，原子重命名为新版本的 JSON 文件，再同步目录。
+1. 将完整运行配置写入同目录的临时文件并同步落盘，原子重命名为新版本的 JSON 文件，再同步目录。
 2. 将新版本号写入同目录的临时文件并同步落盘，原子替换 `version`，再同步目录。
 3. 新版本确认落盘后清理旧版本 JSON。更新中断时，启动仍从 `version` 指向的文件恢复。
 

@@ -200,7 +200,7 @@ HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响
 
 #### 保存配置草稿
 
-`PUT /api/gateway/{gatewayId}/config/draft`。保存完整草稿。
+`PUT /api/gateway/{gatewayId}/config/draft`。用请求中的完整配置覆盖该网关的草稿。
 
 **请求**
 
@@ -231,7 +231,6 @@ HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响
 - `version`（`integer`）。平台发布版本。
 - `config`（`GatewayConfiguration`）。完整网关配置。
 - `hasDraft`（`boolean`）。固定为 `false`。
-- `revision`（`string`）。草稿基线标识。
 
 **错误响应**
 
@@ -239,7 +238,7 @@ HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响
 
 #### 发布配置
 
-`POST /api/gateway/{gatewayId}/config/publish`。发布已保存的草稿。每台设备至少有一个通信配置，每个通信配置至少有一个功能。
+`POST /api/gateway/{gatewayId}/config/publish`。发布事务读取并校验当前已保存的草稿。每台设备至少有一个通信配置，每个通信配置至少有一个功能。
 
 **请求**
 
@@ -456,7 +455,7 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 
 #### 网关运行快照（snapshot）
 
-连接建立时，App 逐条发送当前登记网关的状态摘要。网关状态摘要更新时，App 向所有连接推送该网关的新摘要。消息字段和示例见[网关状态app推送前端结构](structure/gateway-snapshot.md#网关状态app推送前端结构)。
+连接建立时，App 逐条发送当前登记网关的状态摘要。新网关登记成功后，App 向所有已连接客户端推送该网关的初始摘要，连接及存储状态为 `unknown`，各项计数为 0。网关状态摘要更新时，App 向所有连接推送该网关的新摘要。客户端按 `gatewayId` 更新或新增网关项。消息字段和示例见[网关状态app推送前端结构](structure/gateway-snapshot.md#网关状态app推送前端结构)。
 
 #### 网关登记（gatewayCreated）
 
@@ -484,7 +483,7 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 
 #### 采集上报（samplesReported）
 
-`data` 沿用[采集数据上报结构](structure/gateway-sample.md#采集数据上报结构)，保留网关上报的 `timestamp`，`samples` 只含当前连接订阅的样本。无匹配样本时跳过推送。
+`data` 包含网关上报的 `timestamp` 和 `samples`。`samples` 沿用[采集数据上报结构](structure/gateway-sample.md#采集数据上报结构)中的样本字段，只含当前连接订阅的样本。无匹配样本时跳过推送。
 
 ```json
 {
