@@ -55,6 +55,9 @@ CGO_ENABLED=1 APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tl
 | 环境变量 | 默认值 |
 | --- | --- |
 | `APP_TLS_CERT`、`APP_TLS_KEY` | 必填，PEM 证书链与私钥 |
+| `APP_ADMIN_USERNAME` | 必填，管理员账号 |
+| `APP_ADMIN_PASSWORD_HASH` | 必填，bcrypt 密码哈希 |
+| `APP_JWT_SECRET` | 必填，至少 32 字节的签名密钥 |
 | `APP_DATA_PATH` | `./data/app` |
 | `APP_WEB_PATH` | `./frontend/dist` |
 | `APP_HTTP_ADDR` | `127.0.0.1:8443` |
