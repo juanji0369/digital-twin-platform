@@ -1,4 +1,4 @@
-package runtime
+package bootstrap
 
 import (
 	"fmt"
@@ -9,16 +9,23 @@ import (
 )
 
 type config struct {
-	id, token, platform, statusAddr, configDir, businessPath                string
-	concurrency, historyQueue, statusQueue, stateQueue, latest              uint64
-	historyDays, stateDays, historyLimit, stateLimit                        uint64
-	timeout, retry, keepalive, shutdown, debounce, archiveEvery, archiveAge time.Duration
+	id, token, platform, caCert, statusAddr, configDir, businessPath, logDir string
+	concurrency, historyQueue, statusQueue, stateQueue, latest               uint64
+	historyDays, stateDays, historyLimit, stateLimit                         uint64
+	timeout, retry, keepalive, shutdown, debounce, archiveEvery, archiveAge  time.Duration
 }
 
 func readSettings() (config, error) {
-	c := config{id: os.Getenv("GATEWAY_ID"), token: os.Getenv("GATEWAY_TOKEN"), platform: os.Getenv("APP_GRPC_ADDR"),
-		statusAddr: settings.Env("GATEWAY_STATUS_ADDR", "127.0.0.1:9080"), configDir: settings.Env("GATEWAY_CONFIG_DIR", "./data/gateway/config"),
-		businessPath: settings.Env("BUSINESS_DATA_PATH", "./data/gateway/business")}
+	c := config{
+		id:           os.Getenv("GATEWAY_ID"),
+		token:        os.Getenv("GATEWAY_TOKEN"),
+		platform:     os.Getenv("APP_GRPC_ADDR"),
+		caCert:       os.Getenv("APP_CA_CERT"),
+		statusAddr:   settings.Env("GATEWAY_STATUS_ADDR", "127.0.0.1:9080"),
+		configDir:    settings.Env("GATEWAY_CONFIG_DIR", "./data/gateway/config"),
+		businessPath: settings.Env("BUSINESS_DATA_PATH", "./data/gateway/business"),
+		logDir:       settings.Env("GATEWAY_LOG_DIR", "./data/gateway/logs"),
+	}
 	if c.id == "" || c.token == "" || c.platform == "" {
 		return c, fmt.Errorf("需要 GATEWAY_ID、GATEWAY_TOKEN 和 APP_GRPC_ADDR")
 	}

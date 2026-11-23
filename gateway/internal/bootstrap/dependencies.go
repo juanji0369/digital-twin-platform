@@ -1,0 +1,39 @@
+package bootstrap
+
+import (
+	"context"
+	"path/filepath"
+	"time"
+
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+)
+
+func newGateway(ctx context.Context, c config, tasks *scheduler.Scheduler) *runtime.Gateway {
+	tcp := drivers.NewTCP()
+	return runtime.New(ctx, runtime.Options{
+		ID:                    c.id,
+		ConfigDir:             c.configDir,
+		Timeout:               c.timeout,
+		Retry:                 c.retry,
+		DebounceDelay:         c.debounce,
+		StateCapacity:         int(c.stateQueue),
+		SampleCapacity:        int(c.latest),
+		HistoryCapacity:       int(c.historyQueue),
+		StatusHistoryCapacity: int(c.statusQueue),
+	}, tasks, map[string]drivers.Constructor{
+		"TCP":        tcp.Open,
+		"MODBUS_TCP": drivers.Modbus,
+		"MQTT":       drivers.MQTT,
+		"OPC_UA":     drivers.OPCUA,
+	})
+}
+
+func (c config) openHistory() (*records.Store, error) {
+	return records.Open(filepath.Join(c.businessPath, "gateway.duckdb"), map[records.Table]records.Policy{
+		records.History:       {Retention: time.Duration(c.historyDays) * 24 * time.Hour, Limit: c.historyLimit},
+		records.StatusHistory: {Retention: time.Duration(c.stateDays) * 24 * time.Hour, Limit: c.stateLimit},
+	})
+}
