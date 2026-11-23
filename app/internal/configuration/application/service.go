@@ -18,7 +18,7 @@ type Runtime interface {
 	ApplyConfiguration(string, domain.View, bool)
 }
 
-type RecordOperation func(ctx context.Context, id, operation, actor string, version uint64, changes any)
+type RecordOperation func(kind, gateway string, details any)
 
 type Service struct {
 	repo    domain.Repository
@@ -61,7 +61,7 @@ func (s *Service) DiscardDraft(ctx context.Context, id string) (DraftView, error
 	return DraftView{view, false}, err
 }
 
-func (s *Service) Publish(ctx context.Context, id, actor string) (uint64, error) {
+func (s *Service) Publish(ctx context.Context, id string) (uint64, error) {
 	s.writes.Lock()
 	view, changed, newVersion, err := s.repo.Publish(ctx, id)
 	if err == nil && changed {
@@ -69,7 +69,7 @@ func (s *Service) Publish(ctx context.Context, id, actor string) (uint64, error)
 	}
 	s.writes.Unlock()
 	if err == nil && changed {
-		s.audit(ctx, id, "config.published", actor, view.Version, view.Changes)
+		s.audit("config.publish", id, map[string]any{"version": view.Version, "changedPaths": view.Changes})
 	}
 	return view.Version, err
 }

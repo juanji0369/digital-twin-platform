@@ -258,7 +258,7 @@ func (a *API) discardDraft(w http.ResponseWriter, r *http.Request, s *session, i
 }
 
 func (a *API) publish(w http.ResponseWriter, r *http.Request, s *session, id string) {
-	v, err := a.config.Publish(r.Context(), id, s.username)
+	v, err := a.config.Publish(r.Context(), id)
 	result(w, map[string]uint64{"version": v}, err)
 }
 

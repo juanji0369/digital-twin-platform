@@ -331,10 +331,19 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 	if err = writeChange(ctx, tx, id, c.ReportInterval, old, previous, change); err != nil {
 		return old, false, false, err
 	}
+	// 读回事务内实际发布值，避免默认值和省略写法造成伪变更。
+	published, _, err := current(ctx, tx, id)
+	if err != nil {
+		return old, false, false, err
+	}
+	published.Changes, err = domain.ChangedPaths(old.Config, published.Config)
+	if err != nil {
+		return old, false, false, err
+	}
 	if err = tx.Commit(); err != nil {
 		return old, false, false, err
 	}
-	return domain.View{Version: change.Version, Config: c, Changes: change.Items}, true, change.Version != old.Version, nil
+	return published, true, published.Version != old.Version, nil
 }
 
 func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, old domain.View, previous domain.Index, change domain.Change) error {

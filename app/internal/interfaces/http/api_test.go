@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"golang.org/x/crypto/bcrypt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,7 +152,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	receiver := monitoring.NewReceiver(auditing, time.Second)
 	sessions := connectivity.New(time.Second)
 	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver, auditing.Local, time.Second)
-	configService := application.New(repo, sessions, auditing.Operation)
+	configService := application.New(repo, sessions, auditing.Publish)
 	mux := http.NewServeMux()
 	New(configService, sessions, auditing, testAccounts(t)).Register(mux)
 	request := func(method, path, body string, cookie *http.Cookie, want int, data any, headers ...http.Header) *httptest.ResponseRecorder {
@@ -360,32 +360,31 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatalf("expected fresh configuration after registration: %+v, %v", v, err)
 	}
 	readDraft("GET", "", 0, false)
-	var operations records.Page[records.Event]
-	eventPath := fmt.Sprintf("/gateway/g1/events?from=1&to=%d&pageSize=100&type=app.operation", time.Now().Add(time.Minute).UnixMilli())
-	request("GET", eventPath, "", operator, 200, &operations)
-	seen := make(map[string]bool)
-	for _, event := range operations.Data {
-		var details struct {
-			Operation string
-			Username  string
-		}
-		if err := json.Unmarshal(event.Details, &details); err != nil || details.Username != "operator" || strings.Contains(string(event.Details), reissued["token"]) {
-			t.Fatalf("invalid audit details for %q", event.ID)
-		}
-		seen[details.Operation] = true
-	}
-	for _, operation := range []string{"gateway.created", "gateway.token.rotated", "gateway.deleted", "config.published"} {
-		if !seen[operation] {
-			t.Errorf("audit entry missing for %s", operation)
-		}
-	}
-	if seen["config.draft.saved"] || seen["config.draft.discarded"] {
-		t.Fatal("草稿操作不应额外生成管理操作事件")
-	}
 	auditing.Close()
 	trace, err := events.Events(t.Context(), records.Filter{From: 1, To: uint64(time.Now().Add(time.Minute).UnixMilli()), Gateway: "g1", Size: 1000})
 	if err != nil {
 		t.Fatal(err)
+	}
+	types := map[string]bool{}
+	for _, e := range trace.Data {
+		types[e.Type] = true
+		if strings.Contains(string(e.Details), reissued["token"]) {
+			t.Fatal("unexpected token in audit")
+		}
+		if e.Type == "config.publish" {
+			var details struct{ ChangedPaths []string }
+			if err := json.Unmarshal(e.Details, &details); err != nil || !slices.Contains(details.ChangedPaths, "name") {
+				t.Fatalf("publish details: %s", e.Details)
+			}
+		}
+	}
+	for _, kind := range []string{"gateway.create", "gateway.rotateToken", "gateway.delete", "config.publish"} {
+		if !types[kind] {
+			t.Fatalf("missing %s", kind)
+		}
+	}
+	if types["app.operation"] || types["config.draft.saved"] || types["config.draft.discarded"] {
+		t.Fatal("冗余的管理审计事件")
 	}
 	drafts := map[string]string{}
 	responses := map[string]int{}

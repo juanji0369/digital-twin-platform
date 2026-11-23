@@ -34,7 +34,7 @@ func validName(name string) bool {
 	return name != "" && utf8.RuneCountInString(name) <= 100
 }
 
-func (s *Service) CreateGateway(ctx context.Context, id, name, actor string) (Gateway, string, error) {
+func (s *Service) CreateGateway(ctx context.Context, id, name string) (Gateway, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = id
@@ -52,7 +52,7 @@ func (s *Service) CreateGateway(ctx context.Context, id, name, actor string) (Ga
 	if err != nil {
 		return Gateway{}, "", err
 	}
-	s.audit(ctx, id, "gateway.created", actor, view.Version, nil)
+	s.audit("gateway.create", id, map[string]string{"name": name})
 	return Gateway{ID: id, Name: name}, token, nil
 }
 
@@ -71,7 +71,7 @@ func (s *Service) checkInstance(id, expected string) error {
 	return nil
 }
 
-func (s *Service) RotateGateway(ctx context.Context, id, actor, expected string) (string, error) {
+func (s *Service) RotateGateway(ctx context.Context, id, expected string) (string, error) {
 	token, digest := gatewayToken()
 	s.writes.Lock()
 	if err := s.checkInstance(id, expected); err != nil {
@@ -79,7 +79,6 @@ func (s *Service) RotateGateway(ctx context.Context, id, actor, expected string)
 		return "", err
 	}
 	err := s.repo.UpdateRegistration(ctx, id, "", &digest)
-	version := s.runtime.Version(id)
 	if err == nil {
 		s.runtime.Rotate(id, digest)
 	}
@@ -87,24 +86,23 @@ func (s *Service) RotateGateway(ctx context.Context, id, actor, expected string)
 	if err != nil {
 		return "", err
 	}
-	s.audit(ctx, id, "gateway.token.rotated", actor, version, nil)
+	s.audit("gateway.rotateToken", id, struct{}{})
 	return token, nil
 }
 
-func (s *Service) DeleteGateway(ctx context.Context, id, actor, expected string) error {
+func (s *Service) DeleteGateway(ctx context.Context, id, expected string) error {
 	s.writes.Lock()
 	if err := s.checkInstance(id, expected); err != nil {
 		s.writes.Unlock()
 		return err
 	}
-	version := s.runtime.Version(id)
 	err := s.repo.DeleteRegistration(ctx, id)
 	if err == nil {
 		s.runtime.Remove(id)
 	}
 	s.writes.Unlock()
 	if err == nil {
-		s.audit(ctx, id, "gateway.deleted", actor, version, nil)
+		s.audit("gateway.delete", id, struct{}{})
 	}
 	return err
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -15,7 +14,7 @@ import (
 type View struct {
 	Version uint64              `json:"version"`
 	Config  model.Configuration `json:"config"`
-	Changes []ItemChange        `json:"-"`
+	Changes []string            `json:"-"`
 }
 
 type DeviceEntry struct {
@@ -201,18 +200,10 @@ func mqttEndpoint(broker string) string {
 	}
 }
 
-type ItemChange struct {
-	Kind     string `json:"kind"`
-	Action   string `json:"action"`
-	ID       string `json:"id"`
-	DeviceID string `json:"deviceId,omitempty"`
-}
-
 type Change struct {
 	Index   Index
 	Version uint64
 	Changed bool
-	Items   []ItemChange
 }
 
 // Compare 分别跟踪展示变化和采集影响。只有后者需要推进网关版本。
@@ -225,7 +216,6 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 	for id, c := range result.Index.Communications {
 		before, ok := previous.Communications[id]
 		if !ok || !model.SameConnection(c.Config, before.Config) {
-			result.Items = append(result.Items, item("communication", ok, id, c.DeviceID))
 			changedComm[id] = true
 			affected[c.DeviceID] = true
 			collecting = true
@@ -233,7 +223,6 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 	}
 	for id, c := range previous.Communications {
 		if _, ok := result.Index.Communications[id]; !ok {
-			result.Items = append(result.Items, ItemChange{"communication", "deleted", id, c.DeviceID})
 			affected[c.DeviceID] = true
 			collecting = true
 		}
@@ -246,9 +235,6 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 			p.Version = candidate
 			affected[key.Device] = true
 			collecting = true
-			result.Items = append(result.Items, item("property", ok, key.Property, key.Device))
-		} else if fieldsChanged {
-			result.Items = append(result.Items, item("property", true, key.Property, key.Device))
 		}
 		if fieldsChanged {
 			result.Changed = true
@@ -257,7 +243,6 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 	}
 	for key := range previous.Properties {
 		if _, ok := result.Index.Properties[key]; !ok {
-			result.Items = append(result.Items, ItemChange{"property", "deleted", key.Property, key.Device})
 			affected[key.Device] = true
 			collecting = true
 		}
@@ -269,9 +254,6 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 			d.Version = candidate
 			collecting = true
 		}
-		if !ok || before.Device.Remark != d.Device.Remark {
-			result.Items = append(result.Items, item("device", ok, id, ""))
-		}
 		if before.Device.Remark != d.Device.Remark {
 			result.Changed = true
 		}
@@ -279,34 +261,12 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 	}
 	for id := range previous.Devices {
 		if _, ok := result.Index.Devices[id]; !ok {
-			result.Items = append(result.Items, ItemChange{"device", "deleted", id, ""})
 			collecting = true
 		}
 	}
-	if old.Config.ReportInterval != next.ReportInterval {
-		result.Items = append(result.Items, item("reportInterval", true, next.GatewayID, ""))
-	}
-	sort.Slice(result.Items, func(i, j int) bool {
-		a, b := result.Items[i], result.Items[j]
-		if a.Kind != b.Kind {
-			return a.Kind < b.Kind
-		}
-		if a.DeviceID != b.DeviceID {
-			return a.DeviceID < b.DeviceID
-		}
-		return a.ID < b.ID
-	})
 	if collecting {
 		result.Changed = true
 		result.Version = candidate
 	}
 	return result
-}
-
-func item(kind string, existed bool, id, device string) ItemChange {
-	action := "created"
-	if existed {
-		action = "updated"
-	}
-	return ItemChange{Kind: kind, Action: action, ID: id, DeviceID: device}
 }

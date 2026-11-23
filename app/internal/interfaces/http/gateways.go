@@ -31,17 +31,17 @@ func (a *API) createGateway(w http.ResponseWriter, r *http.Request, s *session) 
 		respond(w, 400, "网关参数非法")
 		return
 	}
-	item, token, err := a.config.CreateGateway(r.Context(), input.ID, input.Name, s.username)
+	item, token, err := a.config.CreateGateway(r.Context(), input.ID, input.Name)
 	result(w, map[string]string{"gatewayId": item.ID, "name": item.Name, "token": token}, err)
 }
 
 func (a *API) rotateGateway(w http.ResponseWriter, r *http.Request, s *session) {
 	id := r.PathValue("gatewayId")
-	token, err := a.config.RotateGateway(r.Context(), id, s.username, r.Header.Get(gatewayInstanceHeader))
+	token, err := a.config.RotateGateway(r.Context(), id, r.Header.Get(gatewayInstanceHeader))
 	result(w, map[string]string{"gatewayId": id, "token": token}, err)
 }
 
 func (a *API) deleteGateway(w http.ResponseWriter, r *http.Request, s *session) {
-	err := a.config.DeleteGateway(r.Context(), r.PathValue("gatewayId"), s.username, r.Header.Get(gatewayInstanceHeader))
+	err := a.config.DeleteGateway(r.Context(), r.PathValue("gatewayId"), r.Header.Get(gatewayInstanceHeader))
 	result(w, struct{}{}, err)
 }

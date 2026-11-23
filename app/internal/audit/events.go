@@ -105,16 +105,3 @@ func (s *Service) Close() {
 func (s *Service) Events(ctx context.Context, filter records.Filter) (records.Page[records.Event], error) {
 	return s.store.Events(ctx, filter)
 }
-
-func (s *Service) Operation(ctx context.Context, id, operation, actor string, version uint64, changes any) {
-	// 写入已提交操作的审计，即使浏览器已断开，也给它独立的超时。
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
-	details := map[string]any{"operation": operation, "username": actor, "version": version}
-	if changes != nil {
-		details["changes"] = changes
-	}
-	if err := s.Local(ctx, "app.operation", id, details); err != nil {
-		slog.Error("操作事件写入失败", "gateway", id, "operation", operation, "error", err)
-	}
-}
