@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/history"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 )
@@ -14,10 +16,11 @@ import (
 func TestStatusHistoryKeepsChangesWithinThrottleAndRetriesFailedBatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	ok := model.State{Status: "OK", Timestamp: 1}
+
 	g := &Gateway{id: "g", version: 4, scheduler: scheduler.New(ctx, 1), debounceDelay: time.Hour, stateCapacity: 2,
-		storage: model.Storage{Config: ok, Collection: ok, Log: ok}, configFaults: map[string]string{}, collectionFaults: map[string]string{},
-		statusQueue: make([]records.StatusRecord, 0, 8)}
+		status:  status.NewTracker(),
+		history: history.NewBuffer(0, 8)}
+	g.status.SetStorage(false, "open", "")
 	path := filepath.Join(t.TempDir(), "gateway.duckdb")
 	open := func() *records.Store {
 		t.Helper()
@@ -30,33 +33,31 @@ func TestStatusHistoryKeepsChangesWithinThrottleAndRetriesFailedBatch(t *testing
 	store := open()
 	g.business.Store(store)
 	g.mu.Lock()
-	g.deviceTotal = 1
+	g.status.SetTotals(1, 0, 0)
 	g.changedLocked()
-	g.deviceTotal = 2
+	g.status.SetTotals(2, 0, 0)
 	g.changedLocked()
 	g.mu.Unlock()
-	if len(g.statusQueue) != 2 || len(g.pending) != 0 {
+	if len(g.pending) != 0 {
 		t.Fatal("状态变化须在上报节流前分别入队")
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	g.writeBatch(ctx)
-	if len(g.statusQueue) != 2 || g.storage.Collection.Status != "COLLECTION_DB_WRITE_ERROR" {
+	if g.Snapshot().Status.Storage.Collection.Status != "COLLECTION_DB_WRITE_ERROR" {
 		t.Fatal("写入失败应保留原队首并更新存储状态")
 	}
 	g.mu.Lock()
-	g.deviceTotal = 3
+	g.status.SetTotals(3, 0, 0)
 	g.changedLocked()
 	g.mu.Unlock()
-	if len(g.statusQueue) != 2 {
-		t.Fatal("历史库故障期间不能接收新记录")
-	}
+	// 恢复后从数据库核对成功提交的两次变化，故障期间的第三次变化应被跳过。
 	store = open()
 	defer store.Close()
 	g.business.Store(store)
 	g.writeBatch(ctx)
-	if g.storage.Collection.Status != "OK" {
+	if g.Snapshot().Status.Storage.Collection.Status != "OK" {
 		t.Fatal("重试成功后应恢复历史库状态")
 	}
 	result, err := store.StatusHistory(ctx, records.Filter{To: model.Now() + 1, Size: 10})

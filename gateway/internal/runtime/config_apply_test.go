@@ -9,8 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/history"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 )
@@ -27,29 +31,29 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	if err := os.WriteFile(dir, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	g := &Gateway{configDir: dir, deviceCtx: ctx, life: ctx, scheduler: scheduler.New(ctx, 1), retry: 10 * time.Millisecond, debounceDelay: time.Hour, configFaults: map[string]string{}, drivers: map[string]drivers.Constructor{
+	g := &Gateway{configDir: dir, deviceCtx: ctx, scheduler: scheduler.New(ctx, 1), retry: 10 * time.Millisecond, debounceDelay: time.Hour, status: status.NewTracker(), drivers: map[string]drivers.Constructor{
 		"MODBUS_TCP": func(context.Context, model.ConnectionOptions, drivers.Callbacks) (drivers.Driver, error) {
 			return constantDriver{}, nil
 		}},
-		connections: map[string]*connection{}, active: map[string]*connection{}, issues: map[string]model.Issue{}, latest: map[model.Key]model.Sample{}, latestCapacity: 10}
+		connections: map[string]*connection{}, active: map[string]*connection{}, samples: collection.NewBuffer(10)}
 	defer func() { cancel(); g.scheduler.Wait() }()
 	interval := uint32(5)
 	store := false
-	c := emptyConfig("g")
+	c := configuration.Empty("g")
 	c.Devices = []model.Device{{ID: "d", GatewayID: "g", Communication: []model.Communication{{ID: "MODBUS_TCP:localhost:502", Protocol: "MODBUS_TCP", Config: json.RawMessage(`{"host":"localhost","port":502,"timeout":1000}`), Properties: []model.Property{{ID: "p", SamplingInterval: &interval, StoreHistory: &store, Config: json.RawMessage(`{"slaveId":1,"functionCode":3,"address":0,"dataType":"int16","byteOrder":"AB"}`)}}}}}}
-	plans, err := prepare(c)
+	plans, err := configuration.Prepare(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 	g.apply(c, 2, plans)
 	g.persistCurrent()
-	if s := g.snapshot(); s.Version != 2 || s.Status.Storage.Config.Status != "FILE_WRITE_ERROR" {
+	if s := g.Snapshot(); s.Version != 2 || s.Status.Storage.Config.Status != "FILE_WRITE_ERROR" {
 		t.Fatalf("unexpected state after failed save: %+v", s)
 	}
 	until := time.Now().Add(2 * time.Second)
 	for {
 		g.mu.Lock()
-		sample := g.latest[model.Key{Device: "d", Property: "p"}]
+		sample := g.samples.Take()[model.Key{Device: "d", Property: "p"}]
 		g.mu.Unlock()
 		if sample.Value != nil && *sample.Value == 17 {
 			break
@@ -62,17 +66,17 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	if err = os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	for g.snapshot().Status.Storage.Config.Status != "OK" {
+	for g.Snapshot().Status.Storage.Config.Status != "OK" {
 		if time.Now().After(until) {
 			t.Fatal("save retry did not recover")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	loaded, v, err := loadConfig(dir, "g")
+	loaded, v, err := configuration.Load(dir, "g")
 	if err != nil || v != 2 || len(loaded.Devices) != 1 {
 		t.Fatalf("reload %v: version %d, %v", loaded, v, err)
 	}
-	if err = saveConfig(dir, loaded, 3); err != nil {
+	if err = configuration.Save(dir, loaded, 3); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = os.Stat(filepath.Join(dir, "config.2.json")); !errors.Is(err, os.ErrNotExist) {
@@ -81,17 +85,26 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 }
 
 func TestLatePollAfterConfigurationChange(t *testing.T) {
-	g := &Gateway{version: 2, latest: map[model.Key]model.Sample{}, latestCapacity: 1,
-		historyQueue: make([]records.HistoryRecord, 0, 4), storage: model.Storage{Collection: model.State{Status: "OK"}}}
+	g := &Gateway{version: 2, samples: collection.NewBuffer(1),
+		history: history.NewBuffer(4, 0), status: status.NewTracker()}
+	g.status.SetStorage(false, "open", "")
 	p := drivers.Point{Version: 1, Device: "d", Property: model.Property{ID: "p"}}
 	old := p.Result(12, 1, "")
 	p.Version = 2
 	current := p.Result(11, 2, "")
 	g.accept(t.Context(), []drivers.Result{current, old})
-	if sample := g.latest[current.Sample.Key()]; sample.Value == nil || *sample.Value != 2 {
+	if sample := g.samples.Take()[current.Sample.Key()]; sample.Value == nil || *sample.Value != 2 {
 		t.Fatalf("late old-version result replaced the current sample: %+v", sample)
 	}
-	if len(g.historyQueue) != 2 || g.historyQueue[1].Sample.Timestamp != 12 {
-		t.Fatalf("old-version result missing from history: %+v", g.historyQueue)
+	store, err := records.Open(filepath.Join(t.TempDir(), "history.duckdb"), map[records.Table]records.Policy{records.History: {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	g.business.Store(store)
+	g.writeBatch(t.Context())
+	page, err := store.History(t.Context(), records.Filter{Device: "d", From: 11, To: 13, Size: 10})
+	if err != nil || len(page.Data) != 2 || page.Data[0].Sample.Timestamp != 11 || page.Data[1].Sample.Timestamp != 12 {
+		t.Fatalf("late poll history: %+v, %v", page, err)
 	}
 }
