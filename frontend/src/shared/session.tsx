@@ -9,7 +9,7 @@ const SessionContext = createContext<Session | null>(null)
 
 export async function readSession() {
   try {
-    return await api<Session>('/session')
+    return await api<Session>('/management/session')
   } catch (error) {
     if (error instanceof ApiError && error.code === 401) return null
     throw error

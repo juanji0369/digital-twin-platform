@@ -1,4 +1,4 @@
-import type { Configuration, Fields, Point, Protocol } from '@/monitoring/api'
+import type { Channel, Configuration, Fields, Point, Protocol } from '@/monitoring/api'
 
 export type Field = {
   key: string
@@ -200,6 +200,19 @@ export const points: Record<Protocol, Field[]> = {
     ...rangeFields,
   ],
 }
+const endpointFields: Record<Protocol, string[]> = {
+  TCP: ['listenHost', 'listenPort'],
+  MODBUS_TCP: ['host', 'port'],
+  MQTT: ['broker', 'clientId'],
+  OPC_UA: ['endpoint'],
+}
+
+export function communicationId(channel: Channel) {
+  const parts = endpointFields[channel.protocol].map((key) => channel.config[key])
+  if (parts.some((value) => !value)) return channel.id
+  return [channel.protocol, ...parts].join(':')
+}
+
 export function defaultConnection(protocol: Protocol): Fields {
   switch (protocol) {
     case 'TCP':

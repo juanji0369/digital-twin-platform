@@ -14,7 +14,7 @@ export function Navigation() {
         !window.confirm('退出会丢弃未保存的修改，确认退出？')
       )
         return
-      await api('/session/logout', { method: 'POST' })
+      await api('/management/logout', { method: 'POST' })
       await router.navigate({
         to: '/login',
         replace: true,

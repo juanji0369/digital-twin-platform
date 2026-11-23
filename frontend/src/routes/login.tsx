@@ -30,7 +30,7 @@ function Login() {
     onSubmit: async ({ value }) => {
       setError('')
       try {
-        await api('/session/login', {
+        await api('/management/login', {
           method: 'POST',
           body: JSON.stringify(value),
         })

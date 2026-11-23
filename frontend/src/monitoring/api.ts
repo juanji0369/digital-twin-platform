@@ -73,23 +73,19 @@ export interface Status {
   runtime: Runtime | null
   deviceTotal: number
 }
-export interface HistoryRecord {
-  recordId: string
-  sample: Sample
-  storedAt: number
-}
+export type HistoryRecord = Sample
+
 export interface StatusRecord {
-  eventId: string
   gatewayId: string
-  occurredAt: number
+  timestamp: number
   version: number
-  connectionIssues: Issue[]
-  storageIssues: Record<string, State>
-  requestId: string
-  completedAt: number
-  success: boolean
-  failureReason: string
-  storedAt: number
+  status: {
+    deviceTotal: number
+    connectionTotal: number
+    propertyTotal: number
+    connectionIssues: Omit<Issue, 'timestamp'>[]
+    storage: Record<string, string>
+  }
 }
 export interface EventRecord {
   eventId: string
@@ -102,8 +98,10 @@ export interface EventRecord {
   details: Fields
 }
 export interface Page<T> {
-  data: T[]
-  nextCursor: string
+  list: T[]
+  page: number
+  pageSize: number
+  total: number
 }
 
 export class ApiError extends Error {
@@ -127,8 +125,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok || envelope?.code !== 200) {
     if (
       response.status === 401 &&
-      path !== '/session/login' &&
-      path !== '/session'
+      path !== '/management/login' &&
+      path !== '/management/session'
     ) {
       window.dispatchEvent(new Event('monitoring:expired'))
     }

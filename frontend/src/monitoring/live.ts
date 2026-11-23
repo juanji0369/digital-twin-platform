@@ -323,7 +323,7 @@ class Transport {
     this.checking = true
     const generation = this.generation
     try {
-      await api('/session')
+      await api('/management/session')
     } catch (error) {
       if (
         generation === this.generation &&

@@ -4,7 +4,7 @@ import { protocolName } from '@/monitoring/api'
 import type { Configuration, Channel, Device, Point, Protocol } from '@/monitoring/api'
 import { Icon } from '@/monitoring/icons'
 import { PointEditor, ProtocolFields } from './fields'
-import { connections, defaultConnection, defaultPoint } from './protocol'
+import { communicationId, connections, defaultConnection, defaultPoint } from './protocol'
 import { ConfigurationTree } from './tree'
 import type { Selection } from './tree'
 
@@ -172,7 +172,7 @@ export function ConfigurationStructure({
             <header>
               <div>
                 <h2>{p ? '采集功能' : c ? '通信配置' : '设备'}</h2>
-                <p className="mono muted">{p?.id ?? c?.id ?? d.id ?? '—'}</p>
+                <p className="mono muted">{p?.id ?? (c ? communicationId(c) : d.id)}</p>
               </div>
               <button className="danger" onClick={remove}>
                 删除{p ? '功能' : c ? '通信配置' : '设备'}

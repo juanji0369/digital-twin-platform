@@ -111,7 +111,8 @@ function Query({
   active: boolean
 }) {
   const [items, setItems] = useState<Entry[]>([])
-  const [cursor, setCursor] = useState('')
+  const [pageNumber, setPageNumber] = useState(1)
+  const [total, setTotal] = useState(0)
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -130,7 +131,7 @@ function Query({
   })
   const form = useForm({
     defaultValues: initialFilters,
-    onSubmit: async ({ value }) => run(false, value),
+    onSubmit: async ({ value }) => run(1, value),
   })
   const selectedDevice = useStore(form.store, (state) => state.values.device)
   const devices = config?.devices ?? []
@@ -139,13 +140,13 @@ function Query({
       .find((item) => item.id === selectedDevice)
       ?.communication.flatMap((channel) => channel.properties) ?? []
   const run = async (
-    continuation: boolean,
+    targetPage: number,
     { from, to, device, point, type } = form.state.values,
   ) => {
     const min = new Date(from).getTime()
     const max = new Date(to).getTime()
     if (
-      !continuation &&
+      targetPage === 1 &&
       (!Number.isFinite(min) ||
         !Number.isFinite(max) ||
         min >= max ||
@@ -154,15 +155,16 @@ function Query({
       setError('请选择有效时间范围，采集历史还需要设备 ID。')
       return
     }
-    const params = continuation
-      ? new URLSearchParams(query)
-      : new URLSearchParams({
-          from: String(min),
-          to: String(max),
-          pageSize: '100',
-        })
-    if (continuation) params.set('cursor', cursor)
-    else {
+    const params =
+      targetPage !== 1
+        ? new URLSearchParams(query)
+        : new URLSearchParams({
+            from: String(min),
+            to: String(max),
+            pageSize: '100',
+          })
+    params.set('page', String(targetPage))
+    if (targetPage === 1) {
       if (kind !== 'status-history' && device.trim())
         params.set('deviceId', device.trim())
       for (const id of point
@@ -188,11 +190,10 @@ function Query({
         { signal: request.signal },
       )
       if (request.signal.aborted) return
-      if (!continuation) setQuery(params.toString())
-      setItems((previous) =>
-        continuation ? [...previous, ...page.data] : page.data,
-      )
-      setCursor(page.nextCursor)
+      if (targetPage === 1) setQuery(params.toString())
+      setItems(page.list)
+      setPageNumber(page.page)
+      setTotal(page.total)
       setRan(true)
     } catch (e) {
       if (!request.signal.aborted) setError(messageFor(e))
@@ -353,14 +354,24 @@ function Query({
             )}
           </div>
         )}
-        {cursor && (
+        {total > 100 && (
           <div className="more">
             <button
               className="secondary"
-              onClick={() => void run(true)}
-              disabled={busy}
+              disabled={busy || pageNumber === 1}
+              onClick={() => void run(pageNumber - 1)}
             >
-              加载下一页
+              上一页
+            </button>
+            <span>
+              {pageNumber} / {Math.ceil(total / 100)}
+            </span>
+            <button
+              className="secondary"
+              disabled={busy || pageNumber * 100 >= total}
+              onClick={() => void run(pageNumber + 1)}
+            >
+              下一页
             </button>
           </div>
         )}

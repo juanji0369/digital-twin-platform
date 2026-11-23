@@ -5,11 +5,12 @@ import { TrendChart } from '@/monitoring/chart'
 const storageNames: Record<string, string> = {
   configDatabase: '配置库',
   collectionDatabase: '业务库',
+  logFile: '日志文件',
 }
 export function HistoryTrends({ items }: { items: HistoryRecord[] }) {
   const groups = new Map<string, HistoryRecord[]>()
   for (const item of items) {
-    const id = item.sample.propertyId
+    const id = item.propertyId
     const group = groups.get(id) ?? []
     group.push(item)
     groups.set(id, group)
@@ -24,7 +25,7 @@ export function HistoryTrends({ items }: { items: HistoryRecord[] }) {
           <summary>
             {id} · {rows.length} 条
           </summary>
-          <TrendChart samples={rows.map((r) => r.sample)} />
+          <TrendChart samples={rows} />
         </details>
       ))}
     </section>
@@ -39,12 +40,11 @@ export function HistoryRows({ items }: { items: HistoryRecord[] }) {
           <th>设备</th>
           <th>功能</th>
           <th>读数</th>
-          <th>入库时间</th>
         </tr>
       </thead>
       <tbody>
-        {items.map(({ recordId, sample: s, storedAt }) => (
-          <tr key={recordId}>
+        {items.map((s) => (
+          <tr key={JSON.stringify([s.deviceId, s.propertyId, s.timestamp])}>
             <td>{dateTime(s.timestamp)}</td>
             <td>{s.deviceId}</td>
             <td>{s.propertyId}</td>
@@ -57,7 +57,6 @@ export function HistoryRows({ items }: { items: HistoryRecord[] }) {
                 <span className="mono">{s.value}</span>
               )}
             </td>
-            <td>{dateTime(storedAt)}</td>
           </tr>
         ))}
       </tbody>
@@ -71,40 +70,35 @@ export function StatusRows({ items }: { items: StatusRecord[] }) {
         <tr>
           <th>快照生成时间</th>
           <th>版本</th>
-          <th>异常内容</th>
-          <th>上报结果</th>
-          <th>完成时间</th>
+          <th>设备 / 连接 / 功能</th>
+          <th>连接问题</th>
+          <th>存储状态</th>
         </tr>
       </thead>
       <tbody>
-        {items.map((r) => (
-          <tr key={r.eventId}>
-            <td>{dateTime(r.occurredAt)}</td>
+        {items.map((r, index) => (
+          <tr key={r.timestamp + '-' + index}>
+            <td>{dateTime(r.timestamp)}</td>
             <td>{r.version}</td>
             <td>
-              {r.connectionIssues.map((i) => (
-                <div key={i.communicationId} title={dateTime(i.timestamp)}>
+              {r.status.deviceTotal} / {r.status.connectionTotal} /{' '}
+              {r.status.propertyTotal}
+            </td>
+            <td>
+              {r.status.connectionIssues.map((i) => (
+                <div key={i.communicationId}>
                   {i.communicationId} · {stateName[i.status] ?? i.status}
                 </div>
               ))}
-              {Object.entries(r.storageIssues).map(([key, s]) => (
-                <div key={key} title={dateTime(s.timestamp)}>
-                  {storageNames[key] ?? key} · {stateName[s.status] ?? s.status}
-                </div>
-              ))}
-              {!r.connectionIssues.length &&
-                !Object.keys(r.storageIssues).length &&
-                '正常'}
+              {!r.status.connectionIssues.length && '无'}
             </td>
             <td>
-              <span className={'signal ' + (r.success ? 'good' : 'fault')}>
-                {r.success ? '已确认' : '未确认'}
-              </span>
-              {r.failureReason && (
-                <small className="cell-help">{r.failureReason}</small>
-              )}
+              {Object.entries(r.status.storage).map(([key, value]) => (
+                <div key={key}>
+                  {storageNames[key] ?? key} · {stateName[value] ?? value}
+                </div>
+              ))}
             </td>
-            <td>{dateTime(r.completedAt)}</td>
           </tr>
         ))}
       </tbody>

@@ -6,6 +6,8 @@ import {
 import { api, pathFor } from '@/monitoring/api'
 import type { Configuration, DraftView } from '@/monitoring/api'
 
+import { communicationId } from './protocol'
+
 type DraftCommand =
   | { type: 'save'; config: Configuration; revision: string }
   | { type: 'publish' | 'discard'; revision: string }
@@ -50,7 +52,16 @@ export function useSaveDraft(gateway: string) {
       if (command.type === 'save') {
         const draft = await api<DraftView>(path + '/draft', {
           method: 'PUT',
-          body: JSON.stringify(command.config),
+          body: JSON.stringify({
+            ...command.config,
+            devices: command.config.devices.map((device) => ({
+              ...device,
+              communication: device.communication.map((channel) => ({
+                ...channel,
+                id: communicationId(channel),
+              })),
+            })),
+          }),
           headers,
         })
         client.setQueryData(queryKey, draft)

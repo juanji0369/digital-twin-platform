@@ -13,7 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthenticatedManagementRouteRouteImport } from './routes/_authenticated/management/route'
-import { Route as AuthenticatedDashboardIndexRouteImport } from './routes/_authenticated/dashboard/index'
+import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
 import { Route as AuthenticatedManagementIndexRouteImport } from './routes/_authenticated/management/index'
 import { Route as AuthenticatedManagementGatewaysIndexRouteImport } from './routes/_authenticated/management/gateways/index'
 import { Route as AuthenticatedManagementGatewaysGatewayIdRouteRouteImport } from './routes/_authenticated/management/gateways/$gatewayId/route'
@@ -41,12 +41,11 @@ const AuthenticatedManagementRouteRoute =
     path: '/management',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedDashboardIndexRoute =
-  AuthenticatedDashboardIndexRouteImport.update({
-    id: '/dashboard/',
-    path: '/dashboard/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
+const DashboardIndexRoute = DashboardIndexRouteImport.update({
+  id: '/dashboard/',
+  path: '/dashboard/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedManagementIndexRoute =
   AuthenticatedManagementIndexRouteImport.update({
     id: '/',
@@ -88,7 +87,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/management': typeof AuthenticatedManagementRouteRouteWithChildren
-  '/dashboard/': typeof AuthenticatedDashboardIndexRoute
+  '/dashboard/': typeof DashboardIndexRoute
   '/management/': typeof AuthenticatedManagementIndexRoute
   '/management/gateways/$gatewayId': typeof AuthenticatedManagementGatewaysGatewayIdRouteRouteWithChildren
   '/management/gateways/': typeof AuthenticatedManagementGatewaysIndexRoute
@@ -99,7 +98,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
-  '/dashboard': typeof AuthenticatedDashboardIndexRoute
+  '/dashboard': typeof DashboardIndexRoute
   '/management': typeof AuthenticatedManagementIndexRoute
   '/management/gateways': typeof AuthenticatedManagementGatewaysIndexRoute
   '/management/gateways/$gatewayId/config': typeof AuthenticatedManagementGatewaysGatewayIdConfigRoute
@@ -112,7 +111,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/login': typeof LoginRoute
   '/_authenticated/management': typeof AuthenticatedManagementRouteRouteWithChildren
-  '/_authenticated/dashboard/': typeof AuthenticatedDashboardIndexRoute
+  '/dashboard/': typeof DashboardIndexRoute
   '/_authenticated/management/': typeof AuthenticatedManagementIndexRoute
   '/_authenticated/management/gateways/$gatewayId': typeof AuthenticatedManagementGatewaysGatewayIdRouteRouteWithChildren
   '/_authenticated/management/gateways/': typeof AuthenticatedManagementGatewaysIndexRoute
@@ -149,7 +148,7 @@ export interface FileRouteTypes {
     | '/_authenticated'
     | '/login'
     | '/_authenticated/management'
-    | '/_authenticated/dashboard/'
+    | '/dashboard/'
     | '/_authenticated/management/'
     | '/_authenticated/management/gateways/$gatewayId'
     | '/_authenticated/management/gateways/'
@@ -162,6 +161,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   LoginRoute: typeof LoginRoute
+  DashboardIndexRoute: typeof DashboardIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -194,12 +194,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedManagementRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/dashboard/': {
-      id: '/_authenticated/dashboard/'
+    '/dashboard/': {
+      id: '/dashboard/'
       path: '/dashboard'
       fullPath: '/dashboard/'
-      preLoaderRoute: typeof AuthenticatedDashboardIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
+      preLoaderRoute: typeof DashboardIndexRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_authenticated/management/': {
       id: '/_authenticated/management/'
@@ -289,13 +289,11 @@ const AuthenticatedManagementRouteRouteWithChildren =
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedManagementRouteRoute: typeof AuthenticatedManagementRouteRouteWithChildren
-  AuthenticatedDashboardIndexRoute: typeof AuthenticatedDashboardIndexRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedManagementRouteRoute:
     AuthenticatedManagementRouteRouteWithChildren,
-  AuthenticatedDashboardIndexRoute: AuthenticatedDashboardIndexRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
@@ -305,6 +303,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   LoginRoute: LoginRoute,
+  DashboardIndexRoute: DashboardIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
