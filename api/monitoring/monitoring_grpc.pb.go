@@ -11,6 +11,7 @@ import (
 	grpc "google.golang.org/grpc"
 	codes "google.golang.org/grpc/codes"
 	status "google.golang.org/grpc/status"
+	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 // This is a compile-time assertion to ensure that this generated file
@@ -19,13 +20,25 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	GatewayService_Connect_FullMethodName = "/monitoring.GatewayService/Connect"
+	GatewayService_WatchConfigVersion_FullMethodName = "/monitoring.GatewayService/WatchConfigVersion"
+	GatewayService_GetConfigDelta_FullMethodName     = "/monitoring.GatewayService/GetConfigDelta"
+	GatewayService_ReportSamples_FullMethodName      = "/monitoring.GatewayService/ReportSamples"
+	GatewayService_SyncStatus_FullMethodName         = "/monitoring.GatewayService/SyncStatus"
+	GatewayService_QueryHistory_FullMethodName       = "/monitoring.GatewayService/QueryHistory"
+	GatewayService_AccessLogFiles_FullMethodName     = "/monitoring.GatewayService/AccessLogFiles"
+	GatewayService_Connect_FullMethodName            = "/monitoring.GatewayService/Connect"
 )
 
 // GatewayServiceClient is the client API for GatewayService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type GatewayServiceClient interface {
+	WatchConfigVersion(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConfigVersionNotification], error)
+	GetConfigDelta(ctx context.Context, in *ConfigReq, opts ...grpc.CallOption) (*ConfigResp, error)
+	ReportSamples(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CollectionReportReq, emptypb.Empty], error)
+	SyncStatus(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayStatusMessage, AppStatusMessage], error)
+	QueryHistory(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayHistoryMessage, AppHistoryMessage], error)
+	AccessLogFiles(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayLogMessage, AppLogMessage], error)
 	Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayMessage, AppMessage], error)
 }
 
@@ -37,9 +50,90 @@ func NewGatewayServiceClient(cc grpc.ClientConnInterface) GatewayServiceClient {
 	return &gatewayServiceClient{cc}
 }
 
+func (c *gatewayServiceClient) WatchConfigVersion(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConfigVersionNotification], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &GatewayService_ServiceDesc.Streams[0], GatewayService_WatchConfigVersion_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[emptypb.Empty, ConfigVersionNotification]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_WatchConfigVersionClient = grpc.ServerStreamingClient[ConfigVersionNotification]
+
+func (c *gatewayServiceClient) GetConfigDelta(ctx context.Context, in *ConfigReq, opts ...grpc.CallOption) (*ConfigResp, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConfigResp)
+	err := c.cc.Invoke(ctx, GatewayService_GetConfigDelta_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gatewayServiceClient) ReportSamples(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CollectionReportReq, emptypb.Empty], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &GatewayService_ServiceDesc.Streams[1], GatewayService_ReportSamples_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[CollectionReportReq, emptypb.Empty]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_ReportSamplesClient = grpc.ClientStreamingClient[CollectionReportReq, emptypb.Empty]
+
+func (c *gatewayServiceClient) SyncStatus(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayStatusMessage, AppStatusMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &GatewayService_ServiceDesc.Streams[2], GatewayService_SyncStatus_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[GatewayStatusMessage, AppStatusMessage]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_SyncStatusClient = grpc.BidiStreamingClient[GatewayStatusMessage, AppStatusMessage]
+
+func (c *gatewayServiceClient) QueryHistory(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayHistoryMessage, AppHistoryMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &GatewayService_ServiceDesc.Streams[3], GatewayService_QueryHistory_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[GatewayHistoryMessage, AppHistoryMessage]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_QueryHistoryClient = grpc.BidiStreamingClient[GatewayHistoryMessage, AppHistoryMessage]
+
+func (c *gatewayServiceClient) AccessLogFiles(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayLogMessage, AppLogMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &GatewayService_ServiceDesc.Streams[4], GatewayService_AccessLogFiles_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[GatewayLogMessage, AppLogMessage]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_AccessLogFilesClient = grpc.BidiStreamingClient[GatewayLogMessage, AppLogMessage]
+
 func (c *gatewayServiceClient) Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayMessage, AppMessage], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &GatewayService_ServiceDesc.Streams[0], GatewayService_Connect_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &GatewayService_ServiceDesc.Streams[5], GatewayService_Connect_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -54,6 +148,12 @@ type GatewayService_ConnectClient = grpc.BidiStreamingClient[GatewayMessage, App
 // All implementations must embed UnimplementedGatewayServiceServer
 // for forward compatibility.
 type GatewayServiceServer interface {
+	WatchConfigVersion(*emptypb.Empty, grpc.ServerStreamingServer[ConfigVersionNotification]) error
+	GetConfigDelta(context.Context, *ConfigReq) (*ConfigResp, error)
+	ReportSamples(grpc.ClientStreamingServer[CollectionReportReq, emptypb.Empty]) error
+	SyncStatus(grpc.BidiStreamingServer[GatewayStatusMessage, AppStatusMessage]) error
+	QueryHistory(grpc.BidiStreamingServer[GatewayHistoryMessage, AppHistoryMessage]) error
+	AccessLogFiles(grpc.BidiStreamingServer[GatewayLogMessage, AppLogMessage]) error
 	Connect(grpc.BidiStreamingServer[GatewayMessage, AppMessage]) error
 	mustEmbedUnimplementedGatewayServiceServer()
 }
@@ -65,6 +165,24 @@ type GatewayServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedGatewayServiceServer struct{}
 
+func (UnimplementedGatewayServiceServer) WatchConfigVersion(*emptypb.Empty, grpc.ServerStreamingServer[ConfigVersionNotification]) error {
+	return status.Errorf(codes.Unimplemented, "method WatchConfigVersion not implemented")
+}
+func (UnimplementedGatewayServiceServer) GetConfigDelta(context.Context, *ConfigReq) (*ConfigResp, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetConfigDelta not implemented")
+}
+func (UnimplementedGatewayServiceServer) ReportSamples(grpc.ClientStreamingServer[CollectionReportReq, emptypb.Empty]) error {
+	return status.Errorf(codes.Unimplemented, "method ReportSamples not implemented")
+}
+func (UnimplementedGatewayServiceServer) SyncStatus(grpc.BidiStreamingServer[GatewayStatusMessage, AppStatusMessage]) error {
+	return status.Errorf(codes.Unimplemented, "method SyncStatus not implemented")
+}
+func (UnimplementedGatewayServiceServer) QueryHistory(grpc.BidiStreamingServer[GatewayHistoryMessage, AppHistoryMessage]) error {
+	return status.Errorf(codes.Unimplemented, "method QueryHistory not implemented")
+}
+func (UnimplementedGatewayServiceServer) AccessLogFiles(grpc.BidiStreamingServer[GatewayLogMessage, AppLogMessage]) error {
+	return status.Errorf(codes.Unimplemented, "method AccessLogFiles not implemented")
+}
 func (UnimplementedGatewayServiceServer) Connect(grpc.BidiStreamingServer[GatewayMessage, AppMessage]) error {
 	return status.Errorf(codes.Unimplemented, "method Connect not implemented")
 }
@@ -89,6 +207,63 @@ func RegisterGatewayServiceServer(s grpc.ServiceRegistrar, srv GatewayServiceSer
 	s.RegisterService(&GatewayService_ServiceDesc, srv)
 }
 
+func _GatewayService_WatchConfigVersion_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(emptypb.Empty)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(GatewayServiceServer).WatchConfigVersion(m, &grpc.GenericServerStream[emptypb.Empty, ConfigVersionNotification]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_WatchConfigVersionServer = grpc.ServerStreamingServer[ConfigVersionNotification]
+
+func _GatewayService_GetConfigDelta_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfigReq)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GatewayServiceServer).GetConfigDelta(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: GatewayService_GetConfigDelta_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GatewayServiceServer).GetConfigDelta(ctx, req.(*ConfigReq))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _GatewayService_ReportSamples_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(GatewayServiceServer).ReportSamples(&grpc.GenericServerStream[CollectionReportReq, emptypb.Empty]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_ReportSamplesServer = grpc.ClientStreamingServer[CollectionReportReq, emptypb.Empty]
+
+func _GatewayService_SyncStatus_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(GatewayServiceServer).SyncStatus(&grpc.GenericServerStream[GatewayStatusMessage, AppStatusMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_SyncStatusServer = grpc.BidiStreamingServer[GatewayStatusMessage, AppStatusMessage]
+
+func _GatewayService_QueryHistory_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(GatewayServiceServer).QueryHistory(&grpc.GenericServerStream[GatewayHistoryMessage, AppHistoryMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_QueryHistoryServer = grpc.BidiStreamingServer[GatewayHistoryMessage, AppHistoryMessage]
+
+func _GatewayService_AccessLogFiles_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(GatewayServiceServer).AccessLogFiles(&grpc.GenericServerStream[GatewayLogMessage, AppLogMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type GatewayService_AccessLogFilesServer = grpc.BidiStreamingServer[GatewayLogMessage, AppLogMessage]
+
 func _GatewayService_Connect_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(GatewayServiceServer).Connect(&grpc.GenericServerStream[GatewayMessage, AppMessage]{ServerStream: stream})
 }
@@ -102,8 +277,41 @@ type GatewayService_ConnectServer = grpc.BidiStreamingServer[GatewayMessage, App
 var GatewayService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "monitoring.GatewayService",
 	HandlerType: (*GatewayServiceServer)(nil),
-	Methods:     []grpc.MethodDesc{},
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetConfigDelta",
+			Handler:    _GatewayService_GetConfigDelta_Handler,
+		},
+	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "WatchConfigVersion",
+			Handler:       _GatewayService_WatchConfigVersion_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "ReportSamples",
+			Handler:       _GatewayService_ReportSamples_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "SyncStatus",
+			Handler:       _GatewayService_SyncStatus_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "QueryHistory",
+			Handler:       _GatewayService_QueryHistory_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "AccessLogFiles",
+			Handler:       _GatewayService_AccessLogFiles_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
 		{
 			StreamName:    "Connect",
 			Handler:       _GatewayService_Connect_Handler,

@@ -6,6 +6,7 @@ import (
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -144,22 +145,16 @@ func SampleModel(s *pb.Sample) model.Sample {
 	return out
 }
 
-func State(s model.State) *pb.StorageState {
-	return &pb.StorageState{Status: s.Status, Timestamp: s.Timestamp}
-}
-func StateModel(s *pb.StorageState) model.State {
-	return model.State{Status: s.GetStatus(), Timestamp: s.GetTimestamp()}
-}
 func Issue(i model.Issue) *pb.ConnectionIssue {
-	return &pb.ConnectionIssue{DeviceId: i.DeviceID, CommunicationId: i.CommunicationID, Timestamp: i.Timestamp, Status: i.Status}
+	return &pb.ConnectionIssue{DeviceId: i.DeviceID, CommunicationId: i.CommunicationID, Status: i.Status}
 }
 func IssueModel(i *pb.ConnectionIssue) model.Issue {
-	return model.Issue{DeviceID: i.GetDeviceId(), CommunicationID: i.GetCommunicationId(), State: model.State{Status: i.GetStatus(), Timestamp: i.GetTimestamp()}}
+	return model.Issue{DeviceID: i.GetDeviceId(), CommunicationID: i.GetCommunicationId(), State: model.State{Status: i.GetStatus()}}
 }
 
 func Runtime(r model.Runtime) *pb.RuntimeStatus {
 	out := &pb.RuntimeStatus{DeviceTotal: r.DeviceTotal, ConnectionTotal: r.ConnectionTotal, PropertyTotal: r.PropertyTotal,
-		Storage: &pb.StorageStatus{ConfigDatabase: State(r.Storage.Config), CollectionDatabase: State(r.Storage.Collection)}}
+		Storage: &pb.StorageStatus{LogFile: r.Storage.Log.Status, ConfigDatabase: r.Storage.Config.Status, CollectionDatabase: r.Storage.Collection.Status}}
 	for _, i := range r.ConnectionIssues {
 		out.ConnectionIssues = append(out.ConnectionIssues, Issue(i))
 	}
@@ -175,8 +170,16 @@ func RuntimeModel(r *pb.RuntimeStatus) model.Runtime {
 		DeviceTotal: r.GetDeviceTotal(), ConnectionTotal: r.GetConnectionTotal(), PropertyTotal: r.GetPropertyTotal(),
 		ConnectionIssues: issues,
 		Storage: model.Storage{
-			Config:     StateModel(r.GetStorage().GetConfigDatabase()),
-			Collection: StateModel(r.GetStorage().GetCollectionDatabase()),
+			Log: model.State{Status: r.GetStorage().GetLogFile()}, Config: model.State{Status: r.GetStorage().GetConfigDatabase()},
+			Collection: model.State{Status: r.GetStorage().GetCollectionDatabase()},
 		},
 	}
+}
+
+func HistoryStatus(r records.RuntimeStatus) *pb.RuntimeStatus {
+	out := &pb.RuntimeStatus{DeviceTotal: r.DeviceTotal, ConnectionTotal: r.ConnectionTotal, PropertyTotal: r.PropertyTotal, Storage: &pb.StorageStatus{ConfigDatabase: r.Storage.Config, CollectionDatabase: r.Storage.Collection, LogFile: r.Storage.Log}}
+	for _, i := range r.Issues {
+		out.ConnectionIssues = append(out.ConnectionIssues, &pb.ConnectionIssue{DeviceId: i.DeviceID, CommunicationId: i.CommunicationID, Status: i.Status})
+	}
+	return out
 }

@@ -18,6 +18,7 @@ func ID() string {
 }
 
 type Configuration struct {
+	Name           string   `json:"name"`
 	GatewayID      string   `json:"gatewayId"`
 	ReportInterval uint32   `json:"reportInterval"`
 	Devices        []Device `json:"devices"`
@@ -106,6 +107,7 @@ type Issue struct {
 	State
 }
 type Storage struct {
+	Log        State `json:"logFile"`
 	Config     State `json:"configDatabase"`
 	Collection State `json:"collectionDatabase"`
 }

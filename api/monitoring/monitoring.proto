@@ -1,8 +1,15 @@
 syntax = "proto3";
 package monitoring;
+import "google/protobuf/empty.proto";
 option go_package = "github.com/yuzhiyi520/digital-twin-platform/api/monitoring";
 
 service GatewayService {
+  rpc WatchConfigVersion(google.protobuf.Empty) returns (stream ConfigVersionNotification);
+  rpc GetConfigDelta(ConfigReq) returns (ConfigResp);
+  rpc ReportSamples(stream CollectionReportReq) returns (google.protobuf.Empty);
+  rpc SyncStatus(stream GatewayStatusMessage) returns (stream AppStatusMessage);
+  rpc QueryHistory(stream GatewayHistoryMessage) returns (stream AppHistoryMessage);
+  rpc AccessLogFiles(stream GatewayLogMessage) returns (stream AppLogMessage);
   rpc Connect(stream GatewayMessage) returns (stream AppMessage);
 }
 
@@ -118,18 +125,14 @@ message ConnectionIssue {
   string communication_id = 2; // 通信配置标识。
   reserved 3, 5;
   reserved "code", "message";
-  uint64 timestamp = 4; // 进入当前状态的时间，Unix 毫秒。
+  reserved 4;
   string status = 6; // UNKNOWN 或连接异常语义码；正常连接不进入列表。
 }
 
-message StorageState {
-  string status = 1; // UNKNOWN、OK 或存储异常语义码。
-  uint64 timestamp = 2; // 当前状态首次确认或变化时间，Unix 毫秒。
-}
-
 message StorageStatus {
-  StorageState config_database = 1; // 配置数据库当前状态，始终提供。
-  StorageState collection_database = 2; // 业务数据库当前状态，涵盖采集历史和状态历史记录，始终提供。
+  string config_database = 1;
+  string collection_database = 2;
+  string log_file = 3;
 }
 
 message Sample {
@@ -176,46 +179,64 @@ message HistoryReq {
   uint64 from = 3;
   uint64 to = 4;
   uint32 page_size = 5;
-  string cursor = 6;
+  uint32 page = 6;
   uint64 timestamp = 7;
 }
 
 message HistoryResp {
   uint64 timestamp = 1;
-  repeated HistoryRecord records = 2;
-  string next_cursor = 3;
-}
-
-message HistoryRecord {
-  string record_id = 1;
-  Sample sample = 2;
-  uint64 stored_at = 3;
+  repeated Sample list = 2;
+  uint32 page = 3;
+  uint32 page_size = 4;
+  uint64 total = 5;
 }
 
 message StatusHistoryReq {
   uint64 from = 1; // 状态历史 occurred_at 范围，左闭右开。
   uint64 to = 2;
   uint32 page_size = 3;
-  string cursor = 4;
+  uint32 page = 4;
   uint64 timestamp = 5;
 }
 
 message StatusHistoryResp {
   uint64 timestamp = 1;
-  repeated StatusHistoryRecord records = 2;
-  string next_cursor = 3;
+  repeated StatusResp list = 2;
+  uint32 page = 3;
+  uint32 page_size = 4;
+  uint64 total = 5;
 }
 
-message StatusHistoryRecord {
-  string event_id = 1;
-  string gateway_id = 2; // 查询响应从网关运行配置补充。
-  string request_id = 3; // 附带属性：对应单次 StatusReportReq。
-  uint64 occurred_at = 4; // 状态快照生成时间，作为历史查询及排序依据。
-  uint64 version = 5;
-  uint64 completed_at = 6; // 附带属性：上报尝试完成时间。
-  bool success = 7; // 附带属性：上报是否确认成功，与状态健康程度独立。
-  string failure_reason = 8; // 附带属性：成功时为空，失败时提供原因。
-  repeated ConnectionIssue connection_issues = 9;
-  map<string, StorageState> storage_issues = 10; // 仅含非 OK 项，键为 configDatabase 或 collectionDatabase。
-  uint64 stored_at = 11;
+message ConfigVersionNotification { uint64 timestamp = 1; uint64 version = 2; }
+message CollectionReportReq { uint64 timestamp = 1; uint64 version = 2; repeated ReportSample samples = 3; }
+message ReportSample {
+  string device_id = 1;
+  string property_id = 2;
+  oneof result {float value = 3; double value_float64 = 4; string code = 5;}
+}
+message GatewayStatusMessage {
+  string request_id = 1; uint32 code = 2;
+  oneof body {StatusReportReq status_report_req = 3; StatusResp status_resp = 4;}
+}
+message AppStatusMessage { string request_id = 1; StatusReq status_req = 2; }
+message GatewayHistoryMessage {
+  string request_id = 1; uint32 code = 2;
+  oneof body {HistoryResp history_resp = 3; StatusHistoryResp status_history_resp = 4;}
+}
+message AppHistoryMessage {
+  string request_id = 1;
+  oneof body {HistoryReq history_req = 2; StatusHistoryReq status_history_req = 3;}
+}
+message ListLogFilesReq {}
+message LogFileReq {string file_name = 1;}
+message LogFileInfo {string file_name = 1; uint64 size = 2;}
+message ListLogFilesResp {repeated LogFileInfo list = 1;}
+message LogFileResp {oneof data {LogFileInfo file = 1; bytes chunk = 2;}}
+message AppLogMessage {
+  string request_id = 1;
+  oneof body {ListLogFilesReq list_log_files_req = 2; LogFileReq log_file_req = 3;}
+}
+message GatewayLogMessage {
+  string request_id = 1; uint32 code = 2;
+  oneof body {ListLogFilesResp list_log_files_resp = 3; LogFileResp log_file_resp = 4;}
 }

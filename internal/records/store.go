@@ -2,10 +2,9 @@ package records
 
 import (
 	"context"
-	"crypto/sha256"
+
 	"database/sql"
-	"encoding/base64"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"math"
@@ -42,10 +41,9 @@ stored_at UBIGINT NOT NULL CHECK(stored_at>0),
 CHECK ((code IS NOT NULL AND code<>'' AND value_float32 IS NULL AND value_float64 IS NULL)
 OR (code IS NULL AND ((transform_type='float32' AND value_float32 IS NOT NULL AND isfinite(value_float32) AND value_float64 IS NULL)
 OR (transform_type='float64' AND value_float64 IS NOT NULL AND isfinite(value_float64) AND value_float32 IS NULL))))`},
-	StatusHistory: {"occurred_at", "event_id", "event_id,occurred_at,version,connection_issues,storage_issues,request_id,completed_at,success,failure_reason,stored_at", `
-event_id VARCHAR PRIMARY KEY, occurred_at UBIGINT NOT NULL CHECK(occurred_at>0), version UBIGINT NOT NULL,
-connection_issues JSON NOT NULL, storage_issues JSON NOT NULL, request_id VARCHAR NOT NULL, completed_at UBIGINT NOT NULL CHECK(completed_at>0),
-success BOOLEAN NOT NULL,failure_reason VARCHAR NOT NULL, stored_at UBIGINT NOT NULL CHECK(stored_at>0)`},
+	StatusHistory: {"occurred_at", "event_id", "event_id,gateway_id,occurred_at,version,status", `
+event_id VARCHAR PRIMARY KEY, gateway_id VARCHAR NOT NULL, occurred_at UBIGINT NOT NULL CHECK(occurred_at>0),
+version UBIGINT NOT NULL, status JSON NOT NULL`},
 	Events: {"occurred_at", "event_id", "event_id,type,gateway_id,device_id,property_id,occurred_at,received_at,stored_at,details", `
 event_id VARCHAR PRIMARY KEY, type VARCHAR NOT NULL,gateway_id VARCHAR,device_id VARCHAR,property_id VARCHAR,
 occurred_at UBIGINT NOT NULL CHECK(occurred_at>0), received_at UBIGINT NOT NULL CHECK(received_at>0), stored_at UBIGINT NOT NULL CHECK(stored_at>0), details JSON NOT NULL`},
@@ -93,6 +91,11 @@ func (s *Store) initialize() error {
 			return fmt.Errorf("未知记录表")
 		}
 		if _, err = s.db.Exec("CREATE TABLE IF NOT EXISTS " + string(table) + " (" + spec.schema + ", archive_id VARCHAR)"); err != nil {
+			return err
+		}
+	}
+	if _, ok := s.policies[StatusHistory]; ok {
+		if err = s.migrateStatus(); err != nil {
 			return err
 		}
 	}
@@ -152,45 +155,22 @@ type Filter struct {
 	Gateway    string
 	Type       string
 	Size       uint32
-	Cursor     string
+	Page       uint32
 }
 
-var ErrFilter = errors.New("时间范围、分页或游标非法")
-
-type cursor struct {
-	Time  uint64
-	ID    string
-	Scope string
-}
-
-func (f Filter) decode(table Table) (cursor, error) {
-	raw, _ := json.Marshal([]any{table, f.From, f.To, f.Device, f.Properties, f.Gateway, f.Type})
-	sum := sha256.Sum256(raw)
-	c := cursor{Scope: base64.RawURLEncoding.EncodeToString(sum[:])}
-	if f.From >= f.To || f.To > math.MaxInt64 || f.Size == 0 || f.Size > 1000 {
-		return c, ErrFilter
-	}
-	if f.Cursor != "" {
-		b, err := base64.RawURLEncoding.DecodeString(f.Cursor)
-		other := cursor{}
-		if err != nil || json.Unmarshal(b, &other) != nil || other.Scope != c.Scope || other.Time < f.From || other.Time >= f.To || other.ID == "" {
-			return c, ErrFilter
-		}
-		return other, nil
-	}
-	return c, nil
-}
+var ErrFilter = errors.New("时间范围或分页非法")
 
 type Page[T any] struct {
-	Data       []T    `json:"data"`
-	NextCursor string `json:"nextCursor"`
+	Data  []T    `json:"list"`
+	Page  uint32 `json:"page"`
+	Size  uint32 `json:"pageSize"`
+	Total uint64 `json:"total"`
 }
 
-func query[T any](ctx context.Context, s *Store, table Table, f Filter, scan func(*sql.Rows) (T, uint64, string, error)) (Page[T], error) {
-	page := Page[T]{Data: []T{}}
-	c, err := f.decode(table)
-	if err != nil {
-		return page, err
+func query[T any](ctx context.Context, s *Store, table Table, f Filter, scan func(*sql.Rows) (T, error)) (Page[T], error) {
+	page := Page[T]{Data: []T{}, Page: max(f.Page, 1), Size: f.Size}
+	if f.From >= f.To || f.To > math.MaxInt64 || f.Size == 0 || f.Size > 1000 {
+		return page, ErrFilter
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -212,11 +192,6 @@ func query[T any](ctx context.Context, s *Store, table Table, f Filter, scan fun
 	}
 	where := []string{spec.time + " >= ?", spec.time + " < ?"}
 	args := []any{f.From, f.To}
-	// 同一毫秒允许存在多条记录，游标用记录 ID 继续定位。
-	if c.ID != "" {
-		where = append(where, "("+spec.time+">? OR ("+spec.time+"=? AND "+spec.id+">?))")
-		args = append(args, c.Time, c.Time, c.ID)
-	}
 	if f.Device != "" {
 		where = append(where, "device_id=?")
 		args = append(args, f.Device)
@@ -235,31 +210,33 @@ func query[T any](ctx context.Context, s *Store, table Table, f Filter, scan fun
 			args = append(args, p)
 		}
 	}
-	args = append(args, f.Size+1)
+	filtered := " FROM " + from + " WHERE " + strings.Join(where, " AND ")
+	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+filtered, args...).Scan(&page.Total); err != nil {
+		return page, err
+	}
+	args = append(args, f.Size, uint64(page.Page-1)*uint64(f.Size))
+	order := spec.time + "," + spec.id
+	if table == History {
+		order = spec.time + ",property_id," + spec.id
+	}
 	selected := spec.fields
 	switch table {
 	case Events:
 		selected = strings.ReplaceAll(selected, "details", "CAST(details AS VARCHAR)")
 	case StatusHistory:
-		selected = strings.ReplaceAll(selected, "connection_issues,storage_issues", "CAST(connection_issues AS VARCHAR),CAST(storage_issues AS VARCHAR)")
+		selected = strings.ReplaceAll(selected, "status", "CAST(status AS VARCHAR)")
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+selected+" FROM "+from+" WHERE "+strings.Join(where, " AND ")+" ORDER BY "+spec.time+","+spec.id+" LIMIT ?", args...)
+	rows, err := tx.QueryContext(ctx, "SELECT "+selected+filtered+" ORDER BY "+order+" LIMIT ? OFFSET ?", args...)
 	if err != nil {
 		return page, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		if len(page.Data) == int(f.Size) {
-			b, _ := json.Marshal(c)
-			page.NextCursor = base64.RawURLEncoding.EncodeToString(b)
-			break
-		}
-		item, t, id, e := scan(rows)
+		item, e := scan(rows)
 		if e != nil {
 			return page, e
 		}
 		page.Data = append(page.Data, item)
-		c.Time, c.ID = t, id
 	}
 	return page, rows.Err()
 }
@@ -340,6 +317,11 @@ func (s *Store) source(ctx context.Context, q queryer, t Table, from, to uint64)
 		files[i] = literal(j.File)
 	}
 	fields := specs[t].fields
+	if t == StatusHistory {
+		// 空的类型行提供旧、新两套列名，单独查询任一代归档也能绑定查询。
+		archives := "(SELECT NULL::JSON AS connection_issues,NULL::JSON AS storage_issues,NULL::JSON AS status,NULL::VARCHAR AS gateway_id WHERE false UNION ALL BY NAME SELECT * FROM read_parquet([" + strings.Join(files, ",") + "],union_by_name=true))"
+		return "(SELECT " + fields + " FROM status_history UNION ALL SELECT event_id,coalesce(gateway_id,''),occurred_at,version,coalesce(status," + legacyStatusSQL + ") FROM " + archives + ") AS records", nil
+	}
 	return "(SELECT " + fields + " FROM " + string(t) + " UNION ALL SELECT " + fields + " FROM read_parquet([" + strings.Join(files, ",") + "])) AS records", nil
 }
 
@@ -498,7 +480,7 @@ func (s *Store) purge(ctx context.Context, t Table, cutoff uint64) error {
 func (s *Store) DiscardOldestDay(ctx context.Context, t Table) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.discard(ctx, t, 1)
+	return s.discard(ctx, t, 0)
 }
 
 func (s *Store) limit(ctx context.Context, t Table, limit uint64) error {
@@ -525,7 +507,7 @@ func (s *Store) discard(ctx context.Context, t Table, threshold uint64) (bool, e
 	selectOldest := "SELECT count(*),min(" + spec.time + ") FROM " + from + " WHERE " + spec.id +
 		" NOT IN (SELECT " + spec.id + " FROM " + string(t) + " WHERE archive_id IS NOT NULL)"
 	err = s.db.QueryRowContext(ctx, selectOldest).Scan(&count, &minimum)
-	if err != nil || count < threshold || !minimum.Valid {
+	if err != nil || count <= threshold || !minimum.Valid {
 		return false, err
 	}
 	return true, s.purge(ctx, t, (minimum.V/dayMillis+1)*dayMillis)

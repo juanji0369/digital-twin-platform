@@ -37,7 +37,7 @@ func (s *Store) History(ctx context.Context, f Filter) (Page[HistoryRecord], err
 	if f.Device == "" {
 		return Page[HistoryRecord]{}, ErrFilter
 	}
-	return query(ctx, s, History, f, func(rows *sql.Rows) (HistoryRecord, uint64, string, error) {
+	return query(ctx, s, History, f, func(rows *sql.Rows) (HistoryRecord, error) {
 		var r HistoryRecord
 		var value32, value64 *float64
 		var code *string
@@ -50,46 +50,7 @@ func (s *Store) History(ctx context.Context, f Filter) (Page[HistoryRecord], err
 		} else {
 			r.Sample.Value = value32
 		}
-		return r, r.Sample.Timestamp, r.ID, err
-	})
-}
-
-type StatusRecord struct {
-	ID            string                 `json:"eventId"`
-	GatewayID     string                 `json:"gatewayId"`
-	OccurredAt    uint64                 `json:"occurredAt"`
-	Version       uint64                 `json:"version"`
-	Issues        []model.Issue          `json:"connectionIssues"`
-	Storage       map[string]model.State `json:"storageIssues"`
-	RequestID     string                 `json:"requestId"`
-	CompletedAt   uint64                 `json:"completedAt"`
-	Success       bool                   `json:"success"`
-	FailureReason string                 `json:"failureReason"`
-	StoredAt      uint64                 `json:"storedAt"`
-}
-
-func (s *Store) WriteStatus(ctx context.Context, batch []StatusRecord) error {
-	items := make([][]any, 0, len(batch))
-	for _, r := range batch {
-		issues, _ := json.Marshal(r.Issues)
-		storage, _ := json.Marshal(r.Storage)
-		items = append(items, []any{r.ID, r.OccurredAt, r.Version, string(issues), string(storage), r.RequestID, r.CompletedAt, r.Success, r.FailureReason, model.Now()})
-	}
-	return s.insert(ctx, StatusHistory, items)
-}
-
-func (s *Store) StatusHistory(ctx context.Context, f Filter) (Page[StatusRecord], error) {
-	return query(ctx, s, StatusHistory, f, func(rows *sql.Rows) (StatusRecord, uint64, string, error) {
-		var r StatusRecord
-		var issues, storage string
-		err := rows.Scan(&r.ID, &r.OccurredAt, &r.Version, &issues, &storage, &r.RequestID, &r.CompletedAt, &r.Success, &r.FailureReason, &r.StoredAt)
-		if err == nil {
-			err = json.Unmarshal([]byte(issues), &r.Issues)
-		}
-		if err == nil {
-			err = json.Unmarshal([]byte(storage), &r.Storage)
-		}
-		return r, r.OccurredAt, r.ID, err
+		return r, err
 	})
 }
 
@@ -135,11 +96,11 @@ func (s *Store) AppendEvent(ctx context.Context, e Event) error {
 }
 
 func (s *Store) Events(ctx context.Context, f Filter) (Page[Event], error) {
-	return query(ctx, s, Events, f, func(rows *sql.Rows) (Event, uint64, string, error) {
+	return query(ctx, s, Events, f, func(rows *sql.Rows) (Event, error) {
 		var e Event
 		var details string
 		err := rows.Scan(&e.ID, &e.Type, &e.GatewayID, &e.DeviceID, &e.PropertyID, &e.OccurredAt, &e.ReceivedAt, &e.StoredAt, &details)
 		e.Details = json.RawMessage(details)
-		return e, e.OccurredAt, e.ID, err
+		return e, err
 	})
 }
