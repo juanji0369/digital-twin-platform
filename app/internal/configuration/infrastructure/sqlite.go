@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
@@ -23,7 +24,19 @@ func Open(path string, gateways []string) (*Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = db.Exec(`
+	tx, err := db.Begin()
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	defer tx.Rollback()
+	var legacy bool
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('communications') WHERE name='id') AND NOT EXISTS(SELECT 1 FROM pragma_table_info('communications') WHERE name='gateway_id')`).Scan(&legacy)
+	if err == nil && legacy {
+		_, err = tx.Exec(`ALTER TABLE properties RENAME TO legacy_properties; ALTER TABLE communications RENAME TO legacy_communications; DROP INDEX IF EXISTS properties_version; DROP INDEX IF EXISTS properties_communication;`)
+	}
+	if err == nil {
+		_, err = tx.Exec(`
 CREATE TABLE IF NOT EXISTS gateways (
  id TEXT PRIMARY KEY NOT NULL, version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
  report_interval INTEGER NOT NULL DEFAULT 1000 CHECK(report_interval > 0));
@@ -35,9 +48,10 @@ CREATE TABLE IF NOT EXISTS devices (
  id TEXT PRIMARY KEY NOT NULL, gateway_id TEXT NOT NULL REFERENCES gateways(id),
  version INTEGER NOT NULL CHECK(version >= 0), remark TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS devices_version ON devices(gateway_id,version);
+CREATE UNIQUE INDEX IF NOT EXISTS devices_gateway_id ON devices(gateway_id,id);
 CREATE TABLE IF NOT EXISTS communications (
- id TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL REFERENCES devices(id),
- protocol TEXT NOT NULL, config TEXT NOT NULL CHECK(json_valid(config)), UNIQUE(device_id,id));
+ gateway_id TEXT NOT NULL, id TEXT NOT NULL, device_id TEXT NOT NULL,
+ protocol TEXT NOT NULL, config TEXT NOT NULL CHECK(json_valid(config)), UNIQUE(device_id,id), PRIMARY KEY(gateway_id,id), FOREIGN KEY(gateway_id,device_id) REFERENCES devices(gateway_id,id));
 CREATE TABLE IF NOT EXISTS properties (
  device_id TEXT NOT NULL, id TEXT NOT NULL, communication_id TEXT NOT NULL,
  version INTEGER NOT NULL CHECK(version >= 0), remark TEXT NOT NULL, unit TEXT NOT NULL,
@@ -46,13 +60,21 @@ CREATE TABLE IF NOT EXISTS properties (
  PRIMARY KEY(device_id,id), FOREIGN KEY(device_id,communication_id) REFERENCES communications(device_id,id));
 CREATE INDEX IF NOT EXISTS properties_version ON properties(device_id,version);
 CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,communication_id);`)
+	}
+	if err == nil && legacy {
+		_, err = tx.Exec(`INSERT INTO communications SELECT d.gateway_id,c.id,c.device_id,c.protocol,c.config FROM legacy_communications c JOIN devices d ON c.device_id=d.id; INSERT INTO properties SELECT * FROM legacy_properties; DROP TABLE legacy_properties; DROP TABLE legacy_communications;`)
+	}
 	for _, id := range gateways {
 		if err != nil {
 			break
 		}
-		_, err = db.Exec("INSERT OR IGNORE INTO gateways(id) VALUES(?)", id)
+		_, err = tx.Exec("INSERT OR IGNORE INTO gateways(id) VALUES(?)", id)
+	}
+	if err == nil {
+		err = tx.Commit()
 	}
 	if err != nil {
+		tx.Rollback()
 		_ = db.Close()
 		return nil, err
 	}
@@ -73,8 +95,8 @@ func (r *Repository) Current(ctx context.Context, id string) (domain.View, domai
 func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.Index, error) {
 	view := domain.View{Config: model.Configuration{GatewayID: id, Devices: []model.Device{}}}
 	index := domain.NewIndex()
-	if err := tx.QueryRowContext(ctx, "SELECT version,report_interval FROM gateways WHERE id=?", id).
-		Scan(&view.Version, &view.Config.ReportInterval); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT version,report_interval,COALESCE((SELECT name FROM gateway_registry WHERE gateway_id=id),id) FROM gateways WHERE id=?", id).
+		Scan(&view.Version, &view.Config.ReportInterval, &view.Config.Name); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = domain.ErrGatewayNotFound
 		}
@@ -226,21 +248,21 @@ func ownership(ctx context.Context, tx *sql.Tx, id string, index domain.Index) e
 		}
 	}
 	for comm, c := range index.Communications {
-		if err := checkOwner(ctx, tx, c.DeviceID, "SELECT device_id FROM communications WHERE id=?", comm); err != nil {
+		if err := checkOwner(ctx, tx, c.DeviceID, "SELECT device_id FROM communications WHERE id=? AND gateway_id=?", comm, id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkOwner(ctx context.Context, tx *sql.Tx, expected, query, id string) error {
+func checkOwner(ctx context.Context, tx *sql.Tx, expected, query string, ids ...any) error {
 	var actual string
-	err := tx.QueryRowContext(ctx, query, id).Scan(&actual)
+	err := tx.QueryRowContext(ctx, query, ids...).Scan(&actual)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err == nil && actual != expected {
-		return fmt.Errorf("%w：标识 %q 已归属其他对象", domain.ErrInvalid, id)
+		return fmt.Errorf("%w：标识 %q 已归属其他对象", domain.ErrInvalid, ids[0])
 	}
 	return err
 }
@@ -268,6 +290,13 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 	if err = json.Unmarshal([]byte(raw), &c); err != nil {
 		return old, false, false, err
 	}
+	if c.Name == "" {
+		c.Name = old.Config.Name
+	}
+	c.Name = strings.TrimSpace(c.Name)
+	if len([]rune(c.Name)) == 0 || len([]rune(c.Name)) > 100 {
+		return old, false, false, fmt.Errorf("%w：网关名称需要 1 至 100 个字符", domain.ErrInvalid)
+	}
 	if err = domain.Normalize(id, &c, false); err == nil {
 		err = domain.Validate(c)
 	}
@@ -275,6 +304,12 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 		return old, false, false, fmt.Errorf("%w：%v", domain.ErrInvalid, err)
 	}
 	change := domain.Compare(old, previous, c)
+	if old.Config.Name != c.Name {
+		change.Changed = true
+		if _, err = tx.ExecContext(ctx, "UPDATE gateway_registry SET name=? WHERE gateway_id=?", c.Name, id); err != nil {
+			return old, false, false, err
+		}
+	}
 	if !change.Changed {
 		return old, false, false, nil
 	}
@@ -307,8 +342,8 @@ func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, ol
 		if p, ok := previous.Communications[id]; ok && model.SameConnection(p.Config, c.Config) {
 			continue
 		}
-		if err := exec(`INSERT INTO communications VALUES(?,?,?,?)
- ON CONFLICT(id) DO UPDATE SET protocol=excluded.protocol,config=excluded.config`, id, c.DeviceID, c.Config.Protocol, string(c.Config.Config)); err != nil {
+		if err := exec(`INSERT INTO communications (gateway_id,id,device_id,protocol,config) VALUES(?,?,?,?,?)
+ ON CONFLICT(gateway_id,id) DO UPDATE SET protocol=excluded.protocol,config=excluded.config`, next.Devices[c.DeviceID].Device.GatewayID, id, c.DeviceID, c.Config.Protocol, string(c.Config.Config)); err != nil {
 			return err
 		}
 	}
@@ -337,7 +372,7 @@ func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, ol
 	}
 	for k := range previous.Communications {
 		if _, ok := next.Communications[k]; !ok {
-			if err := exec("DELETE FROM communications WHERE id=?", k); err != nil {
+			if err := exec("DELETE FROM communications WHERE gateway_id=? AND id=?", id, k); err != nil {
 				return err
 			}
 		}

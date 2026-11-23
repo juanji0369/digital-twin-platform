@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"golang.org/x/crypto/bcrypt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -74,7 +75,7 @@ func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 	mux := http.NewServeMux()
 	New(nil, sessions, nil, testAccounts(t)).Register(mux)
 	login := httptest.NewRecorder()
-	mux.ServeHTTP(login, httptest.NewRequest("POST", "https://example/api/session/login", strings.NewReader(`{"username":"operator","password":"test-password"}`)))
+	mux.ServeHTTP(login, httptest.NewRequest("POST", "https://example/api/management/login", strings.NewReader(`{"username":"operator","password":"test-password"}`)))
 	if login.Code != 200 || len(login.Result().Cookies()) != 1 {
 		t.Fatalf("login %d", login.Code)
 	}
@@ -130,6 +131,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	}
 	defer events.Close()
 	auditing := audit.New(events)
+	defer auditing.Close()
 	queries := application.NewQueries(repo)
 	receiver := monitoring.NewReceiver(auditing, time.Second)
 	sessions := connectivity.New(time.Second, time.Second)
@@ -163,14 +165,14 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		return w
 	}
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"一号"}`, nil, 401, nil)
-	request("POST", "/session/login", `{"username":"operator","password":"wrong-password"}`, nil, 401, nil)
-	operator := request("POST", "/session/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
+	request("POST", "/management/login", `{"username":"operator","password":"wrong-password"}`, nil, 401, nil)
+	operator := request("POST", "/management/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
 	draftMatch := func(revision string) http.Header { return http.Header{draftRevisionHeader: {revision}} }
 	var created, rotated map[string]string
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"一号"}`, operator, 200, &created)
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"重复"}`, operator, 409, nil)
 	request("POST", "/gateways", `{"gatewayId":"g2","name":"二号"}`, operator, 200, nil)
-	other := request("POST", "/session/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
+	other := request("POST", "/management/login", `{"username":"operator","password":"test-password"}`, nil, 200, nil).Result().Cookies()[0]
 	config2 := "/gateway/g2/config"
 	const draftA = `{"gatewayId":"g2","reportInterval":1500,"devices":[]}`
 	const draftB = `{"gatewayId":"g2","reportInterval":2300,"devices":[]}`
@@ -198,12 +200,12 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 				"config":{"broker":"tcp://Broker.test:1883","clientId":"worker","timeout":1000},
 				"properties":[{"id":"p","config":{"topic":"a","payloadType":"json","valuePath":"$.value"}}]}]},
 			{"id":"mqtt-b","gatewayId":"g2","communication":[{"id":"client-b","protocol":"MQTT",
-				"config":{"broker":"mqtt://broker.test.:01883","clientId":"worker","timeout":1000},
+				"config":{"broker":"mqtt://broker.test.:01883","clientId":"other-worker","timeout":1000},
 				"properties":[{"id":"p","config":{"topic":"b","payloadType":"json","valuePath":"$.value"}}]}]}
 		]}`
 	request("PUT", config2+"/draft", duplicateMQTT, operator, 200, nil)
 	rejectedMQTT := request("POST", config2+"/publish", "", operator, 400, nil)
-	if !strings.Contains(rejectedMQTT.Body.String(), "MQTT 客户端 ID 重复") {
+	if !strings.Contains(rejectedMQTT.Body.String(), "MQTT broker 端点重复") {
 		t.Fatalf("unexpected MQTT validation result: %s", rejectedMQTT.Body)
 	}
 	request("GET", config2, "", operator, 200, &untouched)
@@ -355,19 +357,61 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		}
 		seen[details.Operation] = true
 	}
-	for _, operation := range []string{"gateway.created", "gateway.renamed", "gateway.token.rotated", "gateway.deleted", "config.draft.saved", "config.draft.discarded", "config.published"} {
+	for _, operation := range []string{"gateway.created", "gateway.renamed", "gateway.token.rotated", "gateway.deleted", "config.published"} {
 		if !seen[operation] {
 			t.Errorf("audit entry missing for %s", operation)
 		}
 	}
+	if seen["config.draft.saved"] || seen["config.draft.discarded"] {
+		t.Fatal("草稿操作不应额外生成管理操作事件")
+	}
+	auditing.Close()
+	trace, err := events.Events(t.Context(), records.Filter{From: 1, To: uint64(time.Now().Add(time.Minute).UnixMilli()), Gateway: "g1", Size: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drafts := map[string]string{}
+	responses := map[string]int{}
+	for _, event := range trace.Data {
+		var d struct {
+			RequestID, Path, Method string
+			StatusCode              int
+		}
+		if err := json.Unmarshal(event.Details, &d); err != nil {
+			t.Fatal(err)
+		}
+		switch event.Type {
+		case "api.req":
+			if d.Path == "/api/gateway/g1/config/draft" && (d.Method == "PUT" || d.Method == "DELETE") {
+				drafts[d.RequestID] = d.Method
+			}
+		case "api.resp":
+			responses[d.RequestID] = d.StatusCode
+		}
+	}
+	counts := map[string]map[int]int{"PUT": {}, "DELETE": {}}
+	for id, method := range drafts {
+		if id == "" || responses[id] == 0 {
+			t.Fatalf("草稿审计缺少请求或响应关联 %q", id)
+		}
+		counts[method][responses[id]]++
+	}
+	if counts["PUT"][200] == 0 || counts["DELETE"][200] == 0 || counts["DELETE"][401] == 0 {
+		t.Fatalf("草稿审计覆盖不足: %+v", counts)
+	}
+
 }
 
 func testAccounts(t *testing.T) *accounts.Store {
 	t.Helper()
-	users, err := accounts.Open(t.Context(), filepath.Join(t.TempDir(), "accounts.sqlite"), "test-password")
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = users.Close() })
+	users, err := accounts.New("operator", string(hash), strings.Repeat("t", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	return users
 }

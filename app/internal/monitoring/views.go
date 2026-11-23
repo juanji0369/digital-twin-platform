@@ -1,6 +1,7 @@
 package monitoring
 
 import (
+	"context"
 	"sort"
 	"sync"
 
@@ -86,19 +87,23 @@ func (s *Subscription) add(u Update) {
 }
 
 type Gateway struct {
-	mu         sync.Mutex
-	id         string
-	instanceID string
-	removed    bool
-	connection string
-	session    string
-	version    uint64
-	devices    int
-	channels   map[string]string
-	properties map[model.Key]struct{}
-	runtime    *model.Snapshot
-	latest     map[model.Key]Latest
-	subs       map[*Subscription]bool
+	name         string
+	hub          *Hub
+	track        tracking
+	configPoints map[model.Key]string
+	mu           sync.Mutex
+	id           string
+	instanceID   string
+	removed      bool
+	connection   string
+	session      string
+	version      uint64
+	devices      int
+	channels     map[string]string
+	properties   map[model.Key]struct{}
+	runtime      *model.Snapshot
+	latest       map[model.Key]Latest
+	subs         map[*Subscription]bool
 }
 
 func New(id string, version uint64, config model.Configuration) *Gateway {
@@ -114,6 +119,9 @@ func (g *Gateway) Remove() {
 	defer g.mu.Unlock()
 	g.removed = true
 	g.session = ""
+	if g.hub != nil {
+		g.hub.remove(g.id)
+	}
 	g.emit("gatewayRemoved", nil)
 	clear(g.subs)
 }
@@ -122,12 +130,15 @@ func (g *Gateway) indexConfig(version uint64, config model.Configuration) {
 	g.version = version
 	g.devices = len(config.Devices)
 	g.channels = make(map[string]string)
+	g.configPoints = map[model.Key]string{}
 	g.properties = make(map[model.Key]struct{})
 	for _, device := range config.Devices {
 		for _, channel := range device.Communication {
 			g.channels[channel.ID] = device.ID
 			for _, property := range channel.Properties {
-				g.properties[model.Key{Device: device.ID, Property: property.ID}] = struct{}{}
+				key := model.Key{Device: device.ID, Property: property.ID}
+				g.properties[key] = struct{}{}
+				g.configPoints[key] = channel.ID
 			}
 		}
 	}
@@ -137,6 +148,8 @@ func (g *Gateway) SetConfig(version uint64, config model.Configuration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.indexConfig(version, config)
+	g.name = config.Name
+	g.publishSummary()
 	for key := range g.latest {
 		if _, ok := g.properties[key]; !ok {
 			delete(g.latest, key)
@@ -162,6 +175,7 @@ func (g *Gateway) Connection(session, state string) {
 	}
 	if g.connection != state {
 		g.connection = state
+		g.publishSummary()
 		g.emit("connectionChanged", map[string]any{"connection": state})
 	}
 }
@@ -190,10 +204,12 @@ func (g *Gateway) applyRecords(session string, at uint64, items []model.Sample) 
 func (g *Gateway) applyRuntime(session string, s model.Snapshot) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.session == "" || session != g.session || g.runtime != nil && g.runtime.Timestamp >= s.Timestamp {
+	if g.session == "" || session != g.session || g.runtime != nil && g.runtime.Timestamp > s.Timestamp {
 		return
 	}
 	g.runtime = &s
+	g.trackSnapshot(s)
+	g.publishSummary()
 	g.emit("runtimeChanged", map[string]any{"runtime": g.currentRuntime()})
 }
 
@@ -253,4 +269,42 @@ func (g *Gateway) emit(kind string, data any) {
 	for s := range g.subs {
 		s.add(Update{kind, data})
 	}
+}
+
+func (g *Gateway) ReportBatch(ctx context.Context, version, at uint64, items []model.Sample) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if ctx.Err() != nil || g.removed {
+		return
+	}
+	if g.hub != nil {
+		g.hub.samples(g.id, at, items)
+	}
+	if t := &g.track; t.matched && t.version == version {
+		for _, r := range items {
+			k := r.Key()
+			p, ok := t.points[k]
+			if !ok || t.connections[p.channel] != "" || at <= t.recovered[p.channel] || at < p.at {
+				continue
+			}
+			p.at = at
+			p.state = "ok"
+			if r.Code != "" {
+				p.state = "issue"
+			}
+			t.points[k] = p
+		}
+		g.publishSummary()
+	}
+	result := make([]Latest, 0, len(items))
+	for _, r := range items {
+		latest := Latest{r, at}
+		result = append(result, latest)
+		if g.runtime != nil && g.runtime.Version == version && g.version == version {
+			if _, ok := g.properties[r.Key()]; ok && g.latest[r.Key()].Timestamp <= at {
+				g.latest[r.Key()] = latest
+			}
+		}
+	}
+	g.emit("recordsChanged", result)
 }

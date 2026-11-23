@@ -90,40 +90,30 @@ func (s *Service) checkDraft(ctx context.Context, id, expected string) error {
 	return err
 }
 
-func (s *Service) SaveDraft(ctx context.Context, id, actor, expected string, config model.Configuration) (DraftView, error) {
+func (s *Service) SaveDraft(ctx context.Context, id, expected string, config model.Configuration) (DraftView, error) {
 	s.writes.Lock()
+	defer s.writes.Unlock()
 	if err := s.checkDraft(ctx, id, expected); err != nil {
-		s.writes.Unlock()
 		return DraftView{}, err
 	}
 	view, err := s.repo.SaveDraft(ctx, id, config)
-	var result DraftView
-	if err == nil {
-		result, err = s.draftView(id, view, true)
-	}
-	s.writes.Unlock()
-	if err == nil {
-		s.audit(ctx, id, "config.draft.saved", actor, view.Version, nil)
-	}
-	return result, err
-}
-
-func (s *Service) DiscardDraft(ctx context.Context, id, actor, expected string) (DraftView, error) {
-	s.writes.Lock()
-	if err := s.checkDraft(ctx, id, expected); err != nil {
-		s.writes.Unlock()
+	if err != nil {
 		return DraftView{}, err
 	}
-	view, deleted, err := s.repo.DiscardDraft(ctx, id)
-	var result DraftView
-	if err == nil {
-		result, err = s.draftView(id, view, false)
+	return s.draftView(id, view, true)
+}
+
+func (s *Service) DiscardDraft(ctx context.Context, id, expected string) (DraftView, error) {
+	s.writes.Lock()
+	defer s.writes.Unlock()
+	if err := s.checkDraft(ctx, id, expected); err != nil {
+		return DraftView{}, err
 	}
-	s.writes.Unlock()
-	if err == nil && deleted {
-		s.audit(ctx, id, "config.draft.discarded", actor, view.Version, nil)
+	view, _, err := s.repo.DiscardDraft(ctx, id)
+	if err != nil {
+		return DraftView{}, err
 	}
-	return result, err
+	return s.draftView(id, view, false)
 }
 
 func (s *Service) Publish(ctx context.Context, id, actor, expected string) (DraftView, error) {

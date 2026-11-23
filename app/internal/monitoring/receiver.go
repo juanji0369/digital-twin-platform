@@ -3,7 +3,6 @@ package monitoring
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -45,9 +44,9 @@ func (r *Receiver) Snapshot(ctx context.Context, gateway *Gateway, session strin
 	if !valid {
 		return ErrInvalidSnapshot
 	}
-	if err := r.audit.Snapshot(ctx, gateway.id, canonical); err != nil {
-		return fmt.Errorf("状态事件写入失败：%w", err)
-	}
 	gateway.applyRuntime(session, canonical)
+	if err := r.audit.Snapshot(ctx, gateway.id, canonical); err != nil {
+		slog.Error("状态事件写入失败", "gateway", gateway.id, "error", err)
+	}
 	return nil
 }

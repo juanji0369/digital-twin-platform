@@ -5,6 +5,9 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
+	"io"
 	"sync"
 	"time"
 
@@ -40,6 +43,8 @@ func (s *Session) ID() string                { return s.id }
 func (s *Session) View() *monitoring.Gateway { return s.view }
 
 type Service struct {
+	Dashboard      *monitoring.Hub
+	streams        map[streamKey]*Stream
 	views          map[string]*monitoring.Gateway
 	tokens         map[string][sha256.Size]byte
 	timeout, retry time.Duration
@@ -48,7 +53,7 @@ type Service struct {
 }
 
 func New(timeout, retry time.Duration) *Service {
-	return &Service{
+	return &Service{Dashboard: monitoring.NewHub(), streams: make(map[streamKey]*Stream),
 		timeout:  timeout,
 		retry:    retry,
 		views:    make(map[string]*monitoring.Gateway),
@@ -67,6 +72,7 @@ func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.views[id] = monitoring.New(id, view.Version, view.Config)
+	s.views[id].AttachDashboard(view.Config.Name, s.Dashboard)
 	s.tokens[id] = digest
 }
 
@@ -88,6 +94,13 @@ func (s *Service) ApplyConfiguration(id string, view domain.View, newVersion boo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.views[id].SetConfig(view.Version, view.Config)
+	if st := s.streams[streamKey{id, Versions}]; newVersion && st != nil {
+		select {
+		case <-st.Notifications:
+		default:
+		}
+		st.Notifications <- view.Version
+	}
 	if session := s.sessions[id]; newVersion && session != nil && session.version < view.Version {
 		session.version = view.Version
 		select {
@@ -116,6 +129,15 @@ func (s *Service) Remove(id string) {
 }
 
 func (s *Service) disconnect(id string) {
+	for key, st := range s.streams {
+		if key.gateway == id {
+			st.cancel()
+			delete(s.streams, key)
+			if key.method == Status {
+				st.View.Connection(st.ID, "offline")
+			}
+		}
+	}
 	if session := s.sessions[id]; session != nil {
 		session.link.Close()
 		delete(s.sessions, id)
@@ -170,6 +192,24 @@ func (s *Service) current(id string) *Session {
 }
 
 func (s *Service) History(ctx context.Context, id string, filter records.Filter) (records.Page[records.HistoryRecord], error) {
+	if s.current(id) == nil {
+		page := records.Page[records.HistoryRecord]{Data: []records.HistoryRecord{}}
+		msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_HistoryReq{HistoryReq: &pb.HistoryReq{DeviceId: filter.Device, PropertyIds: filter.Properties, From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
+		err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
+			h := body.(*pb.GatewayHistoryMessage).GetHistoryResp()
+			if h == nil {
+				return true, io.ErrUnexpectedEOF
+			}
+			page.Page = h.Page
+			page.Size = h.PageSize
+			page.Total = h.Total
+			for _, r := range h.List {
+				page.Data = append(page.Data, records.HistoryRecord{Sample: wire.SampleModel(r)})
+			}
+			return true, nil
+		})
+		return page, err
+	}
 	session := s.current(id)
 	if session == nil {
 		return records.Page[records.HistoryRecord]{}, ErrGatewayOffline
@@ -180,6 +220,27 @@ func (s *Service) History(ctx context.Context, id string, filter records.Filter)
 }
 
 func (s *Service) StatusHistory(ctx context.Context, id string, filter records.Filter) (records.Page[records.StatusRecord], error) {
+	if s.current(id) == nil {
+		page := records.Page[records.StatusRecord]{Data: []records.StatusRecord{}}
+		msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_StatusHistoryReq{StatusHistoryReq: &pb.StatusHistoryReq{From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
+		err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
+			h := body.(*pb.GatewayHistoryMessage).GetStatusHistoryResp()
+			if h == nil {
+				return true, io.ErrUnexpectedEOF
+			}
+			page.Page = h.Page
+			page.Size = h.PageSize
+			page.Total = h.Total
+			for _, r := range h.List {
+				if r.GatewayId != id {
+					return true, io.ErrUnexpectedEOF
+				}
+				page.Data = append(page.Data, records.SnapshotRecord(id, model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.Status)}))
+			}
+			return true, nil
+		})
+		return page, err
+	}
 	session := s.current(id)
 	if session == nil {
 		return records.Page[records.StatusRecord]{}, ErrGatewayOffline

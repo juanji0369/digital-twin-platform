@@ -70,7 +70,7 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 			GatewayId: "g",
 			Timestamp: 1,
 			Status: wire.Runtime(model.Runtime{
-				Storage: model.Storage{Config: storageOK, Collection: storageOK},
+				Storage: model.Storage{Config: storageOK, Collection: storageOK, Log: storageOK},
 			}),
 		}},
 	}); err != nil {
@@ -100,8 +100,8 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 	if err := <-history; err != nil {
 		t.Fatalf("history response waited for audit: %v", err)
 	}
-	if view.Status().Runtime != nil {
-		t.Fatal("status projection updated before the audit was committed")
+	if view.Status().Runtime == nil {
+		t.Fatal("status projection waited for the audit")
 	}
 	close(audit.resume)
 	reply, err := gateway.Recv()

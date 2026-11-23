@@ -51,6 +51,9 @@ func validName(name string) bool {
 
 func (s *Service) CreateGateway(ctx context.Context, id, name, actor string) (Gateway, string, error) {
 	name = strings.TrimSpace(name)
+	if name == "" {
+		name = id
+	}
 	if !gatewayIDPattern.MatchString(id) || !validName(name) {
 		return Gateway{}, "", fmt.Errorf("%w：网关 ID 须为 1 至 64 个字母、数字、下划线或连字符，且以字母或数字开头。名称须为 1 至 100 字", domain.ErrInvalidGateway)
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
@@ -13,10 +14,11 @@ import (
 )
 
 func (s *Service) Snapshot(ctx context.Context, id string, snapshot model.Snapshot) error {
-	raw, _ := json.Marshal(snapshot)
+	state := records.SnapshotRecord(id, snapshot)
+	raw, _ := json.Marshal(state)
 	hash := sha256.Sum256(append([]byte(id+"\x00"), raw...))
-	details, _ := json.Marshal(map[string]any{"version": snapshot.Version, "status": snapshot.Status})
-	return s.store.AppendEvent(ctx, records.Event{ID: hex.EncodeToString(hash[:]), Type: "gateway.status", GatewayID: &id, OccurredAt: snapshot.Timestamp, ReceivedAt: model.Now(), Details: details})
+	details, _ := json.Marshal(map[string]any{"version": snapshot.Version, "status": state.Status})
+	return s.store.AppendEvent(ctx, records.Event{ID: hex.EncodeToString(hash[:]), Type: "gRPC.StatusReportReq", GatewayID: &id, OccurredAt: snapshot.Timestamp, ReceivedAt: model.Now(), Details: details})
 }
 
 func (s *Service) Local(ctx context.Context, kind, id string, details any) error {
@@ -34,11 +36,70 @@ type Store interface {
 }
 
 type Service struct {
-	store Store
+	store   Store
+	queue   *sync.Cond
+	pending []records.Event
+	closing bool
+	done    chan struct{}
 }
 
 func New(store Store) *Service {
-	return &Service{store: store}
+	s := &Service{store: store, queue: sync.NewCond(&sync.Mutex{}), done: make(chan struct{})}
+	go s.writeEvents()
+	return s
+}
+
+// 以消息产生时间入队，避免写库延迟影响接口响应及事件时间。
+func (s *Service) Publish(kind, gateway string, details any) {
+	data, err := json.Marshal(details)
+	if err != nil {
+		slog.Error("审计事件编码失败", "type", kind, "error", err)
+		return
+	}
+	at := model.Now()
+	e := records.Event{ID: model.ID(), Type: kind, Details: data, OccurredAt: at, ReceivedAt: at}
+	if gateway != "" {
+		e.GatewayID = &gateway
+	}
+	s.queue.L.Lock()
+	defer s.queue.L.Unlock()
+	if !s.closing {
+		s.pending = append(s.pending, e)
+		s.queue.Signal()
+	}
+}
+
+func (s *Service) writeEvents() {
+	defer close(s.done)
+	for {
+		s.queue.L.Lock()
+		for len(s.pending) == 0 && !s.closing {
+			s.queue.Wait()
+		}
+		batch := s.pending
+		s.pending = nil
+		closing := s.closing
+		s.queue.L.Unlock()
+		for _, e := range batch {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			err := s.store.AppendEvent(ctx, e)
+			cancel()
+			if err != nil {
+				slog.Error("审计事件写入失败", "type", e.Type, "error", err)
+			}
+		}
+		if closing {
+			return
+		}
+	}
+}
+
+func (s *Service) Close() {
+	s.queue.L.Lock()
+	s.closing = true
+	s.queue.Signal()
+	s.queue.L.Unlock()
+	<-s.done
 }
 
 func (s *Service) Events(ctx context.Context, filter records.Filter) (records.Page[records.Event], error) {

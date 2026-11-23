@@ -27,10 +27,10 @@ func ValidBatch(id string, reportedAt uint64, items []model.Sample) bool {
 
 func NormalizeSnapshot(snapshot model.Snapshot) (model.Snapshot, bool) {
 	validState := func(state model.State) bool {
-		return state.Status != "" && state.Timestamp > 0
+		return state.Status != ""
 	}
 	status := snapshot.Status
-	if snapshot.Timestamp == 0 || !validState(status.Storage.Config) || !validState(status.Storage.Collection) {
+	if snapshot.Timestamp == 0 || !validState(status.Storage.Config) || !validState(status.Storage.Collection) || !validState(status.Storage.Log) {
 		return model.Snapshot{}, false
 	}
 	issues := make([]model.Issue, 0, len(status.ConnectionIssues))

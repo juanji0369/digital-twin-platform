@@ -70,6 +70,9 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 	comms := map[string]bool{}
 	for i := range c.Devices {
 		d := &c.Devices[i]
+		if d.GatewayID == "" {
+			d.GatewayID = id
+		}
 		if d.GatewayID != id {
 			return fmt.Errorf("设备归属网关错误")
 		}
@@ -86,6 +89,9 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 		points := map[string]bool{}
 		for j := range d.Communication {
 			comm := &d.Communication[j]
+			if endpoint := endpointID(*comm); endpoint != "" {
+				comm.ID = endpoint
+			}
 			if comm.ID == "" && assignIDs {
 				comm.ID = model.ID()
 			}
@@ -114,9 +120,36 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 	return nil
 }
 
+// 端点完整后使用协议约定的标识；未填完的草稿仍可使用临时标识。
+func endpointID(c model.Communication) string {
+	o, err := model.DecodeOptions[model.ConnectionOptions](c.Config)
+	if err != nil {
+		return ""
+	}
+	switch c.Protocol {
+	case "MODBUS_TCP":
+		if o.Host != "" && o.Port != 0 {
+			return fmt.Sprintf("MODBUS_TCP:%s:%d", o.Host, o.Port)
+		}
+	case "TCP":
+		if o.ListenHost != "" && o.ListenPort != 0 {
+			return fmt.Sprintf("TCP:%s:%d", o.ListenHost, o.ListenPort)
+		}
+	case "MQTT":
+		if o.Broker != "" && o.ClientID != "" {
+			return "MQTT:" + o.Broker + ":" + o.ClientID
+		}
+	case "OPC_UA":
+		if o.Endpoint != "" {
+			return "OPC_UA:" + o.Endpoint
+		}
+	}
+	return ""
+}
+
 func Validate(c model.Configuration) error {
 	tcp := map[string]bool{}
-	mqttClients := make(map[[2]string]string)
+	mqttClients := make(map[string]string)
 	for _, d := range c.Devices {
 		if len(d.Communication) == 0 {
 			return fmt.Errorf("设备 %q 至少需要一个通信配置", d.ID)
@@ -134,9 +167,9 @@ func Validate(c model.Configuration) error {
 				}
 				tcp[key] = true
 			case "MQTT":
-				key := [2]string{mqttEndpoint(o.Broker), o.ClientID}
+				key := mqttEndpoint(o.Broker)
 				if previous := mqttClients[key]; previous != "" {
-					return fmt.Errorf("通信配置 %q 和 %q 的 MQTT 客户端 ID 重复", previous, comm.ID)
+					return fmt.Errorf("通信配置 %q 和 %q 的 MQTT broker 端点重复", previous, comm.ID)
 				}
 				mqttClients[key] = comm.ID
 			}

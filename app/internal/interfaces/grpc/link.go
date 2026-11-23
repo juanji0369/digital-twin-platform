@@ -27,7 +27,7 @@ func (l *gatewayLink) NotifyVersion(ctx context.Context, version uint64) error {
 
 func (l *gatewayLink) History(ctx context.Context, f records.Filter) (records.Page[records.HistoryRecord], error) {
 	response, err := l.Call(ctx, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_HistoryReq{
-		HistoryReq: &pb.HistoryReq{DeviceId: f.Device, PropertyIds: f.Properties, From: f.From, To: f.To, PageSize: f.Size, Cursor: f.Cursor, Timestamp: model.Now()}}})
+		HistoryReq: &pb.HistoryReq{DeviceId: f.Device, PropertyIds: f.Properties, From: f.From, To: f.To, PageSize: f.Size, Page: f.Page, Timestamp: model.Now()}}})
 	if err != nil {
 		return records.Page[records.HistoryRecord]{}, err
 	}
@@ -35,16 +35,16 @@ func (l *gatewayLink) History(ctx context.Context, f records.Filter) (records.Pa
 	if h == nil {
 		return records.Page[records.HistoryRecord]{}, errors.New("历史响应缺少数据")
 	}
-	page := records.Page[records.HistoryRecord]{Data: []records.HistoryRecord{}, NextCursor: h.NextCursor}
-	for _, r := range h.Records {
-		page.Data = append(page.Data, records.HistoryRecord{ID: r.RecordId, Sample: wire.SampleModel(r.Sample), StoredAt: r.StoredAt})
+	page := records.Page[records.HistoryRecord]{Data: []records.HistoryRecord{}, Page: h.Page, Size: h.PageSize, Total: h.Total}
+	for _, r := range h.List {
+		page.Data = append(page.Data, records.HistoryRecord{Sample: wire.SampleModel(r)})
 	}
 	return page, nil
 }
 
 func (l *gatewayLink) StatusHistory(ctx context.Context, f records.Filter) (records.Page[records.StatusRecord], error) {
 	response, err := l.Call(ctx, &pb.AppMessage{RequestId: model.ID(), Body: &pb.AppMessage_StatusHistoryReq{
-		StatusHistoryReq: &pb.StatusHistoryReq{From: f.From, To: f.To, PageSize: f.Size, Cursor: f.Cursor, Timestamp: model.Now()}}})
+		StatusHistoryReq: &pb.StatusHistoryReq{From: f.From, To: f.To, PageSize: f.Size, Page: f.Page, Timestamp: model.Now()}}})
 	if err != nil {
 		return records.Page[records.StatusRecord]{}, err
 	}
@@ -52,16 +52,9 @@ func (l *gatewayLink) StatusHistory(ctx context.Context, f records.Filter) (reco
 	if h == nil {
 		return records.Page[records.StatusRecord]{}, errors.New("状态历史响应缺少数据")
 	}
-	page := records.Page[records.StatusRecord]{Data: []records.StatusRecord{}, NextCursor: h.NextCursor}
-	for _, r := range h.Records {
-		item := records.StatusRecord{ID: r.EventId, GatewayID: l.gatewayID, OccurredAt: r.OccurredAt, Version: r.Version, Issues: []model.Issue{},
-			Storage: map[string]model.State{}, RequestID: r.RequestId, CompletedAt: r.CompletedAt, Success: r.Success, FailureReason: r.FailureReason, StoredAt: r.StoredAt}
-		for _, i := range r.ConnectionIssues {
-			item.Issues = append(item.Issues, wire.IssueModel(i))
-		}
-		for k, s := range r.StorageIssues {
-			item.Storage[k] = wire.StateModel(s)
-		}
+	page := records.Page[records.StatusRecord]{Data: []records.StatusRecord{}, Page: h.Page, Size: h.PageSize, Total: h.Total}
+	for _, r := range h.List {
+		item := records.SnapshotRecord(r.GatewayId, model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.Status)})
 		page.Data = append(page.Data, item)
 	}
 	return page, nil

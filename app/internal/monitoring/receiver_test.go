@@ -81,14 +81,14 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 	ok := model.State{Status: "OK", Timestamp: 1}
 	issue := model.State{Status: "TIMEOUT", Timestamp: 1}
 	snapshot := model.Snapshot{Timestamp: 10, Status: model.Runtime{
-		Storage: model.Storage{Config: ok, Collection: ok},
+		Storage: model.Storage{Config: ok, Collection: ok, Log: ok},
 		ConnectionIssues: []model.Issue{
 			{DeviceID: "z", CommunicationID: "old", State: issue},
 			{DeviceID: "d", CommunicationID: "c", State: issue},
 		},
 	}}
-	if err := receiver.Snapshot(t.Context(), gateway, "current", snapshot); !errors.Is(err, log.failure) || gateway.Status().Runtime != nil {
-		t.Fatalf("audit failure must leave projection empty: %v", err)
+	if err := receiver.Snapshot(t.Context(), gateway, "current", snapshot); err != nil || gateway.Status().Runtime == nil {
+		t.Fatalf("audit failure must allow projection to update: %v", err)
 	}
 	log.failure = nil
 	if err := receiver.Snapshot(t.Context(), gateway, "current", snapshot); err != nil {
@@ -108,7 +108,7 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 	if len(log.snapshots) != 2 || gateway.Status().Runtime.Timestamp != 10 {
 		t.Fatal("an older snapshot must be audited without replacing the projection")
 	}
-	snapshot.Status.Storage.Config.Timestamp = 0
+	snapshot.Status.Storage.Config.Status = ""
 	if err := receiver.Snapshot(t.Context(), gateway, "current", snapshot); !errors.Is(err, ErrInvalidSnapshot) || len(log.snapshots) != 2 {
 		t.Fatalf("invalid snapshot must be rejected before audit: %v", err)
 	}

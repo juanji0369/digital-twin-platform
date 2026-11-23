@@ -90,7 +90,7 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	}
 	merged, err := wire.ApplyConfig(gateway, 1, delta)
 	if err != nil || len(merged.Devices[0].Communication) != 1 || len(merged.Devices[0].Communication[0].Properties) != 2 ||
-		merged.Devices[0].Communication[0].ID != "b" || merged.Devices[0].Communication[0].Properties[0].ID != "point" {
+		merged.Devices[0].Communication[0].ID != "TCP:127.0.0.1:9102" || merged.Devices[0].Communication[0].Properties[0].ID != "point" {
 		t.Fatalf("migrated configuration %+v: %v", merged, err)
 	}
 	same, err := queries.GatewayDelta(ctx, "g", 2)
@@ -107,4 +107,36 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	if len(ahead.Ignore) != 0 || len(ahead.Devices) != 2 {
 		t.Fatalf("gateway-ahead result %v", ahead)
 	}
+	// 两个网关可使用相同端点。一个网关修改端口后，只迁移自身功能。
+	second := model.Configuration{GatewayID: "other", Devices: []model.Device{{ID: "other-device", Communication: []model.Communication{makeComm("", 9102, "point")}}}}
+	if _, err := repo.SaveDraft(ctx, "other", second); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := repo.Publish(ctx, "other"); err != nil {
+		t.Fatal(err)
+	}
+	device.Communication[0].Config = makeComm("", 9500, "").Config
+	if _, err := repo.SaveDraft(ctx, "g", template); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := repo.Publish(ctx, "g"); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := queries.GatewayDelta(ctx, "g", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := wire.ApplyConfig(merged, 2, configResponse(replacement))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channels := updated.Devices[0].Communication
+	if len(channels) != 1 || channels[0].ID != "TCP:127.0.0.1:9500" || len(channels[0].Properties) != 2 || channels[0].Properties[0].ID != "point" || channels[0].Properties[1].ID != "same" {
+		t.Fatalf("unexpected replacement: %+v", channels)
+	}
+	other, _, err := repo.Current(ctx, "other")
+	if err != nil || other.Config.Devices[0].Communication[0].ID != "TCP:127.0.0.1:9102" {
+		t.Fatalf("other gateway changed: %+v, %v", other, err)
+	}
+
 }

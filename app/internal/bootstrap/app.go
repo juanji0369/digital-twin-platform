@@ -63,9 +63,13 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	days, err := settings.Number("APP_EVENT_RETENTION_DAYS", 30)
+	days, err := settings.Number("APP_EVENT_RETENTION_DAYS", 7)
 	if err != nil || days > 36500 {
 		return fmt.Errorf("APP_EVENT_RETENTION_DAYS 需要 1 至 36500")
+	}
+	limit, err := settings.Number("APP_EVENT_RECORD_LIMIT", 1000000)
+	if err != nil {
+		return err
 	}
 	static := settings.Env("APP_WEB_PATH", "./frontend/dist")
 	if _, err = os.Stat(filepath.Join(static, "index.html")); err != nil {
@@ -76,21 +80,22 @@ func Run(ctx context.Context) error {
 		return err
 	}
 	defer repo.Close()
-	events, err := records.Open(filepath.Join(data, "events.duckdb"), map[records.Table]records.Policy{records.Events: {Retention: time.Duration(days) * 24 * time.Hour}})
+	events, err := records.Open(filepath.Join(data, "events.duckdb"), map[records.Table]records.Policy{records.Events: {Retention: time.Duration(days) * 24 * time.Hour, Limit: limit}})
 	if err != nil {
 		return err
 	}
 	defer events.Close()
-	users, err := accounts.Open(ctx, filepath.Join(data, "accounts.sqlite"), os.Getenv("APP_PRESET_PASSWORD"))
+	users, err := accounts.New(os.Getenv("APP_ADMIN_USERNAME"), os.Getenv("APP_ADMIN_PASSWORD_HASH"), os.Getenv("APP_JWT_SECRET"))
 	if err != nil {
 		return err
 	}
-	defer users.Close()
+
 	registry, err := repo.Registrations(ctx)
 	if err != nil {
 		return err
 	}
 	auditing := audit.New(events)
+	defer auditing.Close()
 	queries := application.NewQueries(repo)
 	receiver := monitoring.NewReceiver(auditing, timeout)
 	sessions := connectivity.New(timeout, retry)
