@@ -57,8 +57,8 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	if err != nil || !changed || versionChanged || v.Version != 1 {
 		t.Fatalf("display-only publish %+v, %t, %t, %v", v, changed, versionChanged, err)
 	}
-	if _, changed, _, err = repo.Publish(ctx, "g"); err != nil || changed {
-		t.Fatalf("repeat publish %t, %v", changed, err)
+	if _, _, _, err = repo.Publish(ctx, "g"); !errors.Is(err, domain.ErrNoDraft) {
+		t.Fatalf("repeat publish: %v", err)
 	}
 
 	// 移迁同一个功能并移除空通信组，设备内另一功能通过 ignore 保留。

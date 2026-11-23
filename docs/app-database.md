@@ -8,7 +8,7 @@ SQLite 启用 WAL、FULL 同步与外键约束。
 
 ### 配置库
 
-`configuration.sqlite` 按网关保存一份完整配置草稿，每次保存覆盖该网关的草稿。发布在同一事务内读取当前草稿并提交配置和版本变更。
+`configuration.sqlite` 按网关保存一份完整配置草稿，每次保存覆盖该网关的草稿。发布在同一事务内读取当前草稿、写入配置和版本变更，并删除 `gateway_drafts` 中该网关的记录。
 
 #### gateways
 

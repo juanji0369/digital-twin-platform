@@ -202,10 +202,16 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	}
 	request("POST", config2+"/publish", "", other, 200, nil)
 	request("GET", config2+"/draft", "", operator, 200, &afterRead)
-	if afterRead.Version != 1 || afterRead.Config.ReportInterval != 2300 {
+	if afterRead.HasDraft || afterRead.Version != 1 || afterRead.Config.ReportInterval != 2300 {
 		t.Fatalf("published draft: %+v", afterRead)
 	}
-	request("DELETE", config2+"/draft", "", operator, 200, nil)
+	request("PUT", config2+"/draft", draftB, operator, 200, nil)
+	request("POST", config2+"/publish", "", operator, 200, nil)
+	request("GET", config2+"/draft", "", operator, 200, &afterRead)
+	if afterRead.HasDraft || afterRead.Version != 1 || afterRead.Config.ReportInterval != 2300 {
+		t.Fatalf("unchanged draft after publish: %+v", afterRead)
+	}
+	request("POST", config2+"/publish", "", operator, 409, nil)
 	const duplicateMQTT = `{
 		"name":"二号","gatewayId":"g2","reportInterval":1000,"devices":[
 			{"id":"mqtt-a","gatewayId":"g2","communication":[{"id":"client-a","protocol":"MQTT",
@@ -267,12 +273,13 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	draft := `{"name":"一号机组","gatewayId":"g1","reportInterval":500,"devices":[{"id":"d1","gatewayId":"g1","communication":[{"id":"c1","protocol":"TCP","config":{"listenHost":"127.0.0.1","deviceIp":"127.0.0.1","listenPort":9101,"framing":{"mode":"fixedLength","frameLength":4,"maxFrameLength":5}},"properties":[{"id":"p1","config":{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}}]}]}]}`
 	readDraft("PUT", draft, 0, true)
 	request("POST", config+"/publish", "", operator, 200, nil)
-	readDraft("GET", "", 1, true)
+	readDraft("GET", "", 1, false)
 	readDraft("PUT", `{"name":"一号机组","gatewayId":"g1","reportInterval":1000,"devices":[{"id":"d1","gatewayId":"g1","communication":[]}]}`, 1, true)
 	rejected := request("POST", config+"/publish", "", operator, 400, nil)
 	if !strings.Contains(rejected.Body.String(), "至少需要一个通信配置") {
 		t.Fatalf("unexpected publish error: %s", rejected.Body)
 	}
+	readDraft("GET", "", 1, true)
 	var published domain.View
 	request("GET", config, "", operator, 200, &published)
 	if published.Version != 1 || len(published.Config.Devices) != 1 || len(published.Config.Devices[0].Communication) != 1 {

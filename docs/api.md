@@ -238,7 +238,7 @@ HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响
 
 #### 发布配置
 
-`POST /api/gateway/{gatewayId}/config/publish`。发布事务读取并校验当前已保存的草稿。每台设备至少有一个通信配置，每个通信配置至少有一个功能。
+`POST /api/gateway/{gatewayId}/config/publish`。发布当前已保存的草稿。每台设备至少有一个通信配置，每个通信配置至少有一个功能。成功后清除该网关的草稿，此时读取草稿返回已发布配置，`hasDraft` 为 `false`。
 
 **请求**
 
@@ -253,6 +253,7 @@ HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响
 
 - `400` 配置校验失败，草稿可继续编辑。
 - `404` 网关未找到。
+- `409` 该网关没有已保存的草稿。
 
 ### 网关查询
 
