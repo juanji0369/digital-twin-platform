@@ -1,6 +1,6 @@
 # 工业设备监控平台
 
-App 管理网关、配置发布和审计。Gateway 独立运行，通过 TCP、Modbus TCP、MQTT 和 OPC UA 采集数据并在本地保存历史，通过 TLS gRPC 双向流连接 App。Frontend 提供监控大屏和网关管理。
+App 管理网关、配置发布和审计。Gateway 独立运行，通过 TCP、Modbus TCP、MQTT 和 OPC UA 采集数据并在本地保存历史。Gateway 通过 TLS 连接 App，在同一个 gRPC channel 上发起 unary 调用并建立各功能所需的流。Frontend 提供独立的监控大屏和管理端。
 
 ## 环境
 
@@ -38,36 +38,29 @@ App 使用 `data/tls/app/app.pem` 和 `data/tls/app/app.key`。将 `data/tls/ca/
 ## 1. 构建 Frontend
 
 ```sh
-cd frontend
-bun install --frozen-lockfile
-bun run build
+(cd frontend && bun install --frozen-lockfile && bun run build)
 ```
 
 构建输出位于 `frontend/dist`。App 通过 HTTPS 提供页面与 API。前端开发服务、代理与类型检查见 [Frontend 启动说明](frontend/README.md)。
 
 ## 2. 启动 App
 
-App 首次启动时在 `APP_DATA_PATH/accounts.sqlite` 写入预设账号 `operator`，所有登录账号使用同一权限。首次运行前，在 Bash 或 Zsh 输入该账号的初始密码。
+启动前在部署配置中提供固定管理员的账号、密码哈希和 JWT 签名密钥。登录成功后，App 将 JWT 写入 `HttpOnly` Cookie。 [管理端认证设计](docs/app.md#管理端认证)
 
 ```sh
-read -r -s APP_PRESET_PASSWORD
-export APP_PRESET_PASSWORD
 CGO_ENABLED=1 APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tls/app/app.key" \
   go run ./app/cmd/app
 ```
 
-输入密码后按回车。SQLite 保存带随机盐的密码哈希。后续启动直接使用数据库中的凭据，可省略 `APP_PRESET_PASSWORD`。
-
 | 环境变量 | 默认值 |
 | --- | --- |
 | `APP_TLS_CERT`、`APP_TLS_KEY` | 必填，PEM 证书链与私钥 |
-| `APP_PRESET_PASSWORD` | 首次初始化时必填，长度 12 至 1024 字节 |
 | `APP_DATA_PATH` | `./data/app` |
 | `APP_WEB_PATH` | `./frontend/dist` |
 | `APP_HTTP_ADDR` | `127.0.0.1:8443` |
 | `APP_GRPC_ADDR` | `127.0.0.1:9443` |
 
-打开 <https://127.0.0.1:8443/management/gateways>，以 `operator` 登录并创建网关。保存界面显示的接入凭据。
+打开 <https://127.0.0.1:8443/management/gateways>，使用部署时配置的管理员账号登录并创建网关。保存界面显示的接入凭据。
 
 ## 3. 启动 Gateway
 
@@ -81,19 +74,19 @@ CGO_ENABLED=1 APP_GRPC_ADDR=127.0.0.1:9443 APP_CA_CERT="$PWD/data/tls/ca/ca.pem"
   go run ./gateway/cmd/gateway
 ```
 
-`read` 等待输入网关 Token，输入后按回车。多个 Gateway 实例需要各自的数据库路径和本机状态端口。
+`read` 等待输入网关 Token，输入后按回车。多个 Gateway 实例需要使用独立的本地数据目录和本机状态端口。
 
-在管理端删除网关会清除该网关在 App 中的配置和接入凭据。重新登记相同 ID 后，使用新 Token 和新的 `SQLITE_PATH` 启动 Gateway，避免沿用上一次登记的配置版本。
+在管理端删除网关会清除该网关在 App 中的配置和接入凭据。重新登记相同 ID 后，使用新 Token 和空的 `GATEWAY_CONFIG_DIR` 启动 Gateway，使其从版本 0 拉取配置。 [网关本地存储](docs/gateway-database.md#配置文件)
 
 | 环境变量 | 默认值 |
 | --- | --- |
 | `GATEWAY_ID`、`GATEWAY_TOKEN`、`APP_GRPC_ADDR` | 必填 |
 | `APP_CA_CERT` | 系统信任根 |
-| `SQLITE_PATH` | `./data/gateway/configuration.sqlite` |
+| `GATEWAY_CONFIG_DIR` | `./data/gateway/config` |
 | `BUSINESS_DATA_PATH` | `./data/gateway/business` |
 | `GATEWAY_STATUS_ADDR` | `127.0.0.1:9080` |
 
-在管理端配置设备、通信参数和采集项，保存并发布。Gateway 连接后获取配置并采集。访问 <https://127.0.0.1:8443/dashboard> 查看网关的总体状态和实时读数。
+在管理端配置设备、通信参数和采集项，保存并发布。Gateway 连接后获取配置并采集。访问 <https://127.0.0.1:8443/dashboard> 查看网关状态和汇总。在「配置曲线」中选择要订阅的功能，保存后查看实时读数曲线。
 
 ## 开发检查与协议生成
 
@@ -102,7 +95,7 @@ go test ./api/... ./app/... ./gateway/... ./internal/...
 (cd frontend && bun run lint && bun run typecheck && bun run build)
 ```
 
-[设计文档](docs/README.md)包含 API、配置与存储规则。双向流定义见 [monitoring.proto](api/monitoring/monitoring.proto)。生成工具需要 protoc 32.1、protoc-gen-go 1.36.9 和 protoc-gen-go-grpc 1.5.1。
+[设计文档](docs/README.md)包含 API、配置与存储规则。仓库的 RPC 定义见 [monitoring.proto](api/monitoring/monitoring.proto)。生成工具需要 protoc 32.1、protoc-gen-go 1.36.9 和 protoc-gen-go-grpc 1.5.1。
 
 ```sh
 ./scripts/generate-proto.sh
