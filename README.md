@@ -4,7 +4,7 @@ App 管理网关、配置发布和审计。Gateway 独立运行，通过 TCP、M
 
 ## 环境
 
-| 项目 | 所需环境 |
+| 项目 | 开发环境 |
 | --- | --- |
 | App | Go 1.27.3，启用 CGO，C 编译器，读写数据目录的权限，TLS 证书和私钥 |
 | Gateway | Go 1.27.3，启用 CGO，C 编译器，读写数据目录的权限，可访问 App gRPC 及设备网络 |
@@ -46,6 +46,20 @@ App 使用 `data/tls/app/app.pem` 和 `data/tls/app/app.key`。将 `data/tls/ca/
 ## 2. 启动 App
 
 启动前在部署配置中提供固定管理员的账号、密码哈希和 JWT 签名密钥。登录成功后，App 将 JWT 写入 `HttpOnly` Cookie。 [管理端认证设计](docs/app.md#管理端认证)
+
+首次部署时，可在启动 App 的同一个终端运行以下命令。
+
+```sh
+export APP_ADMIN_USERNAME=admin
+export APP_ADMIN_PASSWORD_HASH="$(htpasswd -nBC 12 "$APP_ADMIN_USERNAME" | cut -d: -f2-)"
+export APP_JWT_SECRET="$(openssl rand -hex 32)"
+```
+
+`htpasswd` 会提示输入两次密码。登录时使用配置的用户名和输入的原始密码。`openssl rand -hex 32` 生成 64 个十六进制字符，可直接用作签名密钥。
+
+将生成的哈希和密钥保存到部署配置，重启时复用。更换签名密钥会使已有登录失效。若将 bcrypt 哈希直接写入 Shell 脚本，用单引号包住完整哈希，避免其中的 `$` 被展开。
+
+完成配置后启动 App。
 
 ```sh
 CGO_ENABLED=1 APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tls/app/app.key" \
