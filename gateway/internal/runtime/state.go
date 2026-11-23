@@ -122,21 +122,8 @@ func (g *Gateway) changedLocked() {
 	}}, g.debounceDelay)
 }
 
-func (g *Gateway) streamReady() {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.applying {
-		g.streamSnapshot = true
-		return
-	}
-	g.debounce = false
-	g.scheduler.Remove("state.debounce")
-	g.takeSnapshotLocked()
-}
-
 func (g *Gateway) takeSnapshotLocked() {
 	g.dirty = false
-	g.streamSnapshot = false
 	snapshot := g.latestSnapshot
 	if snapshot.Timestamp == 0 {
 		snapshot = g.snapshotLocked()

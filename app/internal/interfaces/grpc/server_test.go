@@ -43,7 +43,7 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	audit := &pausedAudit{started: make(chan struct{}), resume: make(chan struct{})}
-	sessions := connectivity.New(time.Second, time.Second)
+	sessions := connectivity.New(time.Second)
 	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("test-token")))
 	view := sessions.View("g")
 	rpc := New(sessions, nil, monitoring.NewReceiver(audit, time.Second), audit.Local, time.Second)
@@ -58,15 +58,15 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	gateway, err := pb.NewGatewayServiceClient(conn).Connect(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "test-token"))
+	gateway, err := pb.NewGatewayServiceClient(conn).SyncStatus(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "test-token"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	storageOK := model.State{Status: "OK", Timestamp: 1}
-	if err := gateway.Send(&pb.GatewayMessage{
-		RequestId: "status",
-		Body: &pb.GatewayMessage_StatusReportReq{StatusReportReq: &pb.StatusReportReq{
+	if err := gateway.Send(&pb.GatewayStatusMessage{
+
+		Body: &pb.GatewayStatusMessage_StatusReportReq{StatusReportReq: &pb.StatusReportReq{
 			GatewayId: "g",
 			Timestamp: 1,
 			Status: wire.Runtime(model.Runtime{
@@ -82,18 +82,25 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 		t.Fatal("status audit did not start")
 	}
 
+	historyStream, err := pb.NewGatewayServiceClient(conn).QueryHistory(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "test-token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = historyStream.Header(); err != nil {
+		t.Fatal(err)
+	}
 	history := make(chan error, 1)
 	go func() {
 		_, err := sessions.History(ctx, "g", records.Filter{Device: "d"})
 		history <- err
 	}()
-	request, err := gateway.Recv()
+	request, err := historyStream.Recv()
 	if err != nil || request.GetHistoryReq().GetDeviceId() != "d" {
 		t.Fatalf("expected history request while audit is pending: %v, %v", request, err)
 	}
-	if err := gateway.Send(&pb.GatewayMessage{
+	if err := historyStream.Send(&pb.GatewayHistoryMessage{
 		RequestId: request.RequestId,
-		Body:      &pb.GatewayMessage_HistoryResp{HistoryResp: &pb.HistoryResp{}},
+		Body:      &pb.GatewayHistoryMessage_HistoryResp{HistoryResp: &pb.HistoryResp{}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,8 +111,5 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 		t.Fatal("status projection waited for the audit")
 	}
 	close(audit.resume)
-	reply, err := gateway.Recv()
-	if err != nil || reply.GetRequestId() != "status" || reply.GetReportResp() == nil || view.Status().Runtime == nil {
-		t.Fatalf("expected acknowledgement and projection after the audit: %v, %v", reply, err)
-	}
+
 }

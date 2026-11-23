@@ -40,25 +40,21 @@ type Gateway struct {
 	connections                                             map[string]*connection
 	timeout, retry, debounceDelay, archiveEvery, archiveAge time.Duration
 	stateCapacity, latestCapacity                           int
-	queryWG                                                 sync.WaitGroup
 
-	configMu                                                    sync.Mutex
-	mu                                                          sync.Mutex
-	stream                                                      *stream
-	request                                                     *syncRequest
-	syncVersion                                                 uint64
-	config                                                      model.Configuration
-	version                                                     uint64
-	deviceTotal, connectionTotal, propertyTotal                 uint32
-	active                                                      map[string]*connection
-	issues                                                      map[string]model.Issue
-	storage                                                     model.Storage
-	configFaults, collectionFaults                              map[string]string
-	beforeApply                                                 model.Snapshot
-	applying, closing, debounce, dirty, sending, streamSnapshot bool
-	debounceVersion                                             uint64
-	latestSnapshot                                              model.Snapshot
-	pending                                                     []model.Snapshot
+	configMu                                    sync.Mutex
+	mu                                          sync.Mutex
+	config                                      model.Configuration
+	version                                     uint64
+	deviceTotal, connectionTotal, propertyTotal uint32
+	active                                      map[string]*connection
+	issues                                      map[string]model.Issue
+	storage                                     model.Storage
+	configFaults, collectionFaults              map[string]string
+	beforeApply                                 model.Snapshot
+	applying, closing, debounce, dirty, sending bool
+	debounceVersion                             uint64
+	latestSnapshot                              model.Snapshot
+	pending                                     []model.Snapshot
 
 	latestMu     sync.Mutex
 	latest       map[model.Key]model.Sample
@@ -227,9 +223,6 @@ func Run(ctx context.Context) error {
 	}
 	g.mu.Lock()
 	g.closing = true
-	if g.request != nil && !g.request.applying {
-		g.request.cancel()
-	}
 	g.mu.Unlock()
 	shutdown, complete := context.WithTimeout(context.Background(), c.shutdown)
 	defer complete()
@@ -244,7 +237,6 @@ func Run(ctx context.Context) error {
 	g.finishStates(shutdown)
 	stopPlatform()
 	<-platformDone
-	g.queryWG.Wait()
 	for _, co := range g.connections {
 		co.cancel()
 		if co.driver != nil {

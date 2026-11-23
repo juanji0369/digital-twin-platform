@@ -22,43 +22,20 @@ var (
 	ErrGatewayOffline     = errors.New("网关离线")
 )
 
-type Link interface {
-	Context() context.Context
-	Close()
-	NotifyVersion(context.Context, uint64) error
-	History(context.Context, records.Filter) (records.Page[records.HistoryRecord], error)
-	StatusHistory(context.Context, records.Filter) (records.Page[records.StatusRecord], error)
-}
-
-type Session struct {
-	id        string
-	gatewayID string
-	view      *monitoring.Gateway
-	link      Link
-	notify    chan struct{}
-	version   uint64
-}
-
-func (s *Session) ID() string                { return s.id }
-func (s *Session) View() *monitoring.Gateway { return s.view }
-
 type Service struct {
-	Dashboard      *monitoring.Hub
-	streams        map[streamKey]*Stream
-	views          map[string]*monitoring.Gateway
-	tokens         map[string][sha256.Size]byte
-	timeout, retry time.Duration
-	mu             sync.Mutex
-	sessions       map[string]*Session
+	Dashboard *monitoring.Hub
+	streams   map[streamKey]*Stream
+	views     map[string]*monitoring.Gateway
+	tokens    map[string][sha256.Size]byte
+	timeout   time.Duration
+	mu        sync.Mutex
 }
 
-func New(timeout, retry time.Duration) *Service {
+func New(timeout time.Duration) *Service {
 	return &Service{Dashboard: monitoring.NewHub(), streams: make(map[streamKey]*Stream),
-		timeout:  timeout,
-		retry:    retry,
-		views:    make(map[string]*monitoring.Gateway),
-		tokens:   make(map[string][sha256.Size]byte),
-		sessions: make(map[string]*Session),
+		timeout: timeout,
+		views:   make(map[string]*monitoring.Gateway),
+		tokens:  make(map[string][sha256.Size]byte),
 	}
 }
 
@@ -101,13 +78,6 @@ func (s *Service) ApplyConfiguration(id string, view domain.View, newVersion boo
 		}
 		st.Notifications <- view.Version
 	}
-	if session := s.sessions[id]; newVersion && session != nil && session.version < view.Version {
-		session.version = view.Version
-		select {
-		case session.notify <- struct{}{}:
-		default:
-		}
-	}
 }
 
 func (s *Service) Rotate(id string, digest [sha256.Size]byte) {
@@ -138,11 +108,6 @@ func (s *Service) disconnect(id string) {
 			}
 		}
 	}
-	if session := s.sessions[id]; session != nil {
-		session.link.Close()
-		delete(s.sessions, id)
-		session.view.Connection(session.id, "offline")
-	}
 }
 
 func (s *Service) Authenticate(id, token string) bool {
@@ -157,133 +122,43 @@ func (s *Service) authenticated(id, token string) bool {
 	return exists && subtle.ConstantTimeCompare(want[:], got[:]) == 1
 }
 
-func (s *Service) Attach(id, token string, link Link) (*Session, error) {
-	s.mu.Lock()
-	// 发送响应头期间可能轮换凭据或删除网关，登记会话前再次检查。
-	if !s.authenticated(id, token) {
-		s.mu.Unlock()
-		return nil, ErrInvalidCredentials
-	}
-	view := s.views[id]
-	session := &Session{id: model.ID(), gatewayID: id, view: view, link: link, notify: make(chan struct{}, 1)}
-	old := s.sessions[id]
-	s.sessions[id] = session
-	view.Connection(session.id, "online")
-	s.mu.Unlock()
-	if old != nil {
-		old.link.Close()
-	}
-	go s.sendVersions(session)
-	return session, nil
-}
-
-func (s *Service) Detach(session *Session) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.sessions[session.gatewayID] == session {
-		s.disconnect(session.gatewayID)
-	}
-}
-
-func (s *Service) current(id string) *Session {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sessions[id]
-}
-
 func (s *Service) History(ctx context.Context, id string, filter records.Filter) (records.Page[records.HistoryRecord], error) {
-	if s.current(id) == nil {
-		page := records.Page[records.HistoryRecord]{Data: []records.HistoryRecord{}}
-		msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_HistoryReq{HistoryReq: &pb.HistoryReq{DeviceId: filter.Device, PropertyIds: filter.Properties, From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
-		err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
-			h := body.(*pb.GatewayHistoryMessage).GetHistoryResp()
-			if h == nil {
-				return true, io.ErrUnexpectedEOF
-			}
-			page.Page = h.Page
-			page.Size = h.PageSize
-			page.Total = h.Total
-			for _, r := range h.List {
-				page.Data = append(page.Data, records.HistoryRecord{Sample: wire.SampleModel(r)})
-			}
-			return true, nil
-		})
-		return page, err
-	}
-	session := s.current(id)
-	if session == nil {
-		return records.Page[records.HistoryRecord]{}, ErrGatewayOffline
-	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-	return session.link.History(ctx, filter)
+	page := records.Page[records.HistoryRecord]{Data: []records.HistoryRecord{}}
+	msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_HistoryReq{HistoryReq: &pb.HistoryReq{DeviceId: filter.Device, PropertyIds: filter.Properties, From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
+	err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
+		h := body.(*pb.GatewayHistoryMessage).GetHistoryResp()
+		if h == nil {
+			return true, io.ErrUnexpectedEOF
+		}
+		page.Page = h.Page
+		page.Size = h.PageSize
+		page.Total = h.Total
+		for _, r := range h.List {
+			page.Data = append(page.Data, records.HistoryRecord{Sample: wire.SampleModel(r)})
+		}
+		return true, nil
+	})
+	return page, err
 }
 
 func (s *Service) StatusHistory(ctx context.Context, id string, filter records.Filter) (records.Page[records.StatusRecord], error) {
-	if s.current(id) == nil {
-		page := records.Page[records.StatusRecord]{Data: []records.StatusRecord{}}
-		msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_StatusHistoryReq{StatusHistoryReq: &pb.StatusHistoryReq{From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
-		err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
-			h := body.(*pb.GatewayHistoryMessage).GetStatusHistoryResp()
-			if h == nil {
+	page := records.Page[records.StatusRecord]{Data: []records.StatusRecord{}}
+	msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_StatusHistoryReq{StatusHistoryReq: &pb.StatusHistoryReq{From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
+	err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
+		h := body.(*pb.GatewayHistoryMessage).GetStatusHistoryResp()
+		if h == nil {
+			return true, io.ErrUnexpectedEOF
+		}
+		page.Page = h.Page
+		page.Size = h.PageSize
+		page.Total = h.Total
+		for _, r := range h.List {
+			if r.GatewayId != id {
 				return true, io.ErrUnexpectedEOF
 			}
-			page.Page = h.Page
-			page.Size = h.PageSize
-			page.Total = h.Total
-			for _, r := range h.List {
-				if r.GatewayId != id {
-					return true, io.ErrUnexpectedEOF
-				}
-				page.Data = append(page.Data, records.SnapshotRecord(id, model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.Status)}))
-			}
-			return true, nil
-		})
-		return page, err
-	}
-	session := s.current(id)
-	if session == nil {
-		return records.Page[records.StatusRecord]{}, ErrGatewayOffline
-	}
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-	return session.link.StatusHistory(ctx, filter)
-}
-
-func (s *Service) sendVersions(session *Session) {
-	stream := session.link.Context()
-	for {
-		select {
-		case <-stream.Done():
-			return
-		case <-session.notify:
+			page.Data = append(page.Data, records.SnapshotRecord(id, model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.Status)}))
 		}
-		for stream.Err() == nil {
-			s.mu.Lock()
-			version := session.version
-			s.mu.Unlock()
-
-			attempt, cancel := context.WithTimeout(stream, s.timeout)
-			err := session.link.NotifyVersion(attempt, version)
-			cancel()
-
-			s.mu.Lock()
-			latest := session.version
-			s.mu.Unlock()
-			if latest != version {
-				continue
-			}
-			if err == nil {
-				break
-			}
-
-			timer := time.NewTimer(s.retry)
-			select {
-			case <-stream.Done():
-			case <-session.notify:
-			case <-timer.C:
-			}
-			timer.Stop()
-		}
-	}
+		return true, nil
+	})
+	return page, err
 }

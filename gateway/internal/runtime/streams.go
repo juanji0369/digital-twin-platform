@@ -37,39 +37,7 @@ func (g *Gateway) runStreams(ctx context.Context, c pb.GatewayServiceClient, tok
 	g.scheduler.Schedule(scheduler.Task{ID: "config.sync", Interval: 30 * time.Second, Run: func(context.Context) { wake() }}, 30*time.Second)
 	defer g.scheduler.Remove("config.sync")
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-syncNow:
-				g.mu.Lock()
-				cfg, v := g.config, g.version
-				g.mu.Unlock()
-				attempt, cancel := context.WithTimeout(ctx, g.timeout)
-				r, err := c.GetConfigDelta(attempt, &pb.ConfigReq{GatewayId: g.id, Version: v, Timestamp: model.Now()})
-				cancel()
-				if err == nil && r.BaseVersion != v {
-					err = errors.New("配置响应基础版本不匹配")
-				}
-				if err == nil && r.Version != v {
-					var next model.Configuration
-					next, err = wire.ApplyConfig(cfg, v, r)
-					if err == nil {
-						var plans map[string]connectionPlan
-						plans, err = prepare(next)
-						if err == nil && ctx.Err() == nil {
-							g.apply(next, r.Version, plans)
-							g.persistCurrent()
-						}
-					}
-				}
-				if err != nil && ctx.Err() == nil {
-					slog.Warn("配置同步失败", "error", err)
-				}
-			}
-		}
-	})
+	wg.Go(func() { g.syncConfig(ctx, syncNow, c.GetConfigDelta) })
 	reconnect := func(open func(context.Context) error) {
 		wg.Go(func() {
 			for ctx.Err() == nil {
@@ -194,21 +162,7 @@ func (g *Gateway) runStreams(ctx context.Context, c pb.GatewayServiceClient, tok
 			if err != nil {
 				return err
 			}
-			in := &pb.AppMessage{RequestId: q.RequestId}
-			switch b := q.Body.(type) {
-			case *pb.AppHistoryMessage_HistoryReq:
-				in.Body = &pb.AppMessage_HistoryReq{HistoryReq: b.HistoryReq}
-			case *pb.AppHistoryMessage_StatusHistoryReq:
-				in.Body = &pb.AppMessage_StatusHistoryReq{StatusHistoryReq: b.StatusHistoryReq}
-			}
-			r := g.query(ctx, in)
-			out := &pb.GatewayHistoryMessage{RequestId: q.RequestId, Code: r.Code}
-			switch b := r.Body.(type) {
-			case *pb.GatewayMessage_HistoryResp:
-				out.Body = &pb.GatewayHistoryMessage_HistoryResp{HistoryResp: b.HistoryResp}
-			case *pb.GatewayMessage_StatusHistoryResp:
-				out.Body = &pb.GatewayHistoryMessage_StatusHistoryResp{StatusHistoryResp: b.StatusHistoryResp}
-			}
+			out := g.query(ctx, q)
 			if err = st.Send(out); err != nil {
 				return err
 			}
@@ -230,6 +184,40 @@ func (g *Gateway) runStreams(ctx context.Context, c pb.GatewayServiceClient, tok
 		}
 	})
 	wg.Wait()
+}
+
+func (g *Gateway) syncConfig(ctx context.Context, syncNow <-chan struct{}, read func(context.Context, *pb.ConfigReq, ...grpc.CallOption) (*pb.ConfigResp, error)) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-syncNow:
+			g.mu.Lock()
+			cfg, v := g.config, g.version
+			g.mu.Unlock()
+			attempt, cancel := context.WithTimeout(ctx, g.timeout)
+			r, err := read(attempt, &pb.ConfigReq{GatewayId: g.id, Version: v, Timestamp: model.Now()})
+			cancel()
+			if err == nil && r.BaseVersion != v {
+				err = errors.New("配置响应基础版本不匹配")
+			}
+			if err == nil && r.Version != v {
+				var next model.Configuration
+				next, err = wire.ApplyConfig(cfg, v, r)
+				if err == nil {
+					var plans map[string]connectionPlan
+					plans, err = prepare(next)
+					if err == nil && ctx.Err() == nil {
+						g.apply(next, r.Version, plans)
+						g.persistCurrent()
+					}
+				}
+			}
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("配置同步失败", "error", err)
+			}
+		}
+	}
 }
 
 func receive[T any](ctx context.Context, recv func() (T, error)) (<-chan T, <-chan error) {

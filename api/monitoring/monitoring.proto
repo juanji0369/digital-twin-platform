@@ -10,38 +10,6 @@ service GatewayService {
   rpc SyncStatus(stream GatewayStatusMessage) returns (stream AppStatusMessage);
   rpc QueryHistory(stream GatewayHistoryMessage) returns (stream AppHistoryMessage);
   rpc AccessLogFiles(stream GatewayLogMessage) returns (stream AppLogMessage);
-  rpc Connect(stream GatewayMessage) returns (stream AppMessage);
-}
-
-message GatewayMessage {
-  string request_id = 1;
-  uint32 code = 2; // 响应使用 gRPC 标准状态码数值，OK 为 0。
-  string message = 3; // 响应说明。
-  reserved 13, 19;
-  reserved "device_status_req";
-  oneof body {
-    ConfigReq config_req = 11;
-    CollectionReq report_req = 12;
-    HistoryResp history_resp = 15;
-    StatusResp status_resp = 16;
-    ConfigVersionResp config_version_resp = 17;
-    StatusReportReq status_report_req = 18;
-    StatusHistoryResp status_history_resp = 20;
-  }
-}
-
-message AppMessage {
-  string request_id = 1;
-  uint32 code = 2; // 响应使用 gRPC 标准状态码数值，OK 为 0。
-  string message = 3; // 响应说明。
-  oneof body {
-    ConfigResp config_resp = 11;
-    ConfigVersionReq config_version_req = 12;
-    StatusReq status_req = 13;
-    HistoryReq history_req = 14;
-    ReportResp report_resp = 15;
-    StatusHistoryReq status_history_req = 16;
-  }
 }
 
 message ConfigReq {
@@ -94,23 +62,6 @@ enum TransformType {
   FLOAT64 = 1;
 }
 
-message ConfigVersionReq {
-  string gateway_id = 1;
-  uint64 timestamp = 2;
-  uint64 version = 3;
-}
-
-message ConfigVersionResp {
-  uint64 timestamp = 1;
-}
-
-message CollectionReq {
-  string gateway_id = 1;
-  string batch_id = 2;
-  uint64 timestamp = 3;
-  repeated Sample records = 4;
-}
-
 message StatusReportReq {
   string gateway_id = 1; // 上报网关标识。
   reserved 2, 4;
@@ -144,12 +95,6 @@ message Sample {
     double value_float64 = 5; // 显式标识 float64。
     string code = 6; // 非空统一错误码，与数值互斥。
   }
-}
-
-message ReportResp {
-  reserved 1;
-  reserved "batch_id";
-  uint64 timestamp = 2;
 }
 
 message StatusReq {

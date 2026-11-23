@@ -26,7 +26,6 @@ const (
 	GatewayService_SyncStatus_FullMethodName         = "/monitoring.GatewayService/SyncStatus"
 	GatewayService_QueryHistory_FullMethodName       = "/monitoring.GatewayService/QueryHistory"
 	GatewayService_AccessLogFiles_FullMethodName     = "/monitoring.GatewayService/AccessLogFiles"
-	GatewayService_Connect_FullMethodName            = "/monitoring.GatewayService/Connect"
 )
 
 // GatewayServiceClient is the client API for GatewayService service.
@@ -39,7 +38,6 @@ type GatewayServiceClient interface {
 	SyncStatus(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayStatusMessage, AppStatusMessage], error)
 	QueryHistory(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayHistoryMessage, AppHistoryMessage], error)
 	AccessLogFiles(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayLogMessage, AppLogMessage], error)
-	Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayMessage, AppMessage], error)
 }
 
 type gatewayServiceClient struct {
@@ -131,19 +129,6 @@ func (c *gatewayServiceClient) AccessLogFiles(ctx context.Context, opts ...grpc.
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type GatewayService_AccessLogFilesClient = grpc.BidiStreamingClient[GatewayLogMessage, AppLogMessage]
 
-func (c *gatewayServiceClient) Connect(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[GatewayMessage, AppMessage], error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &GatewayService_ServiceDesc.Streams[5], GatewayService_Connect_FullMethodName, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	x := &grpc.GenericClientStream[GatewayMessage, AppMessage]{ClientStream: stream}
-	return x, nil
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type GatewayService_ConnectClient = grpc.BidiStreamingClient[GatewayMessage, AppMessage]
-
 // GatewayServiceServer is the server API for GatewayService service.
 // All implementations must embed UnimplementedGatewayServiceServer
 // for forward compatibility.
@@ -154,7 +139,6 @@ type GatewayServiceServer interface {
 	SyncStatus(grpc.BidiStreamingServer[GatewayStatusMessage, AppStatusMessage]) error
 	QueryHistory(grpc.BidiStreamingServer[GatewayHistoryMessage, AppHistoryMessage]) error
 	AccessLogFiles(grpc.BidiStreamingServer[GatewayLogMessage, AppLogMessage]) error
-	Connect(grpc.BidiStreamingServer[GatewayMessage, AppMessage]) error
 	mustEmbedUnimplementedGatewayServiceServer()
 }
 
@@ -182,9 +166,6 @@ func (UnimplementedGatewayServiceServer) QueryHistory(grpc.BidiStreamingServer[G
 }
 func (UnimplementedGatewayServiceServer) AccessLogFiles(grpc.BidiStreamingServer[GatewayLogMessage, AppLogMessage]) error {
 	return status.Errorf(codes.Unimplemented, "method AccessLogFiles not implemented")
-}
-func (UnimplementedGatewayServiceServer) Connect(grpc.BidiStreamingServer[GatewayMessage, AppMessage]) error {
-	return status.Errorf(codes.Unimplemented, "method Connect not implemented")
 }
 func (UnimplementedGatewayServiceServer) mustEmbedUnimplementedGatewayServiceServer() {}
 func (UnimplementedGatewayServiceServer) testEmbeddedByValue()                        {}
@@ -264,13 +245,6 @@ func _GatewayService_AccessLogFiles_Handler(srv interface{}, stream grpc.ServerS
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type GatewayService_AccessLogFilesServer = grpc.BidiStreamingServer[GatewayLogMessage, AppLogMessage]
 
-func _GatewayService_Connect_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(GatewayServiceServer).Connect(&grpc.GenericServerStream[GatewayMessage, AppMessage]{ServerStream: stream})
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type GatewayService_ConnectServer = grpc.BidiStreamingServer[GatewayMessage, AppMessage]
-
 // GatewayService_ServiceDesc is the grpc.ServiceDesc for GatewayService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -309,12 +283,6 @@ var GatewayService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "AccessLogFiles",
 			Handler:       _GatewayService_AccessLogFiles_Handler,
-			ServerStreams: true,
-			ClientStreams: true,
-		},
-		{
-			StreamName:    "Connect",
-			Handler:       _GatewayService_Connect_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
 		},

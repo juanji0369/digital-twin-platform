@@ -163,11 +163,7 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 	g.propertyTotal = total
 	g.deviceTotal = uint32(len(c.Devices))
 	g.applying = false
-	if g.streamSnapshot {
-		g.debounce = false
-		g.scheduler.Remove("state.debounce")
-		g.takeSnapshotLocked()
-	} else if change || g.dirty {
+	if change || g.dirty {
 		g.changedLocked()
 	}
 	g.mu.Unlock()

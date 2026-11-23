@@ -34,7 +34,7 @@ import (
 
 func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 	ctx := t.Context()
-	sessions := connectivity.New(80*time.Millisecond, 50*time.Millisecond)
+	sessions := connectivity.New(80 * time.Millisecond)
 	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("token")))
 	view := sessions.View("g")
 	rpc := grpcapi.New(sessions, nil, nil, nil, 80*time.Millisecond)
@@ -50,9 +50,9 @@ func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	client := pb.NewGatewayServiceClient(conn)
-	open := func() (pb.GatewayService_ConnectClient, context.CancelFunc) {
+	open := func() (pb.GatewayService_SyncStatusClient, context.CancelFunc) {
 		ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "token"))
-		s, err := client.Connect(ctx)
+		s, err := client.SyncStatus(ctx)
 		if err == nil {
 			_, err = s.Header()
 		}
@@ -93,15 +93,23 @@ func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 	old, stopOld := open()
 	defer stopOld()
 	statusAs("online")
-	active, stopActive := open()
+	_, stopActive := open()
 	defer stopActive()
 	if _, err = old.Recv(); err == nil {
 		t.Fatal("replacement must close the old session")
 	}
 	stopOld()
 	statusAs("online")
-	observed := make(chan *pb.AppMessage, 1)
-	go func() { m, _ := active.Recv(); observed <- m }()
+	historyCtx, stopHistory := context.WithCancel(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "token"))
+	historyStream, err := client.QueryHistory(historyCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = historyStream.Header(); err != nil {
+		t.Fatal(err)
+	}
+	observed := make(chan *pb.AppHistoryMessage, 1)
+	go func() { m, _ := historyStream.Recv(); observed <- m }()
 	query(504)
 	select {
 	case m := <-observed:
@@ -111,8 +119,16 @@ func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("active stream did not receive history request")
 	}
+	stopHistory()
 	stopActive()
 	statusAs("offline")
+	for attempts := 0; attempts < 50; attempts++ {
+		_, err = sessions.History(ctx, "g", records.Filter{})
+		if err == connectivity.ErrGatewayOffline {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	query(503)
 }
 
@@ -134,7 +150,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
 	receiver := monitoring.NewReceiver(auditing, time.Second)
-	sessions := connectivity.New(time.Second, time.Second)
+	sessions := connectivity.New(time.Second)
 	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver, auditing.Local, time.Second)
 	configService := application.New(repo, sessions, auditing.Operation)
 	mux := http.NewServeMux()
@@ -286,24 +302,23 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	client := pb.NewGatewayServiceClient(conn)
-	connect := func(token string) pb.GatewayService_ConnectClient {
+	connect := func(token string) pb.GatewayService_SyncStatusClient {
 		t.Helper()
-		stream, err := client.Connect(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g1", "gateway-token", token))
+		stream, err := client.SyncStatus(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g1", "gateway-token", token))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return stream
 	}
-	connectAtVersionOne := func(token string) pb.GatewayService_ConnectClient {
+	connectAtVersionOne := func(token string) pb.GatewayService_SyncStatusClient {
 		t.Helper()
 		stream := connect(token)
-		if err := stream.Send(&pb.GatewayMessage{RequestId: "config", Body: &pb.GatewayMessage_ConfigReq{
-			ConfigReq: &pb.ConfigReq{GatewayId: "g1"},
-		}}); err != nil {
+		if _, err := stream.Header(); err != nil {
 			t.Fatal(err)
 		}
-		if msg, err := stream.Recv(); err != nil || msg.GetConfigResp().GetVersion() != 1 {
-			t.Fatalf("expected an active gateway at version 1: %v, %v", msg, err)
+		response, err := client.GetConfigDelta(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g1", "gateway-token", token), &pb.ConfigReq{GatewayId: "g1", Timestamp: 1})
+		if err != nil || response.GetVersion() != 1 {
+			t.Fatalf("configuration: %v %v", response, err)
 		}
 		return stream
 	}

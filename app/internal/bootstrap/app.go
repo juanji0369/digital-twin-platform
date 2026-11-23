@@ -47,10 +47,6 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	retry, err := settings.Millis("APP_NOTICE_RETRY_MS", 1000)
-	if err != nil {
-		return err
-	}
 	keepaliveEvery, err := settings.Millis("APP_KEEPALIVE_MS", 30000)
 	if err != nil {
 		return err
@@ -98,7 +94,7 @@ func Run(ctx context.Context) error {
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
 	receiver := monitoring.NewReceiver(auditing, timeout)
-	sessions := connectivity.New(timeout, retry)
+	sessions := connectivity.New(timeout)
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)
 		if e != nil {
