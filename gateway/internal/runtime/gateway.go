@@ -22,6 +22,8 @@ type Gateway struct {
 	configDir                     string
 	business                      atomic.Pointer[records.Store]
 	deviceCtx                     context.Context
+	stopDevices                   context.CancelFunc
+	retries                       sync.WaitGroup
 	scheduler                     *scheduler.Scheduler
 	drivers                       map[string]drivers.Constructor
 	connections                   map[string]*connection
@@ -43,4 +45,37 @@ type Gateway struct {
 	samples  collection.Buffer
 	interval atomic.Uint32
 	history  *history.Buffer
+}
+
+type Options struct {
+	ID                    string
+	ConfigDir             string
+	Timeout               time.Duration
+	Retry                 time.Duration
+	DebounceDelay         time.Duration
+	StateCapacity         int
+	SampleCapacity        int
+	HistoryCapacity       int
+	StatusHistoryCapacity int
+}
+
+func New(ctx context.Context, opts Options, tasks *scheduler.Scheduler, protocols map[string]drivers.Constructor) *Gateway {
+	deviceCtx, stopDevices := context.WithCancel(ctx)
+	return &Gateway{
+		id:            opts.ID,
+		configDir:     opts.ConfigDir,
+		timeout:       opts.Timeout,
+		retry:         opts.Retry,
+		debounceDelay: opts.DebounceDelay,
+		stateCapacity: opts.StateCapacity,
+		deviceCtx:     deviceCtx,
+		stopDevices:   stopDevices,
+		scheduler:     tasks,
+		drivers:       protocols,
+		connections:   map[string]*connection{},
+		active:        map[string]*connection{},
+		status:        status.NewTracker(),
+		samples:       collection.NewBuffer(opts.SampleCapacity),
+		history:       history.NewBuffer(opts.HistoryCapacity, opts.StatusHistoryCapacity),
+	}
 }

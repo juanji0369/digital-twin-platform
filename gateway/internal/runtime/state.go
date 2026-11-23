@@ -138,6 +138,10 @@ func (g *Gateway) finishStates(ctx context.Context) {
 	}
 }
 
+func (g *Gateway) LogReadResult(code string) { g.setLogState(true, code) }
+
+func (g *Gateway) LogWriteResult(code string) { g.setLogState(false, code) }
+
 func (g *Gateway) setLogState(read bool, code string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -3,23 +3,20 @@ package runtime
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/diagnostics"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/history"
 	grpcclient "github.com/yuzhiyi520/digital-twin-platform/gateway/internal/interfaces/grpc"
 	httpapi "github.com/yuzhiyi520/digital-twin-platform/gateway/internal/interfaces/http"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
 )
 
@@ -27,14 +24,6 @@ func Run(ctx context.Context) error {
 	c, err := readSettings()
 	if err != nil {
 		return err
-	}
-	cfg, version, readErr := configuration.Load(c.configDir, c.id)
-	plans, err := configuration.Prepare(cfg)
-	if err != nil {
-		readErr = fmt.Errorf("%w: %v", configuration.ErrInvalid, err)
-		cfg = configuration.Empty(c.id)
-		version = 0
-		plans = nil
 	}
 	conn, err := grpcclient.Dial(c.platform, os.Getenv("APP_CA_CERT"), c.keepalive, c.timeout)
 	if err != nil {
@@ -48,47 +37,14 @@ func Run(ctx context.Context) error {
 	defer listener.Close()
 	life, stop := context.WithCancel(context.Background())
 	defer stop()
-	deviceCtx, stopDevices := context.WithCancel(life)
-	defer stopDevices()
-	taskCtx, stopTasks := context.WithCancel(life)
-	defer stopTasks()
 	platformCtx, stopPlatform := context.WithCancel(life)
 	defer stopPlatform()
-	tcp := drivers.NewTCP()
-	g := &Gateway{
-		status:        status.NewTracker(),
-		id:            c.id,
-		configDir:     c.configDir,
-		timeout:       c.timeout,
-		retry:         c.retry,
-		debounceDelay: c.debounce,
-		stateCapacity: int(c.stateQueue),
-		deviceCtx:     deviceCtx,
-		scheduler:     scheduler.New(taskCtx, int(c.concurrency)),
-		drivers: map[string]drivers.Constructor{
-			"TCP":        tcp.Open,
-			"MODBUS_TCP": drivers.Modbus,
-			"MQTT":       drivers.MQTT,
-			"OPC_UA":     drivers.OPCUA,
-		},
-		connections: map[string]*connection{},
-		active:      map[string]*connection{},
-		samples:     collection.NewBuffer(int(c.latest)),
-		history:     history.NewBuffer(int(c.historyQueue), int(c.statusQueue)),
-	}
+	tasks := scheduler.New(life, int(c.concurrency))
+	g := newGateway(life, c, tasks)
 	logDir := settings.Env("GATEWAY_LOG_DIR", "./data/gateway/logs")
-	stopLogging := diagnostics.StartLogging(life, logDir, func(code string) { g.setLogState(false, code) })
+	stopLogging := diagnostics.StartLogging(life, logDir, g.LogWriteResult)
 	defer stopLogging()
-	g.apply(cfg, version, plans)
-	g.storageResult(true, "config", configuration.ErrorCode(readErr, "FILE_READ_ERROR"), readErr)
-	g.startHistory(ctx, c)
-	defer func() {
-		if store := g.business.Load(); store != nil {
-			store.Close()
-		}
-	}()
-	retryDone := make(chan struct{})
-	go func() { defer close(retryDone); g.retryConnections(deviceCtx) }()
+	version := g.Start(c.openHistory, c.archiveEvery, c.archiveAge)
 	platformDone := make(chan struct{})
 	go func() {
 		defer close(platformDone)
@@ -97,11 +53,11 @@ func Run(ctx context.Context) error {
 			LogDir:        logDir,
 			Timeout:       c.timeout,
 			Retry:         c.retry,
-			StateCapacity: g.stateCapacity,
-			Scheduler:     g.scheduler,
+			StateCapacity: int(c.stateQueue),
+			Scheduler:     tasks,
 			Runtime:       g,
-			Store:         g.business.Load,
-			LogRead:       func(code string) { g.setLogState(true, code) },
+			Store:         g.HistoryStore,
+			LogRead:       g.LogReadResult,
 		}
 		client.Run(platformCtx, pb.NewGatewayServiceClient(conn), c.token)
 	}()
@@ -113,32 +69,42 @@ func Run(ctx context.Context) error {
 	case <-ctx.Done():
 	case err = <-webDone:
 	}
-	g.mu.Lock()
-	g.closing = true
-	g.mu.Unlock()
 	shutdown, complete := context.WithTimeout(context.Background(), c.shutdown)
 	defer complete()
 	_ = web.Shutdown(shutdown)
-	stopDevices()
-	<-retryDone
-	// 平台流在最后一批上报完成前保持可用；关闭调度器阻止新任务进入。
-	g.scheduler.Pause(shutdown)
-	stopTasks()
-	g.scheduler.Wait()
-	g.reportCollection(shutdown)
-	g.finishStates(shutdown)
+	g.Drain(shutdown)
 	stopPlatform()
 	<-platformDone
-	for _, co := range g.connections {
-		co.cancel()
-		if co.driver != nil {
-			co.driver.Close()
-		}
-	}
-	// 让写入协程完成当前事务，再排空已接收的剩余记录。
-	g.writeBatch(shutdown)
+	g.Close(shutdown)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
+}
+
+func newGateway(ctx context.Context, c config, tasks *scheduler.Scheduler) *Gateway {
+	tcp := drivers.NewTCP()
+	return New(ctx, Options{
+		ID:                    c.id,
+		ConfigDir:             c.configDir,
+		Timeout:               c.timeout,
+		Retry:                 c.retry,
+		DebounceDelay:         c.debounce,
+		StateCapacity:         int(c.stateQueue),
+		SampleCapacity:        int(c.latest),
+		HistoryCapacity:       int(c.historyQueue),
+		StatusHistoryCapacity: int(c.statusQueue),
+	}, tasks, map[string]drivers.Constructor{
+		"TCP":        tcp.Open,
+		"MODBUS_TCP": drivers.Modbus,
+		"MQTT":       drivers.MQTT,
+		"OPC_UA":     drivers.OPCUA,
+	})
+}
+
+func (c config) openHistory() (*records.Store, error) {
+	return records.Open(filepath.Join(c.businessPath, "gateway.duckdb"), map[records.Table]records.Policy{
+		records.History:       {Retention: time.Duration(c.historyDays) * 24 * time.Hour, Limit: c.historyLimit},
+		records.StatusHistory: {Retention: time.Duration(c.stateDays) * 24 * time.Hour, Limit: c.stateLimit},
+	})
 }

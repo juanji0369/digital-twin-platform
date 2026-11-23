@@ -41,6 +41,7 @@ func (q *queue) Pop() any {
 
 type Scheduler struct {
 	ctx           context.Context
+	cancel        context.CancelFunc
 	mu            sync.Mutex
 	wake          chan struct{}
 	q             queue
@@ -53,7 +54,8 @@ type Scheduler struct {
 }
 
 func New(ctx context.Context, limit int) *Scheduler {
-	s := &Scheduler{ctx: ctx, limit: limit, wake: make(chan struct{}, 1), tasks: map[string]*entry{}, busy: map[string]bool{}}
+	ctx, cancel := context.WithCancel(ctx)
+	s := &Scheduler{ctx: ctx, cancel: cancel, limit: limit, wake: make(chan struct{}, 1), tasks: map[string]*entry{}, busy: map[string]bool{}}
 	s.wg.Go(s.loop)
 	return s
 }
@@ -113,8 +115,8 @@ func (s *Scheduler) Remove(id string) <-chan struct{} {
 	return e.done
 }
 
-// Pause 停止派发新任务，并在关闭期限内等待已开始的任务结束。
-func (s *Scheduler) Pause(ctx context.Context) {
+// Shutdown 停止派发，给在途任务留出完成时间，超时后取消并等待其退出。
+func (s *Scheduler) Shutdown(ctx context.Context) {
 	s.mu.Lock()
 	s.paused = true
 	s.mu.Unlock()
@@ -124,6 +126,8 @@ func (s *Scheduler) Pause(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 	}
+	s.cancel()
+	s.Wait()
 }
 
 func (s *Scheduler) Wait() { s.wg.Wait() }
