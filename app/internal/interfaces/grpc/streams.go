@@ -38,9 +38,10 @@ func (s *Server) open(raw grpc.ServerStream, method connectivity.Method) (*conne
 		s.sessions.CloseStream(st)
 		return nil, err
 	}
+	s.sessions.Record("gRPC.Connect", id, "", map[string]any{"streamId": st.ID, "rpc": method})
 	return st, nil
 }
-func (s *Server) GetConfigDelta(ctx context.Context, in *pb.ConfigReq) (*pb.ConfigResp, error) {
+func (s *Server) GetConfigDelta(ctx context.Context, in *pb.ConfigReq) (out *pb.ConfigResp, err error) {
 	id, token, err := identity(ctx)
 	if err != nil {
 		return nil, err
@@ -48,6 +49,15 @@ func (s *Server) GetConfigDelta(ctx context.Context, in *pb.ConfigReq) (*pb.Conf
 	if !s.sessions.Authenticate(id, token) {
 		return nil, status.Error(codes.Unauthenticated, "网关凭据无效")
 	}
+	s.sessions.Record("gRPC.ConfigReq", id, "", map[string]any{"version": in.Version})
+	defer func() {
+		details := map[string]any{"code": connectivity.ErrorCode(err).String()}
+		if out != nil {
+			details["baseVersion"] = out.BaseVersion
+			details["version"] = out.Version
+		}
+		s.sessions.Record("gRPC.ConfigResp", id, "", details)
+	}()
 	if in.GatewayId != id {
 		return nil, status.Error(codes.PermissionDenied, "网关归属错误")
 	}
@@ -60,18 +70,22 @@ func (s *Server) GetConfigDelta(ctx context.Context, in *pb.ConfigReq) (*pb.Conf
 	}
 	return configResponse(delta), nil
 }
-func (s *Server) WatchConfigVersion(_ *emptypb.Empty, raw grpc.ServerStreamingServer[pb.ConfigVersionNotification]) error {
+func (s *Server) WatchConfigVersion(_ *emptypb.Empty, raw grpc.ServerStreamingServer[pb.ConfigVersionNotification]) (err error) {
 	st, err := s.open(raw, connectivity.Versions)
 	if err != nil {
 		return err
 	}
-	defer s.sessions.CloseStream(st)
+	defer func() {
+		s.sessions.CloseStream(st)
+		s.sessions.Record("gRPC.Disconnect", st.Gateway, "", map[string]any{"streamId": st.ID, "rpc": connectivity.Versions, "code": connectivity.ErrorCode(err).String()})
+	}()
 	return serveStream(st, func() error {
 		for {
 			select {
 			case <-st.Context.Done():
 				return st.Context.Err()
 			case v := <-st.Notifications:
+				s.sessions.Record("gRPC.ConfigVersionNotification", st.Gateway, "", map[string]any{"version": v})
 				if err := raw.Send(&pb.ConfigVersionNotification{Timestamp: model.Now(), Version: v}); err != nil {
 					return err
 				}
@@ -96,12 +110,15 @@ func serveStream(st *connectivity.Stream, workers ...func() error) error {
 		return err
 	}
 }
-func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionReportReq, emptypb.Empty]) error {
+func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionReportReq, emptypb.Empty]) (err error) {
 	st, err := s.open(raw, connectivity.Samples)
 	if err != nil {
 		return err
 	}
-	defer s.sessions.CloseStream(st)
+	defer func() {
+		s.sessions.CloseStream(st)
+		s.sessions.Record("gRPC.Disconnect", st.Gateway, "", map[string]any{"streamId": st.ID, "rpc": connectivity.Samples, "code": connectivity.ErrorCode(err).String()})
+	}()
 	return serveStream(st, func() error {
 		for {
 			r, err := raw.Recv()
@@ -130,17 +147,21 @@ func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionRepor
 				return status.Error(codes.InvalidArgument, "采集批次非法")
 			}
 			if st.Context.Err() == nil {
+				s.sessions.Record("gRPC.CollectionReportReq", st.Gateway, "", map[string]any{"timestamp": r.Timestamp, "version": r.Version, "sampleCount": len(items)})
 				st.View.ReportBatch(st.Context, r.Version, r.Timestamp, items)
 			}
 		}
 	})
 }
-func (s *Server) SyncStatus(raw grpc.BidiStreamingServer[pb.GatewayStatusMessage, pb.AppStatusMessage]) error {
+func (s *Server) SyncStatus(raw grpc.BidiStreamingServer[pb.GatewayStatusMessage, pb.AppStatusMessage]) (err error) {
 	st, err := s.open(raw, connectivity.Status)
 	if err != nil {
 		return err
 	}
-	defer s.sessions.CloseStream(st)
+	defer func() {
+		s.sessions.CloseStream(st)
+		s.sessions.Record("gRPC.Disconnect", st.Gateway, "", map[string]any{"streamId": st.ID, "rpc": connectivity.Status, "code": connectivity.ErrorCode(err).String()})
+	}()
 	return serveStream(st, func() error {
 		for {
 			m, err := raw.Recv()
@@ -163,12 +184,12 @@ func (s *Server) SyncStatus(raw grpc.BidiStreamingServer[pb.GatewayStatusMessage
 			}
 		}
 	}, func() error {
-		return sendRequests(st, func(req connectivity.ProxyRequest) error {
+		return s.sendRequests(st, func(req connectivity.ProxyRequest) error {
 			return raw.Send(&pb.AppStatusMessage{RequestId: req.ID, StatusReq: req.Body.(*pb.StatusReq)})
 		})
 	})
 }
-func sendRequests(st *connectivity.Stream, send func(connectivity.ProxyRequest) error) error {
+func (s *Server) sendRequests(st *connectivity.Stream, send func(connectivity.ProxyRequest) error) error {
 	for {
 		select {
 		case <-st.Context.Done():
@@ -176,18 +197,22 @@ func sendRequests(st *connectivity.Stream, send func(connectivity.ProxyRequest) 
 		case req := <-st.Requests:
 			if req.Context.Err() == nil {
 				if err := send(req); err != nil {
+					s.sessions.Record("runtime.gatewaySendError", st.Gateway, "", map[string]any{"requestId": req.ID, "messageType": req.MessageType(), "message": err.Error()})
 					return err
 				}
 			}
 		}
 	}
 }
-func (s *Server) QueryHistory(raw grpc.BidiStreamingServer[pb.GatewayHistoryMessage, pb.AppHistoryMessage]) error {
+func (s *Server) QueryHistory(raw grpc.BidiStreamingServer[pb.GatewayHistoryMessage, pb.AppHistoryMessage]) (err error) {
 	st, err := s.open(raw, connectivity.History)
 	if err != nil {
 		return err
 	}
-	defer s.sessions.CloseStream(st)
+	defer func() {
+		s.sessions.CloseStream(st)
+		s.sessions.Record("gRPC.Disconnect", st.Gateway, "", map[string]any{"streamId": st.ID, "rpc": connectivity.History, "code": connectivity.ErrorCode(err).String()})
+	}()
 	return serveStream(st, func() error {
 		for {
 			m, err := raw.Recv()
@@ -197,19 +222,22 @@ func (s *Server) QueryHistory(raw grpc.BidiStreamingServer[pb.GatewayHistoryMess
 			st.Reply(m.RequestId, connectivity.Reply{Body: m, Code: m.Code})
 		}
 	}, func() error {
-		return sendRequests(st, func(req connectivity.ProxyRequest) error {
+		return s.sendRequests(st, func(req connectivity.ProxyRequest) error {
 			m := req.Body.(*pb.AppHistoryMessage)
 			m.RequestId = req.ID
 			return raw.Send(m)
 		})
 	})
 }
-func (s *Server) AccessLogFiles(raw grpc.BidiStreamingServer[pb.GatewayLogMessage, pb.AppLogMessage]) error {
+func (s *Server) AccessLogFiles(raw grpc.BidiStreamingServer[pb.GatewayLogMessage, pb.AppLogMessage]) (err error) {
 	st, err := s.open(raw, connectivity.Logs)
 	if err != nil {
 		return err
 	}
-	defer s.sessions.CloseStream(st)
+	defer func() {
+		s.sessions.CloseStream(st)
+		s.sessions.Record("gRPC.Disconnect", st.Gateway, "", map[string]any{"streamId": st.ID, "rpc": connectivity.Logs, "code": connectivity.ErrorCode(err).String()})
+	}()
 	return serveStream(st, func() error {
 		for {
 			m, err := raw.Recv()
@@ -219,7 +247,7 @@ func (s *Server) AccessLogFiles(raw grpc.BidiStreamingServer[pb.GatewayLogMessag
 			st.Reply(m.RequestId, connectivity.Reply{Body: m, Code: m.Code})
 		}
 	}, func() error {
-		return sendRequests(st, func(req connectivity.ProxyRequest) error {
+		return s.sendRequests(st, func(req connectivity.ProxyRequest) error {
 			m := req.Body.(*pb.AppLogMessage)
 			m.RequestId = req.ID
 			return raw.Send(m)

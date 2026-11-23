@@ -43,10 +43,10 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	audit := &pausedAudit{started: make(chan struct{}), resume: make(chan struct{})}
-	sessions := connectivity.New(time.Second)
+	sessions := connectivity.New(time.Second, nil)
 	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("test-token")))
 	view := sessions.View("g")
-	rpc := New(sessions, nil, monitoring.NewReceiver(audit, time.Second), audit.Local, time.Second)
+	rpc := New(sessions, nil, monitoring.NewReceiver(audit, time.Second))
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	pb.RegisterGatewayServiceServer(server, rpc)

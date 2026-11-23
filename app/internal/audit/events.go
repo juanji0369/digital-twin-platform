@@ -18,7 +18,8 @@ func (s *Service) Snapshot(ctx context.Context, id string, snapshot model.Snapsh
 	raw, _ := json.Marshal(state)
 	hash := sha256.Sum256(append([]byte(id+"\x00"), raw...))
 	details, _ := json.Marshal(map[string]any{"version": snapshot.Version, "status": state.Status})
-	return s.store.AppendEvent(ctx, records.Event{ID: hex.EncodeToString(hash[:]), Type: "gRPC.StatusReportReq", GatewayID: &id, OccurredAt: snapshot.Timestamp, ReceivedAt: model.Now(), Details: details})
+	s.enqueue(records.Event{ID: hex.EncodeToString(hash[:]), Type: "gRPC.StatusReportReq", GatewayID: &id, OccurredAt: snapshot.Timestamp, ReceivedAt: model.Now(), Details: details})
+	return nil
 }
 
 func (s *Service) Local(ctx context.Context, kind, id string, details any) error {
@@ -51,6 +52,10 @@ func New(store Store) *Service {
 
 // 以消息产生时间入队，避免写库延迟影响接口响应及事件时间。
 func (s *Service) Publish(kind, gateway string, details any) {
+	s.PublishDevice(kind, gateway, "", details)
+}
+
+func (s *Service) PublishDevice(kind, gateway, device string, details any) {
 	data, err := json.Marshal(details)
 	if err != nil {
 		slog.Error("审计事件编码失败", "type", kind, "error", err)
@@ -61,6 +66,13 @@ func (s *Service) Publish(kind, gateway string, details any) {
 	if gateway != "" {
 		e.GatewayID = &gateway
 	}
+	if device != "" {
+		e.DeviceID = &device
+	}
+	s.enqueue(e)
+}
+
+func (s *Service) enqueue(e records.Event) {
 	s.queue.L.Lock()
 	defer s.queue.L.Unlock()
 	if !s.closing {

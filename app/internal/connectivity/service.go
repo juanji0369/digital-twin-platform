@@ -23,6 +23,7 @@ var (
 )
 
 type Service struct {
+	publish   PublishEvent
 	Dashboard *monitoring.Hub
 	streams   map[streamKey]*Stream
 	views     map[string]*monitoring.Gateway
@@ -31,8 +32,8 @@ type Service struct {
 	mu        sync.Mutex
 }
 
-func New(timeout time.Duration) *Service {
-	return &Service{Dashboard: monitoring.NewHub(), streams: make(map[streamKey]*Stream),
+func New(timeout time.Duration, publish PublishEvent) *Service {
+	return &Service{publish: publish, Dashboard: monitoring.NewHub(), streams: make(map[streamKey]*Stream),
 		timeout: timeout,
 		views:   make(map[string]*monitoring.Gateway),
 		tokens:  make(map[string][sha256.Size]byte),

@@ -80,7 +80,7 @@ func (s *Service) CloseStream(st *Stream) {
 		st.View.Connection(st.ID, "offline")
 	}
 }
-func (s *Service) Proxy(ctx context.Context, id string, method Method, body any, consume func(any) (bool, error)) error {
+func (s *Service) Proxy(ctx context.Context, id string, method Method, body any, consume func(any) (bool, error)) (err error) {
 	s.mu.Lock()
 	st := s.streams[streamKey{id, method}]
 	s.mu.Unlock()
@@ -90,6 +90,21 @@ func (s *Service) Proxy(ctx context.Context, id string, method Method, body any,
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
 	req := ProxyRequest{ID: model.ID(), Body: body, Context: ctx, replies: make(chan Reply)}
+	trace := traceRequest(req)
+	s.Record("gRPC."+trace.message+"Req", id, trace.device, trace.request)
+	defer func() {
+		code := ErrorCode(err)
+		trace.result["code"] = code.String()
+		if trace.message == "LogFile" {
+			trace.result["size"] = trace.bytes
+			trace.result["fileName"] = trace.file
+		}
+		s.Record("gRPC."+trace.message+"Resp", id, trace.device, trace.result)
+		if code == codes.DeadlineExceeded {
+			s.Record("runtime.gatewayTimeout", id, trace.device, map[string]any{"requestId": req.ID, "messageType": trace.message + "Req", "timeoutMs": s.timeout.Milliseconds()})
+		}
+	}()
+
 	st.mu.Lock()
 	st.pending[req.ID] = &req
 	st.mu.Unlock()
@@ -111,6 +126,7 @@ func (s *Service) Proxy(ctx context.Context, id string, method Method, body any,
 			if r.Code != 0 {
 				return status.Error(codes.Code(r.Code), "网关查询失败")
 			}
+			trace.received(r.Body)
 			done, err := consume(r.Body)
 			if err != nil || done {
 				return err

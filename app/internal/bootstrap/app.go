@@ -94,7 +94,7 @@ func Run(ctx context.Context) error {
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
 	receiver := monitoring.NewReceiver(auditing, timeout)
-	sessions := connectivity.New(timeout)
+	sessions := connectivity.New(timeout, auditing.PublishDevice)
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)
 		if e != nil {
@@ -135,7 +135,7 @@ func Run(ctx context.Context) error {
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: keepaliveEvery, Timeout: 10 * time.Second}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 5 * time.Second}),
 		grpc.MaxRecvMsgSize(32<<20), grpc.MaxSendMsgSize(32<<20))
-	pb.RegisterGatewayServiceServer(rpcServer, grpcapi.New(sessions, queries.GatewayDelta, receiver, auditing.Local, timeout))
+	pb.RegisterGatewayServiceServer(rpcServer, grpcapi.New(sessions, queries.GatewayDelta, receiver))
 	web := &http.Server{Handler: mux, TLSConfig: tlsConfig.Clone(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	errs := make(chan error, 2)

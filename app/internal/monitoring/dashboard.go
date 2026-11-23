@@ -145,6 +145,11 @@ type liveSample struct {
 	Precision string   `json:"transformType,omitempty"`
 }
 
+type SampleReport struct {
+	Timestamp uint64       `json:"timestamp"`
+	Samples   []liveSample `json:"samples"`
+}
+
 func (h *Hub) samples(id string, at uint64, items []model.Sample) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -156,7 +161,7 @@ func (h *Hub) samples(id string, at uint64, items []model.Sample) {
 			}
 		}
 		if len(selected) > 0 {
-			h.send(b, Message{"samplesReported", id, map[string]any{"timestamp": at, "samples": selected}})
+			h.send(b, Message{"samplesReported", id, SampleReport{at, selected}})
 		}
 	}
 }
