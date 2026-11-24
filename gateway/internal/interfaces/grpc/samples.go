@@ -17,10 +17,12 @@ func (g *Client) reportSamples(ctx context.Context, c pb.GatewayServiceClient) e
 	if _, err = st.Header(); err != nil {
 		return err
 	}
+	// 等服务端确认流可用后，再让运行时向新流交付采集批次。
 	ch := make(chan collection.Batch)
 	g.Runtime.SetSampleStream(ch)
 	defer g.Runtime.SetSampleStream(nil)
 	// 客户端流的服务端可在没有新采集时撤销凭据。
+	// 用后台协程等待服务端终止流，主循环可以同时等采集批次和退出信号。
 	done := make(chan error, 1)
 	go func() { done <- st.RecvMsg(new(emptypb.Empty)) }()
 	for {
@@ -29,6 +31,7 @@ func (g *Client) reportSamples(ctx context.Context, c pb.GatewayServiceClient) e
 			return ctx.Err()
 		case err := <-done:
 			return err
+		// 通过通道取得一批实时采样，序列化后由当前流发给平台。
 		case r := <-ch:
 			if err := st.Send(sampleReport(r)); err != nil {
 				return err
@@ -41,6 +44,7 @@ func sampleReport(batch collection.Batch) *pb.CollectionReportReq {
 	r := &pb.CollectionReportReq{Timestamp: batch.Timestamp, Version: batch.Version}
 	for _, s := range batch.Samples {
 		p := &pb.ReportSample{DeviceId: s.DeviceID, PropertyId: s.PropertyID}
+		// 按采样结果选择错误码或数值字段，按配置保留 float32 或 float64 精度。
 		switch {
 		case s.Code != "":
 			p.Result = &pb.ReportSample_Code{Code: s.Code}

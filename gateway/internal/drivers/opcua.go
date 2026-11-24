@@ -33,20 +33,31 @@ type opcDevice struct {
 func OPCUA(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	d := &opcDevice{ctx: ctx, cancel: cancel, cb: cb, options: o, wake: make(chan struct{}, 1)}
+	// 后台协程负责建立会话和维护订阅。主动轮询在调度器的任务中执行。
 	d.wg.Go(d.run)
 	return d, nil
 }
 
 func (d *opcDevice) signal() {
+	// 使用容量为一的通道合并唤醒，后台循环按最新状态检查订阅。
 	select {
 	case d.wake <- struct{}{}:
 	default:
 	}
 }
-func (d *opcDevice) Update(points []Point) { d.pointSet.Update(points); d.signal() }
-func (d *opcDevice) Close()                { d.cancel(); d.wg.Wait() }
+func (d *opcDevice) Update(points []Point) {
+	// 先替换采集配置，再唤醒后台增删订阅。
+	d.pointSet.Update(points)
+	d.signal()
+}
+func (d *opcDevice) Close() {
+	// 通知连接循环和各订阅退出，等会话清理完成后再返回。
+	d.cancel()
+	d.wg.Wait()
+}
 
 func (d *opcDevice) Poll(ctx context.Context, p Point) (float64, string) {
+	// 轮询任务与连接管理协程并行。通过原子指针读取当前已发布的客户端。
 	c := d.client.Load()
 	if c == nil || c.State() != opcua.Connected {
 		return 0, "CONNECTION_ERROR"
@@ -57,6 +68,7 @@ func (d *opcDevice) Poll(ctx context.Context, p Point) (float64, string) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, ms(d.options.Timeout))
 	defer cancel()
+	// 主动读取目标节点的 Value 属性，再把协议返回值转换为统一的采集结果。
 	resp, err := c.Read(ctx, &ua.ReadRequest{TimestampsToReturn: ua.TimestampsToReturnBoth,
 		NodesToRead: []*ua.ReadValueID{{NodeID: id, AttributeID: ua.AttributeIDValue}}})
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ua.StatusBadTimeout) {
@@ -75,12 +87,14 @@ func (d *opcDevice) Poll(ctx context.Context, p Point) (float64, string) {
 }
 
 func opcValue(value *ua.DataValue) (float64, string) {
+	// 只接收 Good 质量，Uncertain 和 Bad 都以质量异常上报。
 	if value == nil || uint32(value.Status)&0xc0000000 != 0 {
 		return 0, "PROTOCOL_QUALITY_BAD"
 	}
 	if value.Value == nil {
 		return 0, "DECODE_ERROR"
 	}
+	// 解开 OPC UA 数据值。布尔量映射为 0 或 1，数值类型统一转成 float64。
 	data := value.Value.Value()
 	if boolean, ok := data.(bool); ok {
 		if boolean {
@@ -109,6 +123,7 @@ func (d *opcDevice) connect() (client *opcua.Client, err error) {
 	if policy == "" {
 		policy = ua.SecurityPolicyURINone
 	}
+	// 先向服务器获取端点清单。连接选项需要与服务端支持的安全策略和认证方式匹配。
 	endpoints, err := opcua.GetEndpoints(ctx, o.Endpoint, opcua.DialTimeout(ms(o.Timeout)), opcua.RequestTimeout(ms(o.Timeout)))
 	if err != nil {
 		return nil, err
@@ -119,6 +134,7 @@ func (d *opcDevice) connect() (client *opcua.Client, err error) {
 			if d.ctx.Err() != nil {
 				return
 			}
+			// 连接状态变化时更新运行状态，同时唤醒订阅管理循环重新检查。
 			switch state {
 			case opcua.Connected:
 				d.cb.State("OK")
@@ -128,6 +144,7 @@ func (d *opcDevice) connect() (client *opcua.Client, err error) {
 				d.signal()
 			}
 		})}
+	// 会话用户认证支持用户名密码、证书或匿名。它和下面用于保护通道的证书配置各有用途。
 	switch o.Auth.Type {
 	case "username":
 		token = ua.UserTokenTypeUserName
@@ -146,6 +163,7 @@ func (d *opcDevice) connect() (client *opcua.Client, err error) {
 	default:
 		opts = append(opts, opcua.AuthAnonymous())
 	}
+	// 先根据服务器声明的用户认证能力筛选端点，再匹配安全模式和策略。
 	eligible := make([]*ua.EndpointDescription, 0, len(endpoints))
 	for _, endpoint := range endpoints {
 		for _, p := range endpoint.UserIdentityTokens {
@@ -168,6 +186,7 @@ func (d *opcDevice) connect() (client *opcua.Client, err error) {
 		if err != nil {
 			return nil, err
 		}
+		// 配置服务端证书时，按证书内容校验端点公布的证书。
 		if o.TLS.CA != "" {
 			server, err := readCertificate(o.TLS.CA)
 			if err != nil {
@@ -179,6 +198,7 @@ func (d *opcDevice) connect() (client *opcua.Client, err error) {
 		}
 		opts = append(opts, opcua.Certificate(cert), opcua.PrivateKey(key))
 	}
+	// 把选中端点的参数放入客户端配置，实际连接失败时清理已创建的客户端。
 	opts = append(opts, opcua.SecurityFromEndpoint(ep, token))
 	client, err = opcua.NewClient(o.Endpoint, opts...)
 	if err != nil {
@@ -196,6 +216,7 @@ func readCertificate(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 兼容 PEM 和已是二进制 DER 的证书文件，统一解析校验后把 DER 字节交给库。
 	if b, _ := pem.Decode(raw); b != nil {
 		raw = b.Bytes
 	}
@@ -213,6 +234,7 @@ func readRSAKey(path string) (*rsa.PrivateKey, error) {
 	if b, _ := pem.Decode(raw); b != nil {
 		raw = b.Bytes
 	}
+	// 先尝试 RSA 专用的 PKCS#1 格式，再尝试通用的 PKCS#8 并确认密钥类型为 RSA。
 	if k, err := x509.ParsePKCS1PrivateKey(raw); err == nil {
 		return k, nil
 	}
@@ -227,6 +249,7 @@ func readRSAKey(path string) (*rsa.PrivateKey, error) {
 }
 
 func (d *opcDevice) closeClient(client *opcua.Client) {
+	// 关闭会话使用独立超时，设备上下文已取消时仍能发出关闭请求。
 	ctx, cancel := context.WithTimeout(context.Background(), ms(d.options.Timeout))
 	defer cancel()
 	_ = client.Close(ctx)
@@ -252,6 +275,7 @@ func (d *opcDevice) run() {
 			}
 			continue
 		}
+		// 连接成功后才向轮询任务发布客户端。订阅维护结束后先撤下客户端，再关闭会话。
 		d.client.Store(c)
 		d.reconcile(c)
 		d.client.Store(nil)
@@ -260,6 +284,7 @@ func (d *opcDevice) run() {
 }
 
 func (d *opcDevice) reconcile(client *opcua.Client) {
+	// live 按采集项 ID 跟踪订阅。每个订阅有自己的取消函数和完成通道。
 	live := map[string]opcSubscription{}
 	stop := func(s opcSubscription) { s.cancel(); <-s.done }
 	defer func() {
@@ -273,6 +298,7 @@ func (d *opcDevice) reconcile(client *opcua.Client) {
 		if client.State() == opcua.Closed {
 			return
 		}
+		// 用最新配置生成目标订阅清单，主动轮询的采集项由调度器处理。
 		target := map[string]Point{}
 		for _, p := range d.load() {
 			if p.Options.Mode == "subscribe" {
@@ -281,6 +307,7 @@ func (d *opcDevice) reconcile(client *opcua.Client) {
 		}
 		for id, s := range live {
 			p, ok := target[id]
+			// 删除或改变监控参数时等待旧订阅退出，后续再按新参数创建。
 			if !ok || !sameMonitor(s.options, p.Options) {
 				stop(s)
 				delete(live, id)
@@ -288,6 +315,7 @@ func (d *opcDevice) reconcile(client *opcua.Client) {
 			}
 			select {
 			case <-s.done:
+				// 移除已退出的订阅，连接就绪时可以重新创建。
 				delete(live, id)
 			default:
 			}
@@ -297,12 +325,14 @@ func (d *opcDevice) reconcile(client *opcua.Client) {
 				if _, ok := live[id]; ok {
 					continue
 				}
+				// 给每个新增订阅启动独立协程。连接或配置变化时可以单独取消并等待退出。
 				ctx, cancel := context.WithCancel(d.ctx)
 				done := make(chan struct{})
 				live[id] = opcSubscription{p.Options, cancel, done}
 				go func() { defer close(done); d.subscribe(ctx, client, p) }()
 			}
 		}
+		// 配置或连接变化会立即唤醒循环，定时检查也会发现已经退出的订阅。
 		select {
 		case <-d.ctx.Done():
 			return
@@ -320,6 +350,7 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 		return
 	}
 	notify := make(chan *opcua.PublishNotificationData, 16)
+	// 创建订阅和监控节点共享建立超时，后续收包由订阅上下文控制。
 	setup, cancel := context.WithTimeout(ctx, ms(d.options.Timeout))
 	defer cancel()
 	sub, err := c.Subscribe(setup, &opcua.SubscriptionParameters{Interval: ms(o.PublishingInterval)}, notify)
@@ -329,11 +360,13 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 		}
 		return
 	}
+	// 退出时用独立的超时上下文撤销服务端订阅，避免沿用已经取消的收包上下文。
 	defer func() {
 		stop, done := context.WithTimeout(context.Background(), ms(d.options.Timeout))
 		defer done()
 		_ = sub.Cancel(stop)
 	}()
+	// 发布间隔控制服务端发送通知的节奏，节点采样间隔单独配置。
 	request := opcua.NewMonitoredItemCreateRequestWithDefaults(id, ua.AttributeIDValue, 1)
 	request.RequestedParameters.SamplingInterval = float64(o.SamplingInterval)
 	resp, err := sub.Monitor(setup, ua.TimestampsToReturnBoth, request)
@@ -343,6 +376,7 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 		}
 		return
 	}
+	// 订阅建立后关闭建立阶段的计时器，持续收包使用订阅自己的上下文。
 	cancel()
 	for {
 		select {
@@ -352,11 +386,13 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 			if data == nil || data.Error != nil {
 				return
 			}
+			// 只处理数据变化通知，每个监控值都经统一质量检查后再交给运行时。
 			message, ok := data.Value.(*ua.DataChangeNotification)
 			if !ok {
 				continue
 			}
 			at := model.Now()
+			// 监控参数兼容时复用订阅，收到数据后按最新采集项配置生成采样。
 			for _, latest := range d.load() {
 				if latest.Property.ID != p.Property.ID || latest.Options.Mode != "subscribe" || !sameMonitor(o, latest.Options) {
 					continue

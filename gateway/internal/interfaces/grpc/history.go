@@ -18,6 +18,7 @@ func (g *Client) queryHistory(ctx context.Context, c pb.GatewayServiceClient) er
 	if err != nil {
 		return err
 	}
+	// 网关打开双向流后，逐条处理平台发来的查询，并在同一条流上返回结果。
 	for {
 		q, err := st.Recv()
 		if err != nil {
@@ -33,13 +34,16 @@ func (g *Client) queryHistory(ctx context.Context, c pb.GatewayServiceClient) er
 func (g *Client) query(parent context.Context, m *pb.AppHistoryMessage) *pb.GatewayHistoryMessage {
 	ctx, cancel := context.WithTimeout(parent, g.Timeout)
 	defer cancel()
+	// 回显请求 ID，让平台把结果交还给发起该次查询的调用方。
 	r := &pb.GatewayHistoryMessage{RequestId: m.RequestId}
 	store := g.Store()
+	// 历史库还在打开或重试时，返回暂不可用，让历史流继续接收请求。
 	if store == nil {
 		r.Code = uint32(codes.Unavailable)
 		return r
 	}
 	var err error
+	// 采集历史支持设备和采集项过滤，状态历史只按时间与分页查询。
 	switch b := m.Body.(type) {
 	case *pb.AppHistoryMessage_HistoryReq:
 		q := b.HistoryReq
@@ -47,6 +51,7 @@ func (g *Client) query(parent context.Context, m *pb.AppHistoryMessage) *pb.Gate
 			r.Code = uint32(codes.InvalidArgument)
 			return r
 		}
+		// 把平台请求转换为数据库过滤条件，查询结果再逐条编码成协议消息。
 		f := records.Filter{Device: q.DeviceId, Properties: q.PropertyIds, From: q.From, To: q.To, Size: q.PageSize, Page: q.Page}
 		var p records.Page[records.HistoryRecord]
 		p, err = store.History(ctx, f)
@@ -69,6 +74,7 @@ func (g *Client) query(parent context.Context, m *pb.AppHistoryMessage) *pb.Gate
 			out := &pb.StatusHistoryResp{Timestamp: model.Now(), Page: p.Page, PageSize: p.Size, Total: p.Total}
 			for _, row := range p.Data {
 				gateway := row.GatewayID
+				// 旧状态记录缺少网关标识时，用当前网关标识补齐。
 				if gateway == "" {
 					gateway = g.ID
 				}
@@ -80,6 +86,7 @@ func (g *Client) query(parent context.Context, m *pb.AppHistoryMessage) *pb.Gate
 	default:
 		err = records.ErrFilter
 	}
+	// 把查询错误写入本次响应，业务查询失败后仍可继续使用这条流。
 	if err != nil {
 		switch {
 		case errors.Is(err, records.ErrFilter):

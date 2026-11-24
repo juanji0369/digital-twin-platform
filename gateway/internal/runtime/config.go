@@ -11,12 +11,15 @@ import (
 
 // apply 按连接差异停用受影响的任务，保留同连接上的在途轮询及其启动参数。
 func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]configuration.Plan) {
+	// configMu 串行化连接重配、重试和配置文件写入。mu 保护状态及实时数据，两把锁职责不同。
 	g.configMu.Lock()
 	defer g.configMu.Unlock()
 	g.mu.Lock()
+	// 应用过程中保留旧快照，避免状态接口看到新旧连接混在一起。
 	g.beforeApply = g.status.Snapshot(g.version)
 	g.applying = true
 	g.mu.Unlock()
+	// 先停用被移除或需要重建的连接，再等待已取消的轮询退出。
 	var waits []<-chan struct{}
 	for id, old := range g.connections {
 		p, ok := plans[id]
@@ -39,6 +42,7 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			}
 			continue
 		}
+		// 保留的连接只取消已移除或改成订阅的轮询。其他已启动的轮询仍使用启动时的参数。
 		current := map[string]drivers.Point{}
 		for _, point := range p.Points {
 			current[point.Property.ID] = point
@@ -51,9 +55,11 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			}
 		}
 	}
+	// 释放状态锁后再等待旧轮询退出，轮询回调仍可拿到状态锁结束处理。
 	for _, done := range waits {
 		<-done
 	}
+	// 按新计划创建或复用连接，并为后续采集绑定新版本。
 	var total uint32
 	for id, p := range plans {
 		for i := range p.Points {
@@ -62,6 +68,7 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 		co := g.connections[id]
 		previous := map[string]drivers.Point{}
 		if co == nil {
+			// 新连接继承设备停机信号，也能在单独移除时通过自己的 cancel 停止。
 			ctx, cancel := context.WithCancel(g.deviceCtx)
 			co = &connection{ctx: ctx, cancel: cancel, plan: p}
 			g.connections[id] = co
@@ -76,6 +83,7 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			}
 			co.plan = p
 		}
+		// 把新采集项交给驱动，供 TCP 收包和 MQTT、OPC UA 的订阅流程读取。
 		if co.driver != nil {
 			co.driver.Update(p.Points)
 		}
@@ -84,6 +92,7 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			if !poll(point, p) || co.driver == nil {
 				continue
 			}
+			// 同一连接上的采集项配置未变时，沿用已有调度时间，仅替换下次执行参数。
 			before, exists := previous[point.Property.ID]
 			same := exists && poll(before, p) && model.SameProperty(before.Property, point.Property)
 			g.schedulePoll(id, co, point, same)
@@ -91,10 +100,12 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 	}
 	g.mu.Lock()
 	countsChanged := g.status.SetTotals(uint32(len(c.Devices)), uint32(len(plans)), total)
+	// 版本切换时清空实时缓冲，已入历史队列的记录继续按原采集结果处理。
 	change := g.version != version || countsChanged
 	if g.version != version {
 		g.samples.Clear()
 	}
+	// 连接和任务都处理完后，一次性发布新配置、版本和汇总状态。
 	g.version = version
 	g.config = c
 	g.applying = false
@@ -109,22 +120,26 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 func (g *Gateway) persistCurrent() {
 	g.configMu.Lock()
 	defer g.configMu.Unlock()
+	// 保存时持有配置锁，确保读取的配置和版本来自同一次生效。
 	err := configuration.Save(g.configDir, g.config, g.version)
 	g.storageResult(true, "config", configuration.ErrorCode(err, "FILE_WRITE_ERROR"), err)
 	if err == nil {
 		g.scheduler.Remove("config.save")
 		return
 	}
+	// 写失败后由同一个任务标识安排重试，保存成功会移除这个重试任务。
 	g.scheduler.Schedule(scheduler.Task{ID: "config.save", Interval: g.retry, Run: func(context.Context) { g.persistCurrent() }}, g.retry)
 }
 
 func (g *Gateway) CurrentConfig() (model.Configuration, uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	// 在同一次加锁期间读取配置和版本，保证增量响应可以应用到配对的基线。
 	return g.config, g.version
 }
 
 func (g *Gateway) ApplyConfig(ctx context.Context, c model.Configuration, version uint64) error {
+	// 准备阶段只解析和校验配置，全部通过后才修改连接和调度。
 	plans, err := configuration.Prepare(c)
 	if err != nil {
 		return err
@@ -132,6 +147,7 @@ func (g *Gateway) ApplyConfig(ctx context.Context, c model.Configuration, versio
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	// 先让新配置投入采集，再尝试落盘。写入失败由保存任务重试。
 	g.apply(c, version, plans)
 	g.persistCurrent()
 	return nil

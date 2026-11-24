@@ -32,6 +32,7 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	d := &mqttDevice{ctx: ctx, cancel: cancel, cb: cb, wake: make(chan struct{}, 1), connection: make(chan struct{}, 1)}
+	// 连接回调只发送一个非阻塞提醒，后台循环醒来后查看客户端的最新连接状态。
 	notify := func() {
 		select {
 		case d.connection <- struct{}{}:
@@ -42,6 +43,7 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 	if keep == 0 {
 		keep = 10 * time.Second
 	}
+	// 连接建立后由 MQTT 客户端自动重连。每次会话从空订阅开始，因此网关需要重新订阅。
 	opts := mqtt.NewClientOptions().AddBroker(o.Broker).SetClientID(o.ClientID).SetUsername(o.Username).
 		SetPassword(o.Password).SetConnectTimeout(ms(o.Timeout)).SetWriteTimeout(ms(o.Timeout)).
 		SetTLSConfig(config).SetKeepAlive(keep).SetAutoReconnect(true).
@@ -55,16 +57,27 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 }
 
 func (d *mqttDevice) signal() {
+	// 更新采集项时唤醒订阅循环。已有待处理唤醒时合并信号，循环醒来后读取最新采集项。
 	select {
 	case d.wake <- struct{}{}:
 	default:
 	}
 }
-func (d *mqttDevice) Update(points []Point)                         { d.pointSet.Update(points); d.signal() }
+func (d *mqttDevice) Update(points []Point) {
+	// 先发布新的采集项，再提醒后台重新计算主题和 QoS。
+	d.pointSet.Update(points)
+	d.signal()
+}
 func (d *mqttDevice) Poll(context.Context, Point) (float64, string) { return 0, "PROTOCOL_ERROR" }
-func (d *mqttDevice) Close()                                        { d.cancel(); d.client.Disconnect(250); d.wg.Wait() }
+func (d *mqttDevice) Close() {
+	// 通知重试和订阅循环退出，再断开 MQTT 会话并等待驱动协程结束。
+	d.cancel()
+	d.client.Disconnect(250)
+	d.wg.Wait()
+}
 
 func (d *mqttDevice) run() {
+	// 首次连接失败由网关按秒重试。等待连接结果时也监听驱动关闭。
 	for d.ctx.Err() == nil {
 		token := d.client.Connect()
 		select {
@@ -80,6 +93,7 @@ func (d *mqttDevice) run() {
 			return
 		}
 	}
+	// current 保存已确认的订阅和请求的 QoS。连接变化、配置更新或定时检查都可触发对照。
 	current := map[string]byte{}
 	timer := time.NewTicker(time.Second)
 	defer timer.Stop()
@@ -89,6 +103,7 @@ func (d *mqttDevice) run() {
 			return
 		case <-d.wake:
 		case <-d.connection:
+			// 连接状态变化清空已订阅记录，重连后按当前采集项重新订阅。
 			clear(current)
 		case <-timer.C:
 		}
@@ -97,6 +112,7 @@ func (d *mqttDevice) run() {
 			d.cb.State("CONNECTION_ERROR")
 			continue
 		}
+		// 同一主题由多个采集项使用时，按其中最高的 QoS 订阅。
 		topics := map[string]byte{}
 		for _, p := range d.load() {
 			t := p.Options.Topic
@@ -104,6 +120,7 @@ func (d *mqttDevice) run() {
 				topics[t] = p.Options.QOS
 			}
 		}
+		// 逐项撤销已删除的主题，只有 Broker 确认后才从本地订阅表移除。
 		for topic := range current {
 			if _, exists := topics[topic]; !exists {
 				if d.await(d.client.Unsubscribe(topic)) {
@@ -111,6 +128,7 @@ func (d *mqttDevice) run() {
 				}
 			}
 		}
+		// 只向 Broker 请求新增的主题和 QoS 有变化的主题。
 		updates := map[string]byte{}
 		for topic, qos := range topics {
 			if before, exists := current[topic]; !exists || before != qos {
@@ -124,6 +142,7 @@ func (d *mqttDevice) run() {
 				grants := response.Result()
 				for topic, requested := range updates {
 					if granted, exists := grants[topic]; exists && granted <= requested {
+						// 服务端允许以较低 QoS 接受请求，本地仍记录请求值，避免每次检查都重复订阅。
 						current[topic] = requested
 					}
 				}
@@ -132,6 +151,7 @@ func (d *mqttDevice) run() {
 		if d.ctx.Err() != nil {
 			return
 		}
+		// 连接正常时，再根据已确认订阅与目标订阅是否一致来区分订阅失败和正常。
 		switch {
 		case !d.client.IsConnectionOpen():
 			d.cb.State("CONNECTION_ERROR")
@@ -144,6 +164,7 @@ func (d *mqttDevice) run() {
 }
 
 func (d *mqttDevice) await(t mqtt.Token) bool {
+	// 同时等 Broker 操作结束和驱动取消，让停机可退出等待。
 	select {
 	case <-d.ctx.Done():
 		return false
@@ -158,6 +179,7 @@ func (d *mqttDevice) consume(_ mqtt.Client, message mqtt.Message) {
 	}
 	at := model.Now()
 	var output []Result
+	// 同一消息可以匹配多个采集项。每项按配置取 JSON 字段或原始字节，最后用同一采样时间批量交付。
 	for _, p := range d.load() {
 		if !matchTopic(p.Options.Topic, message.Topic()) {
 			continue
@@ -184,6 +206,7 @@ func jsonField(payload []byte, path string) (float64, string) {
 		return 0, "DECODE_ERROR"
 	}
 	results := expr.Get(value)
+	// 一个采集项需要唯一数值，JSONPath 匹配不到或命中多项均视为解码失败。
 	if len(results) != 1 {
 		return 0, "DECODE_ERROR"
 	}
@@ -194,9 +217,11 @@ func jsonField(payload []byte, path string) (float64, string) {
 }
 
 func matchTopic(filter, topic string) bool {
+	// MQTT 的系统主题以 $ 开头，普通通配符过滤器匹配不到这类主题。
 	if strings.HasPrefix(topic, "$") && !strings.HasPrefix(filter, "$") {
 		return false
 	}
+	// 共享订阅前缀和组名只用于 Broker 分发，匹配实际消息前先剥离这两段。
 	if strings.HasPrefix(filter, "$share/") {
 		parts := strings.SplitN(filter, "/", 3)
 		if len(parts) != 3 {
@@ -205,6 +230,7 @@ func matchTopic(filter, topic string) bool {
 		filter = parts[2]
 	}
 	target, pattern := strings.Split(topic, "/"), strings.Split(filter, "/")
+	// # 可匹配剩余层级，+ 只匹配当前一层，其余层级必须精确匹配。
 	for i, p := range pattern {
 		if p == "#" {
 			return true

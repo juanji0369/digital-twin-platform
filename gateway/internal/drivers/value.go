@@ -30,6 +30,7 @@ func (p Point) Result(at uint64, value float64, code string) Result {
 		kind = "float32"
 	}
 	if code == "" {
+		// 先按目标精度转换，再检查有限值和有效范围。
 		if kind == "float32" {
 			value = float64(float32(value))
 		}
@@ -41,12 +42,14 @@ func (p Point) Result(at uint64, value float64, code string) Result {
 		}
 	}
 	s := model.Sample{DeviceID: p.Device, PropertyID: p.Property.ID, Timestamp: at, Code: code}
+	// 成功结果写入数值指针，因此可区分有效的 0 与采样失败。
 	if code == "" {
 		s.Value = &value
 		if kind == "float64" {
 			s.TransformType = kind
 		}
 	}
+	// 结果携带采样时的配置版本、历史开关和保存精度，后续分别交给实时缓存和历史队列。
 	return Result{Version: p.Version, Sample: s, Store: p.Property.History(), Precision: kind}
 }
 
@@ -55,6 +58,7 @@ func (p Point) Field(payload []byte) (float64, string) {
 	if o.ByteFrom == nil || o.ByteTo == nil || int(*o.ByteTo) > len(payload) {
 		return 0, "DECODE_ERROR"
 	}
+	// 字段范围按左闭右开切片，ByteTo 是末尾之后的位置。文本字段按 UTF-8 解读并解析数值。
 	raw := payload[*o.ByteFrom:*o.ByteTo]
 	if o.DataType == "text" {
 		if !utf8.Valid(raw) {
@@ -74,10 +78,13 @@ func decode(raw []byte, kind, order string) (float64, string) {
 	if len(raw) != size || !model.ValidOrder(size, order) {
 		return 0, "DECODE_ERROR"
 	}
+	// 根据字母定义的目标位置重排，再统一按大端读取。
+	// 例如字节序 BA 将原始的两个字节调换，把高位字节放回第一个位置。
 	var sorted [8]byte
 	for i := range size {
 		sorted[int(order[i]-'A')] = raw[i]
 	}
+	// 整数按有符号或无符号解释，浮点数按位还原，得到驱动统一使用的 float64。
 	switch kind {
 	case "uint16":
 		return float64(binary.BigEndian.Uint16(sorted[:])), ""
@@ -100,6 +107,7 @@ func decode(raw []byte, kind, order string) (float64, string) {
 }
 
 func number(raw any) (float64, bool) {
+	// 协议库可能返回多种 Go 数值类型。用类型分支识别并转成 float64，其他类型交给调用方处理。
 	switch v := raw.(type) {
 	case float64:
 		return v, true

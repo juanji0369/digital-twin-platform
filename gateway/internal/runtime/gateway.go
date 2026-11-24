@@ -60,7 +60,9 @@ type Options struct {
 }
 
 func New(ctx context.Context, opts Options, tasks *scheduler.Scheduler, protocols map[string]drivers.Constructor) *Gateway {
+	// 设备使用独立的取消信号，停机时可先停止采集，继续交付已生成的上报。
 	deviceCtx, stopDevices := context.WithCancel(ctx)
+	// 各模块在这里接线。调度器执行采集和周期任务，状态跟踪器、实时缓存和历史队列分别保管自己的数据。
 	return &Gateway{
 		id:            opts.ID,
 		configDir:     opts.ConfigDir,

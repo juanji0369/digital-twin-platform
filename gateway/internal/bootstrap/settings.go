@@ -26,9 +26,11 @@ func readSettings() (config, error) {
 		businessPath: settings.Env("BUSINESS_DATA_PATH", "./data/gateway/business"),
 		logDir:       settings.Env("GATEWAY_LOG_DIR", "./data/gateway/logs"),
 	}
+	// 启动必须具备网关身份、凭据和平台地址，其余基础参数已有默认值。
 	if c.id == "" || c.token == "" || c.platform == "" {
 		return c, fmt.Errorf("需要 GATEWAY_ID、GATEWAY_TOKEN 和 APP_GRPC_ADDR")
 	}
+	// 对队列容量、并发数和保留策略设置上限，避免非法值进入运行时。
 	numbers := []struct {
 		key           string
 		dest          *uint64
@@ -44,6 +46,7 @@ func readSettings() (config, error) {
 		{"HISTORY_RECORD_LIMIT", &c.historyLimit, 10000000, 4294967295},
 		{"STATUS_RECORD_LIMIT", &c.stateLimit, 1000000, 4294967295},
 	}
+	// 每项参数在表中绑定了目标字段，校验成功后通过指针写回同一份启动配置。
 	for _, n := range numbers {
 		v, err := settings.Number(n.key, n.fallback)
 		if err != nil || v > n.max {
@@ -51,6 +54,7 @@ func readSettings() (config, error) {
 		}
 		*n.dest = v
 	}
+	// 环境变量中的时间统一按毫秒读入，进入运行时前转成 duration。
 	times := []struct {
 		key      string
 		dest     *time.Duration

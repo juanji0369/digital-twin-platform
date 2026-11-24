@@ -34,7 +34,9 @@ type Client struct {
 }
 
 func (g *Client) Run(ctx context.Context, c pb.GatewayServiceClient, token string) {
+	// 给所有平台 RPC 附上网关身份和凭据。子上下文会继承这些元数据。
 	ctx = metadata.AppendToOutgoingContext(ctx, "gateway-id", g.ID, "gateway-token", token)
+	// 通道只存唤醒信号。多次触发可合并成一次待处理同步。
 	syncNow := make(chan struct{}, 1)
 	wake := func() {
 		select {
@@ -42,14 +44,17 @@ func (g *Client) Run(ctx context.Context, c pb.GatewayServiceClient, token strin
 		default:
 		}
 	}
+	// 启动时先发出同步信号，此后每 30 秒再触发一次。
 	wake()
 	g.Scheduler.Schedule(scheduler.Task{ID: "config.sync", Interval: 30 * time.Second, Run: func(context.Context) { wake() }}, 30*time.Second)
 	defer g.Scheduler.Remove("config.sync")
 	var wg sync.WaitGroup
+	// 单独启动一个配置同步协程，逐次处理请求，避免多条推送同时更新本地配置。
 	wg.Go(func() { g.SyncConfig(ctx, syncNow, c.GetConfigDelta) })
 	reconnect := func(open func(context.Context) error) {
 		wg.Go(func() {
 			for ctx.Err() == nil {
+				// 每次连接有独立上下文，断流时取消该流的后台收包和待处理请求。
 				child, cancel := context.WithCancel(ctx)
 				err := open(child)
 				cancel()
@@ -67,6 +72,7 @@ func (g *Client) Run(ctx context.Context, c pb.GatewayServiceClient, token strin
 			}
 		})
 	}
+	// 每条业务流独立运行和重连。一条流中断时，其余流可以继续工作。
 	reconnect(func(ctx context.Context) error { return g.watchVersion(ctx, c, wake) })
 	reconnect(func(ctx context.Context) error { return g.reportSamples(ctx, c) })
 	reconnect(func(ctx context.Context) error { return g.syncStatus(ctx, c) })

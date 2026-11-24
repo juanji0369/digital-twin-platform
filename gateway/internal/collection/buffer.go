@@ -25,15 +25,18 @@ func NewBuffer(capacity int) Buffer {
 
 func (b *Buffer) Add(version uint64, batch []drivers.Result) {
 	for _, r := range batch {
+		// 旧版本轮询即使较迟返回，也不能更新当前版本的实时采样。
 		if r.Version != version {
 			continue
 		}
 		key := r.Sample.Key()
 		if old, exists := b.latest[key]; exists {
+			// 同一采集项按采样时间保留最新结果，防止乱序到达覆盖较新的值。
 			if old.Timestamp > r.Sample.Timestamp {
 				continue
 			}
 		} else if len(b.latest) >= b.capacity {
+			// 缓存满时仍可更新已有采集项，其余采集项的这次实时结果会丢弃。
 			slog.Warn("周期上报缓存已满", "device", key.Device, "property", key.Property)
 			continue
 		}
@@ -43,6 +46,7 @@ func (b *Buffer) Add(version uint64, batch []drivers.Result) {
 
 func (b *Buffer) Take() map[model.Key]model.Sample {
 	samples := b.latest
+	// 交出原映射后换一张空表，让后续采集与上报批次各自使用独立数据。
 	b.latest = make(map[model.Key]model.Sample)
 	return samples
 }

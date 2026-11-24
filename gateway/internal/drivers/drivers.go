@@ -26,8 +26,19 @@ type pointSet struct {
 	points []Point
 }
 
-func (p *pointSet) load() []Point         { p.mu.RLock(); defer p.mu.RUnlock(); return p.points }
-func (p *pointSet) Update(points []Point) { p.mu.Lock(); p.points = points; p.mu.Unlock() }
+func (p *pointSet) load() []Point {
+	// 读锁只保护取切片的过程。更新会换掉整个切片，读者可以继续遍历自己拿到的旧切片。
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.points
+}
+
+func (p *pointSet) Update(points []Point) {
+	// 在写锁内替换整份采集项，使收包协程一次看到同一版本的采集项。
+	p.mu.Lock()
+	p.points = points
+	p.mu.Unlock()
+}
 
 func ms(n uint32) time.Duration { return time.Duration(n) * time.Millisecond }
 func wait(ctx context.Context, t time.Duration) bool {
@@ -35,6 +46,7 @@ func wait(ctx context.Context, t time.Duration) bool {
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
+		// 连接关闭时立即结束等待，避免停机被重试间隔拖住。
 		return false
 	case <-timer.C:
 		return true
