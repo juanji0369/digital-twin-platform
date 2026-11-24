@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"

@@ -5,14 +5,14 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 	"io"
 	"sync"
 	"time"
 
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 )
@@ -24,23 +24,23 @@ var (
 
 type Service struct {
 	publish   PublishEvent
-	Dashboard *monitoring.Hub
+	Dashboard *gatewayview.Hub
 	streams   map[streamKey]*Stream
-	views     map[string]*monitoring.Gateway
+	views     map[string]*gatewayview.Gateway
 	tokens    map[string][sha256.Size]byte
 	timeout   time.Duration
 	mu        sync.Mutex
 }
 
 func New(timeout time.Duration, publish PublishEvent) *Service {
-	return &Service{publish: publish, Dashboard: monitoring.NewHub(), streams: make(map[streamKey]*Stream),
+	return &Service{publish: publish, Dashboard: gatewayview.NewHub(), streams: make(map[streamKey]*Stream),
 		timeout: timeout,
-		views:   make(map[string]*monitoring.Gateway),
+		views:   make(map[string]*gatewayview.Gateway),
 		tokens:  make(map[string][sha256.Size]byte),
 	}
 }
 
-func (s *Service) View(id string) *monitoring.Gateway {
+func (s *Service) View(id string) *gatewayview.Gateway {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.views[id]
@@ -49,7 +49,7 @@ func (s *Service) View(id string) *monitoring.Gateway {
 func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.views[id] = monitoring.New(id, view.Version, view.Config)
+	s.views[id] = gatewayview.New(id, view.Version, view.Config)
 	s.views[id].AttachDashboard(view.Config.Name, s.Dashboard)
 	s.tokens[id] = digest
 }

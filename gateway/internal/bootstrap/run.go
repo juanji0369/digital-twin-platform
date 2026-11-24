@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/diagnostics"
 	grpcclient "github.com/yuzhiyi520/digital-twin-platform/gateway/internal/interfaces/grpc"
 	httpapi "github.com/yuzhiyi520/digital-twin-platform/gateway/internal/interfaces/http"

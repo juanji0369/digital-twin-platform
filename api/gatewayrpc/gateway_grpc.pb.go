@@ -2,9 +2,9 @@
 // versions:
 // - protoc-gen-go-grpc v1.5.1
 // - protoc             v6.32.1
-// source: api/monitoring/monitoring.proto
+// source: api/gatewayrpc/gateway.proto
 
-package monitoring
+package gatewayrpc
 
 import (
 	context "context"
@@ -287,5 +287,5 @@ var GatewayService_ServiceDesc = grpc.ServiceDesc{
 			ClientStreams: true,
 		},
 	},
-	Metadata: "api/monitoring/monitoring.proto",
+	Metadata: "api/gatewayrpc/gateway.proto",
 }

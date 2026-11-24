@@ -112,7 +112,7 @@ go test ./api/... ./app/... ./gateway/... ./internal/...
 (cd frontend && bun run lint && bun run typecheck && bun run build)
 ```
 
-[设计文档](docs/README.md)包含 API、配置与存储规则。仓库的 RPC 定义见 [monitoring.proto](api/monitoring/monitoring.proto)。生成工具需要 protoc 32.1、protoc-gen-go 1.36.9 和 protoc-gen-go-grpc 1.5.1。
+[设计文档](docs/README.md)包含 API、配置与存储规则。仓库的 RPC 定义见 [gateway.proto](api/gatewayrpc/gateway.proto)。生成工具需要 protoc 32.1、protoc-gen-go 1.36.9 和 protoc-gen-go-grpc 1.5.1。
 
 ```sh
 ./scripts/generate-proto.sh

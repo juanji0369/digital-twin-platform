@@ -6,7 +6,7 @@ import (
 	"io"
 	"testing"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"

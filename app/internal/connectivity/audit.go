@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

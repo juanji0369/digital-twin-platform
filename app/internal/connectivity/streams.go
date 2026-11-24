@@ -5,8 +5,8 @@ import (
 	"io"
 	"sync"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -30,7 +30,7 @@ type streamKey struct {
 type Stream struct {
 	ID            string
 	Gateway       string
-	View          *monitoring.Gateway
+	View          *gatewayview.Gateway
 	Context       context.Context
 	cancel        context.CancelFunc
 	key           streamKey

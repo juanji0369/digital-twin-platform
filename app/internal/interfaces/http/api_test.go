@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/accounts"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/audit"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
@@ -22,7 +22,7 @@ import (
 	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	grpcapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/grpc"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -149,7 +149,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	auditing := audit.New(events)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
-	receiver := monitoring.NewReceiver(auditing)
+	receiver := gatewayview.NewReceiver(auditing)
 	sessions := connectivity.New(time.Second, auditing.PublishDevice)
 	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver)
 	configService := application.New(repo, sessions, auditing.Publish)
@@ -243,7 +243,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	if err != nil || len(registered) != 2 || registered[0].Digest != wantDigest {
 		t.Fatalf("unexpected durable registration: %v", err)
 	}
-	var list records.Page[monitoring.SummaryRow]
+	var list records.Page[gatewayview.SummaryRow]
 	request("GET", "/gateways?pageSize=10", "", operator, 200, &list)
 	if len(list.Data) != 2 || list.Data[0].ID != "g1" || list.Data[0].Name != "一号" || list.Data[0].Status.Connection != "unknown" {
 		t.Fatalf("unexpected visible gateways: %+v", list)

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
@@ -46,7 +46,7 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 	sessions := connectivity.New(time.Second, nil)
 	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("test-token")))
 	view := sessions.View("g")
-	rpc := New(sessions, nil, monitoring.NewReceiver(audit))
+	rpc := New(sessions, nil, gatewayview.NewReceiver(audit))
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	pb.RegisterGatewayServiceServer(server, rpc)

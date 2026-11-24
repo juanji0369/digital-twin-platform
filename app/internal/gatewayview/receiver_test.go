@@ -1,4 +1,4 @@
-package monitoring
+package gatewayview
 
 import (
 	"context"

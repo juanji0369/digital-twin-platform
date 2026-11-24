@@ -1,11 +1,11 @@
-package monitoring
+package gatewayview
 
 import (
 	"context"
 	"errors"
 	"log/slog"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring/domain"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 

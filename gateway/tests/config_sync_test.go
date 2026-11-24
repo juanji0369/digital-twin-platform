@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
 	grpcclient "github.com/yuzhiyi520/digital-twin-platform/gateway/internal/interfaces/grpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"

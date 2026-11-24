@@ -15,9 +15,9 @@ case "${1:-}" in
 esac
 
 protoc --go_out="$output" --go_opt=paths=source_relative \
-  --go-grpc_out="$output" --go-grpc_opt=paths=source_relative api/monitoring/monitoring.proto
+  --go-grpc_out="$output" --go-grpc_opt=paths=source_relative api/gatewayrpc/gateway.proto
 
 if [ "$output" != . ]; then
-  diff -u api/monitoring/monitoring.pb.go "$output/api/monitoring/monitoring.pb.go"
-  diff -u api/monitoring/monitoring_grpc.pb.go "$output/api/monitoring/monitoring_grpc.pb.go"
+  diff -u api/gatewayrpc/gateway.pb.go "$output/api/gatewayrpc/gateway.pb.go"
+  diff -u api/gatewayrpc/gateway_grpc.pb.go "$output/api/gatewayrpc/gateway_grpc.pb.go"
 fi

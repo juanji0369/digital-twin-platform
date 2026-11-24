@@ -4,7 +4,7 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"net/http"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 )
 
 const gatewayInstanceHeader = "X-Gateway-Instance"
@@ -19,7 +19,7 @@ func (a *API) gateways(w http.ResponseWriter, r *http.Request, _ *session) {
 	total := uint64(len(rows))
 	start := min(uint64(page-1)*uint64(size), total)
 	end := min(start+uint64(size), total)
-	respond(w, 200, records.Page[monitoring.SummaryRow]{Data: rows[start:end], Page: page, Size: size, Total: total})
+	respond(w, 200, records.Page[gatewayview.SummaryRow]{Data: rows[start:end], Page: page, Size: size, Total: total})
 }
 
 func (a *API) createGateway(w http.ResponseWriter, r *http.Request, s *session) {

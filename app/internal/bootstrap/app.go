@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/accounts"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/audit"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
@@ -21,7 +21,7 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	grpcapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/grpc"
 	httpapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/http"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
 	"google.golang.org/grpc"
@@ -93,7 +93,7 @@ func Run(ctx context.Context) error {
 	auditing := audit.New(events)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
-	receiver := monitoring.NewReceiver(auditing)
+	receiver := gatewayview.NewReceiver(auditing)
 	sessions := connectivity.New(timeout, auditing.PublishDevice)
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)

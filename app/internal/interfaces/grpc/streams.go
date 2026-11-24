@@ -5,9 +5,9 @@ import (
 	"errors"
 	"io"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/monitoring"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring/domain"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 	"google.golang.org/grpc"

@@ -1,4 +1,4 @@
-package monitoring
+package gatewayview
 
 import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"

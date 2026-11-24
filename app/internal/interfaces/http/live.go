@@ -4,7 +4,7 @@ import (
 	"context"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/monitoring"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"net/http"
 	"time"
@@ -39,7 +39,7 @@ func (a *API) websocket(w http.ResponseWriter, r *http.Request) {
 		for {
 			var m struct {
 				Type string
-				Data []monitoring.SubscriptionGroup
+				Data []gatewayview.SubscriptionGroup
 			}
 			if err := wsjson.Read(ctx, conn, &m); err != nil {
 				reader <- err
@@ -80,7 +80,7 @@ func (a *API) websocket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			details := map[string]any{}
-			if batch, ok := m.Data.(monitoring.SampleReport); ok {
+			if batch, ok := m.Data.(gatewayview.SampleReport); ok {
 				details["timestamp"] = batch.Timestamp
 				details["sampleCount"] = len(batch.Samples)
 			}
