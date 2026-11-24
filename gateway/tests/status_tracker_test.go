@@ -1,9 +1,13 @@
-package status
+package tests
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
+)
 
 func TestStorageRecoveryKeepsOtherFaults(t *testing.T) {
-	tracker := NewTracker()
+	tracker := status.NewTracker()
 	tracker.SetStorage(false, "history.write", "COLLECTION_DB_DISK_FULL")
 	tracker.SetStorage(false, "archive", "COLLECTION_DB_READ_ONLY")
 	tracker.SetStorage(false, "archive", "")

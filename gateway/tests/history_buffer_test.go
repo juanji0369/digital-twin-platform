@@ -1,10 +1,11 @@
-package history
+package tests
 
 import (
 	"path/filepath"
 	"testing"
 
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/history"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 )
@@ -25,7 +26,7 @@ func TestFlushRotatesQueuesAndRetriesOldBatchesFirst(t *testing.T) {
 	if err := closed.Close(); err != nil {
 		t.Fatal(err)
 	}
-	buffer := NewBuffer(1, 1)
+	buffer := history.NewBuffer(1, 1)
 	point := drivers.Point{Device: "d", Property: model.Property{ID: "p"}}
 	buffer.AddSamples([]drivers.Result{point.Result(1, 10, "")})
 	buffer.AddSnapshot("g", model.Snapshot{Timestamp: 1, Version: 1})
@@ -34,7 +35,6 @@ func TestFlushRotatesQueuesAndRetriesOldBatchesFirst(t *testing.T) {
 			t.Fatalf("%s unexpectedly succeeded", operation)
 		}
 		if operation == "history.write" {
-			// 两个旧批次仍占满各自的容量，新记录应进入轮换后的待写队列。
 			buffer.AddSamples([]drivers.Result{point.Result(1, 20, "")})
 			buffer.AddSnapshot("g", model.Snapshot{Timestamp: 2, Version: 2})
 		}

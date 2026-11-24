@@ -1,0 +1,86 @@
+package tests
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+)
+
+type constantDriver struct{}
+
+func (constantDriver) Poll(context.Context, drivers.Point) (float64, string) { return 17, "" }
+func (constantDriver) Update([]drivers.Point)                                {}
+func (constantDriver) Close()                                                {}
+
+func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	dir := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(dir, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	tasks := scheduler.New(ctx, 1)
+	defer func() { cancel(); tasks.Wait() }()
+	g := runtime.New(ctx, runtime.Options{
+		ConfigDir: dir, Timeout: time.Second, Retry: 10 * time.Millisecond,
+		DebounceDelay: time.Hour, SampleCapacity: 10,
+	}, tasks, map[string]drivers.Constructor{
+		"MODBUS_TCP": func(context.Context, model.ConnectionOptions, drivers.Callbacks) (drivers.Driver, error) {
+			return constantDriver{}, nil
+		},
+	})
+	reports := make(chan collection.Batch, 1)
+	g.SetSampleStream(reports)
+	interval := uint32(5)
+	store := false
+	c := configuration.Empty("g")
+	c.ReportInterval = 10
+	c.Devices = []model.Device{{ID: "d", GatewayID: "g", Communication: []model.Communication{{ID: "MODBUS_TCP:localhost:502", Protocol: "MODBUS_TCP", Config: json.RawMessage(`{"host":"localhost","port":502,"timeout":1000}`), Properties: []model.Property{{ID: "p", SamplingInterval: &interval, StoreHistory: &store, Config: json.RawMessage(`{"slaveId":1,"functionCode":3,"address":0,"dataType":"int16","byteOrder":"AB"}`)}}}}}}
+	if err := g.ApplyConfig(ctx, c, 2); err != nil {
+		t.Fatal(err)
+	}
+	if s := g.Snapshot(); s.Version != 2 || s.Status.Storage.Config.Status != "FILE_WRITE_ERROR" {
+		t.Fatalf("unexpected state after failed save: %+v", s)
+	}
+	until := time.Now().Add(2 * time.Second)
+	timeout := time.NewTimer(time.Until(until))
+	defer timeout.Stop()
+	select {
+	case report := <-reports:
+		sample := report.Samples[model.Key{Device: "d", Property: "p"}]
+		if report.Version != 2 || sample.Value == nil || *sample.Value != 17 {
+			t.Fatalf("unexpected poll report: %+v", report)
+		}
+	case <-timeout.C:
+		t.Fatal("poll did not produce a sample")
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	for g.Snapshot().Status.Storage.Config.Status != "OK" {
+		if time.Now().After(until) {
+			t.Fatal("save retry did not recover")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	loaded, v, err := configuration.Load(dir, "g")
+	if err != nil || v != 2 || len(loaded.Devices) != 1 {
+		t.Fatalf("reload %v: version %d, %v", loaded, v, err)
+	}
+	if err = configuration.Save(dir, loaded, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, "config.2.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old config: %v", err)
+	}
+}
