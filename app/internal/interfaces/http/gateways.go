@@ -17,6 +17,7 @@ func (a *API) gateways(w http.ResponseWriter, r *http.Request, _ *session) {
 	}
 	rows := a.gatewaysService.Dashboard.List(r.URL.Query().Get("keyword"))
 	total := uint64(len(rows))
+	// 对排序后的结果计算分页区间，页码超过末尾时返回空页。
 	start := min(uint64(page-1)*uint64(size), total)
 	end := min(start+uint64(size), total)
 	respond(w, 200, records.Page[gatewayview.SummaryRow]{Data: rows[start:end], Page: page, Size: size, Total: total})
@@ -37,6 +38,7 @@ func (a *API) createGateway(w http.ResponseWriter, r *http.Request, s *session) 
 
 func (a *API) rotateGateway(w http.ResponseWriter, r *http.Request, s *session) {
 	id := r.PathValue("gatewayId")
+	// 把前端看到的网关实例标识一并交给配置服务，避免刷新前操作已重新登记的同 ID 网关。
 	token, err := a.config.RotateGateway(r.Context(), id, r.Header.Get(gatewayInstanceHeader))
 	result(w, map[string]string{"gatewayId": id, "token": token}, err)
 }

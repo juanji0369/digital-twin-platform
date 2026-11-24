@@ -24,6 +24,7 @@ func (q *Queries) PublishedSnapshot(ctx context.Context, id string) (domain.View
 }
 
 func (q *Queries) GatewayDelta(ctx context.Context, id string, base uint64) (domain.Delta, error) {
+	// 先从同一事务快照取出发布配置和对象版本，再按网关携带的本地版本计算差异。
 	view, index, err := q.PublishedSnapshot(ctx, id)
 	if err != nil {
 		return domain.Delta{}, err

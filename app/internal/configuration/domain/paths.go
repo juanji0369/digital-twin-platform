@@ -19,6 +19,7 @@ func ChangedPaths(before, after model.Configuration) ([]string, error) {
 		}
 		var tree map[string]any
 		d := json.NewDecoder(bytes.NewReader(raw))
+		// 保留 JSON 数字原始精度，避免转成浮点数后把大整数的变化漏掉。
 		d.UseNumber()
 		err = d.Decode(&tree)
 		return tree, err
@@ -57,6 +58,7 @@ func diffFields(old, next map[string]any, parent string, level int, paths *[]str
 		if had && has && reflect.DeepEqual(left, right) {
 			continue
 		}
+		// 设备、通信配置和功能列表按对象 ID 对比。普通参数对象继续逐字段比较。
 		if level == 0 && k == "devices" || level == 1 && k == "communication" || level == 2 && k == "properties" {
 			diffObjects(left, right, path, level+1, paths)
 			continue
@@ -81,6 +83,7 @@ func diffObjects(before, after any, path string, level int, paths *[]string) {
 		}
 		return m
 	}
+	// 按 ID 配对发布前后的对象。调整功能在数组中的顺序时，审计路径仍指向同一个功能。
 	a, b := index(before), index(after)
 	objectPath := func(id string) string { return path + "[id=" + selectorEscape.Replace(id) + "]" }
 	for id, old := range a {

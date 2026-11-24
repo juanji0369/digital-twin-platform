@@ -20,6 +20,7 @@ import (
 func identity(ctx context.Context) (string, string, error) {
 	md, _ := metadata.FromIncomingContext(ctx)
 	ids, tokens := md.Get("gateway-id"), md.Get("gateway-token")
+	// 一个 RPC 只能绑定一组网关身份，缺少凭据或同时传入多组时拒绝处理。
 	if len(ids) != 1 || len(tokens) != 1 {
 		return "", "", status.Error(codes.Unauthenticated, "需要网关凭据")
 	}
@@ -34,6 +35,7 @@ func (s *Server) open(raw grpc.ServerStream, method connectivity.Method) (*conne
 	if err != nil {
 		return nil, status.Error(codes.Unauthenticated, "网关凭据无效")
 	}
+	// 用响应头通知网关业务流已就绪。发送失败时撤销刚登记的流。
 	if err = raw.SendHeader(metadata.MD{}); err != nil {
 		s.sessions.CloseStream(st)
 		return nil, err
@@ -58,12 +60,14 @@ func (s *Server) GetConfigDelta(ctx context.Context, in *pb.ConfigReq) (out *pb.
 		}
 		s.sessions.Record("gRPC.ConfigResp", id, "", details)
 	}()
+	// 用认证得到的网关 ID 核对请求，防止一个网关读取另一台的配置。
 	if in.GatewayId != id {
 		return nil, status.Error(codes.PermissionDenied, "网关归属错误")
 	}
 	if in.Timestamp == 0 {
 		return nil, status.Error(codes.InvalidArgument, "缺少请求时间")
 	}
+	// 按请求里的本地版本计算配置差异，网关收到后再合并或替换本地配置。
 	delta, err := s.readConfig(ctx, id, in.Version)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "读取配置失败")
@@ -85,6 +89,7 @@ func (s *Server) WatchConfigVersion(_ *emptypb.Empty, raw grpc.ServerStreamingSe
 			case <-st.Context.Done():
 				return st.Context.Err()
 			case v := <-st.Notifications:
+				// 推送发布版本号。网关收到后另行调用 GetConfigDelta 拉取配置。
 				s.sessions.Record("gRPC.ConfigVersionNotification", st.Gateway, "", map[string]any{"version": v})
 				if err := raw.Send(&pb.ConfigVersionNotification{Timestamp: model.Now(), Version: v}); err != nil {
 					return err
@@ -94,8 +99,8 @@ func (s *Server) WatchConfigVersion(_ *emptypb.Empty, raw grpc.ServerStreamingSe
 	})
 }
 
-// 替换或撤销流时让 RPC handler 退出，解除底层阻塞的 Recv/Send。
 func serveStream(st *connectivity.Stream, workers ...func() error) error {
+	// 每个读写协程各有一个位置回传结果。流被替换或撤销时先结束 RPC，剩余协程也能退出。
 	errs := make(chan error, len(workers))
 	for _, work := range workers {
 		go func() { errs <- work() }()
@@ -122,12 +127,14 @@ func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionRepor
 	return serveStream(st, func() error {
 		for {
 			r, err := raw.Recv()
+			// 网关正常结束采集上报流时，平台发送一次空响应作为确认。
 			if errors.Is(err, io.EOF) {
 				return raw.SendAndClose(&emptypb.Empty{})
 			}
 			if err != nil {
 				return err
 			}
+			// 把采集成功值和错误码转成同一内部数据结构，保留原批次时间和数值精度。
 			items := make([]model.Sample, 0, len(r.Samples))
 			for _, p := range r.Samples {
 				item := model.Sample{DeviceID: p.GetDeviceId(), PropertyID: p.GetPropertyId(), Timestamp: r.Timestamp}
@@ -143,6 +150,7 @@ func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionRepor
 				}
 				items = append(items, item)
 			}
+			// 整批校验通过才记录上报并推送给大屏，避免同一批只有部分功能被展示。
 			if !domain.ValidBatch(st.Gateway, r.Timestamp, items) {
 				return status.Error(codes.InvalidArgument, "采集批次非法")
 			}
@@ -168,6 +176,7 @@ func (s *Server) SyncStatus(raw grpc.BidiStreamingServer[pb.GatewayStatusMessage
 			if err != nil {
 				return err
 			}
+			// 主动上报交给实时视图和审计处理，平台查询的回复按请求 ID 交回等待方。
 			if r := m.GetStatusReportReq(); r != nil {
 				if r.GatewayId != st.Gateway {
 					return status.Error(codes.PermissionDenied, "网关归属错误")
@@ -195,6 +204,7 @@ func (s *Server) sendRequests(st *connectivity.Stream, send func(connectivity.Pr
 		case <-st.Context.Done():
 			return st.Context.Err()
 		case req := <-st.Requests:
+			// 请求排到发送时可能已经取消，只有仍有效的请求才发给网关。
 			if req.Context.Err() == nil {
 				if err := send(req); err != nil {
 					s.sessions.Record("runtime.gatewaySendError", st.Gateway, "", map[string]any{"requestId": req.ID, "messageType": req.MessageType(), "message": err.Error()})
@@ -223,6 +233,7 @@ func (s *Server) QueryHistory(raw grpc.BidiStreamingServer[pb.GatewayHistoryMess
 		}
 	}, func() error {
 		return s.sendRequests(st, func(req connectivity.ProxyRequest) error {
+			// 把代理层生成的请求 ID 写入历史查询消息，回复按这个 ID 交还给原请求。
 			m := req.Body.(*pb.AppHistoryMessage)
 			m.RequestId = req.ID
 			return raw.Send(m)
@@ -244,6 +255,7 @@ func (s *Server) AccessLogFiles(raw grpc.BidiStreamingServer[pb.GatewayLogMessag
 			if err != nil {
 				return err
 			}
+			// 同一个下载请求可以收到多个回复，文件信息和后续数据块都交给同一等待方。
 			st.Reply(m.RequestId, connectivity.Reply{Body: m, Code: m.Code})
 		}
 	}, func() error {

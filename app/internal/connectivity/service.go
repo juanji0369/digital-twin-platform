@@ -49,6 +49,7 @@ func (s *Service) View(id string) *gatewayview.Gateway {
 func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 新登记的网关即使还没建立 gRPC 流，也要先在大屏上显示初始摘要。
 	s.views[id] = gatewayview.New(id, view.Version, view.Config)
 	s.views[id].AttachDashboard(view.Config.Name, s.Dashboard)
 	s.tokens[id] = digest
@@ -65,6 +66,7 @@ func (s *Service) ApplyConfiguration(id string, view domain.View, newVersion boo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.views[id].SetConfig(view.Version, view.Config)
+	// 网关只需知道最新版本。若上一次通知还没发出，用新版本替换它。
 	if st := s.streams[streamKey{id, Versions}]; newVersion && st != nil {
 		select {
 		case <-st.Notifications:
@@ -78,12 +80,14 @@ func (s *Service) Rotate(id string, digest [sha256.Size]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tokens[id] = digest
+	// 换发凭据后取消已认证的流，网关重连时须用新凭据验证。
 	s.disconnect(id)
 }
 
 func (s *Service) Remove(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 先结束已有流，再移除大屏视图和凭据。之后网关无法用原凭据重新接入。
 	s.disconnect(id)
 	if view := s.views[id]; view != nil {
 		view.Remove()
@@ -93,6 +97,7 @@ func (s *Service) Remove(id string) {
 }
 
 func (s *Service) disconnect(id string) {
+	// 撤销某个网关时关闭它的每种业务流，状态流还负责刷新大屏的离线状态。
 	for key, st := range s.streams {
 		if key.gateway == id {
 			st.cancel()
@@ -111,6 +116,7 @@ func (s *Service) Authenticate(id, token string) bool {
 }
 
 func (s *Service) authenticated(id, token string) bool {
+	// 对来访凭据取同样的摘要，再用恒定时间比较判断是否匹配。
 	want, exists := s.tokens[id]
 	got := sha256.Sum256([]byte(token))
 	return exists && subtle.ConstantTimeCompare(want[:], got[:]) == 1
@@ -120,6 +126,7 @@ func (s *Service) History(ctx context.Context, id string, filter records.Filter)
 	page := records.Page[records.HistoryRecord]{Data: []records.HistoryRecord{}}
 	msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_HistoryReq{HistoryReq: &pb.HistoryReq{DeviceId: filter.Device, PropertyIds: filter.Properties, From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
 	err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
+		// 历史流同时承载采集历史和状态历史，这里只接受采集历史响应并转换为平台分页格式。
 		h := body.(*pb.GatewayHistoryMessage).GetHistoryResp()
 		if h == nil {
 			return true, io.ErrUnexpectedEOF
@@ -146,6 +153,7 @@ func (s *Service) StatusHistory(ctx context.Context, id string, filter records.F
 		page.Page = h.Page
 		page.Size = h.PageSize
 		page.Total = h.Total
+		// 逐条核对快照的网关归属，整页通过后才能作为目标网关的状态历史返回。
 		for _, r := range h.List {
 			if r.GatewayId != id {
 				return true, io.ErrUnexpectedEOF

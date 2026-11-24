@@ -34,6 +34,7 @@ func (a *API) websocket(w http.ResponseWriter, r *http.Request) {
 	defer hub.Disconnect(b)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	// 单独读取浏览器发来的订阅变更，主循环可同时把网关状态和采样写回这条连接。
 	reader := make(chan error, 1)
 	go func() {
 		for {
@@ -45,6 +46,7 @@ func (a *API) websocket(w http.ResponseWriter, r *http.Request) {
 				reader <- err
 				return
 			}
+			// 每条订阅消息给出完整列表。消息类型或订阅内容有误时结束这条连接。
 			if m.Type != "setSampleSubscriptions" || m.Data == nil || !hub.Subscribe(b, m.Data) {
 				reader <- websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "采集订阅非法"}
 				return
@@ -72,6 +74,7 @@ func (a *API) websocket(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			// 对单次 WebSocket 写入设超时，避免浏览器停止接收后长期占住连接。
 			send, stop := context.WithTimeout(ctx, 5*time.Second)
 			err := wsjson.Write(send, conn, m)
 			stop()
@@ -79,6 +82,7 @@ func (a *API) websocket(w http.ResponseWriter, r *http.Request) {
 				trace("error", m.Gateway, map[string]any{"message": err.Error()})
 				return
 			}
+			// 审计记录上报时间和样本条数，具体采样内容留在实时推送消息中。
 			details := map[string]any{}
 			if batch, ok := m.Data.(gatewayview.SampleReport); ok {
 				details["timestamp"] = batch.Timestamp

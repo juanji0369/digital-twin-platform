@@ -58,6 +58,7 @@ func (h *Hub) List(keyword string) []SummaryRow {
 			items = append(items, r)
 		}
 	}
+	// 分页前按网关 ID 固定顺序，避免每次遍历 Map 得到不同的网关排列。
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	return items
 }
@@ -67,6 +68,7 @@ func snapshotMessage(r SummaryRow) Message {
 func (h *Hub) Connect() *Browser {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// 在锁内先排入所有网关的当前摘要，再加入广播列表，使后续变化排在初始快照之后。
 	b := &Browser{Queue: make(chan Message, len(h.rows)+128)}
 	for _, r := range h.rows {
 		b.Queue <- snapshotMessage(r)
@@ -95,6 +97,7 @@ func (h *Hub) Subscribe(b *Browser, groups []SubscriptionGroup) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// 整份订阅通过校验后才替换旧集合。空列表表示取消该浏览器的全部采样订阅。
 	b.subs = subs
 	return true
 }
@@ -103,12 +106,14 @@ func (h *Hub) send(b *Browser, m Message) {
 	case b.Queue <- m:
 	default:
 		delete(h.clients, b)
+		// 结束这个浏览器的推送，避免已满的队列阻塞其他客户端。
 		close(b.Queue)
 	}
 }
 func (h *Hub) change(r SummaryRow) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// 只广播实际变化。第一次出现的网关先发登记事件，再发初始摘要。
 	old, ok := h.rows[r.ID]
 	if ok && old == r {
 		return
@@ -118,6 +123,7 @@ func (h *Hub) change(r SummaryRow) {
 		if !ok {
 			h.send(b, Message{"gatewayCreated", r.ID, struct{}{}})
 		}
+		// 浏览器队列满时 send 会移除连接，继续发送摘要前要检查它是否仍在列表中。
 		if h.clients[b] {
 			h.send(b, snapshotMessage(r))
 		}
@@ -126,6 +132,7 @@ func (h *Hub) change(r SummaryRow) {
 func (h *Hub) remove(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// 删除网关时同时清理各浏览器对该网关的订阅，防止同 ID 重新登记后沿用旧订阅。
 	delete(h.rows, id)
 	for b := range h.clients {
 		for k := range b.subs {
@@ -153,6 +160,7 @@ type SampleReport struct {
 func (h *Hub) samples(id string, at uint64, items []model.Sample) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// 每个浏览器只收到它订阅的功能。仍沿用网关原批次时间，便于大屏对齐曲线。
 	for b := range h.clients {
 		var selected []liveSample
 		for _, r := range items {
@@ -194,9 +202,11 @@ func (g *Gateway) publishSummary() {
 }
 func (g *Gateway) trackSnapshot(s model.Snapshot) {
 	t := &g.track
+	// 只有快照版本能对应 App 已知配置时，才有依据跟踪各功能的状态。版本 0 对应空索引。
 	if !t.matched || t.version != s.Version {
 		next := tracking{version: s.Version, matched: s.Version == 0 || s.Version == g.version, connections: map[connectionKey]string{}, recovered: map[connectionKey]uint64{}, points: map[model.Key]functionState{}}
 		if next.matched && s.Version != 0 {
+			// 仍在原连接上的功能沿用已有状态。新增或换了连接的功能从未知开始。
 			for key, channel := range g.configPoints {
 				p, ok := t.points[key]
 				if !ok || p.channel != channel {
@@ -215,6 +225,7 @@ func (g *Gateway) trackSnapshot(s model.Snapshot) {
 		}
 		*t = next
 	}
+	// 把快照问题列表按连接索引。某个连接未出现在列表里，就视为已恢复或一直正常。
 	issues := map[connectionKey]string{}
 	for _, i := range s.Status.ConnectionIssues {
 		issues[connectionKey{i.DeviceID, i.CommunicationID}] = i.Status
@@ -222,10 +233,12 @@ func (g *Gateway) trackSnapshot(s model.Snapshot) {
 	for ch, prev := range t.connections {
 		cur := issues[ch]
 		if cur == "" && prev != "" {
+			// 连接从异常或未知恢复时记下快照时间，后续只用恢复之后的采样判定功能状态。
 			t.recovered[ch] = s.Timestamp
 		}
 		t.connections[ch] = cur
 	}
+	// 连接未知或异常时，它关联的功能暂归为未知，等恢复后的采样再判断。
 	for key, p := range t.points {
 		if t.connections[p.channel] != "" {
 			p.state = "unknown"

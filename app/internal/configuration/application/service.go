@@ -31,6 +31,7 @@ type Service struct {
 
 func New(repo domain.Repository, runtime Runtime, audit RecordOperation) *Service {
 	s := &Service{repo: repo, runtime: runtime, audit: audit, writes: make(chan func()), stop: make(chan struct{}), done: make(chan struct{})}
+	// 一次处理一个写请求。前一次发布完成写库和内存更新后，才取出下一次操作。
 	go func() {
 		defer close(s.done)
 		for {
@@ -52,10 +53,11 @@ func submit[T any](ctx context.Context, s *Service, id, operation string, handle
 		err   error
 	}
 	var zero T
-	// 每个请求单独接收结果，HTTP 取消后写入方仍可完成已经提交的运行视图更新。
+	// 回复通道留一个空位。即使 HTTP 请求已取消，写入协程也能放下结果，继续处理下一个请求。
 	reply := make(chan response, 1)
 	request := func() {
 		defer func() {
+			// 把本次操作的异常记入审计并回复调用方，让后面的写请求仍能被处理。
 			if failure := recover(); failure != nil {
 				err := fmt.Errorf("配置请求处理失败: %v", failure)
 				s.audit("runtime.internalError", id, map[string]string{"operation": operation, "message": err.Error()})
@@ -70,6 +72,7 @@ func submit[T any](ctx context.Context, s *Service, id, operation string, handle
 		s.recordStorageError(id, "write", err)
 		reply <- response{item, err}
 	}
+	// 请求先等进入写队列，再单独等结果。这两个阶段都可以响应 HTTP 请求取消。
 	select {
 	case <-ctx.Done():
 		return zero, ctx.Err()
@@ -86,6 +89,7 @@ func submit[T any](ctx context.Context, s *Service, id, operation string, handle
 }
 
 func (s *Service) recordStorageError(id, operation string, err error) {
+	// 过滤取消、超时和预期业务错误，剩余异常才作为配置存储故障写入审计。
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, domain.ErrInvalid) || errors.Is(err, domain.ErrInvalidGateway) || errors.Is(err, domain.ErrGatewayExists) ||
 		errors.Is(err, domain.ErrGatewayNotFound) || errors.Is(err, domain.ErrNoDraft) || errors.Is(err, ErrGatewayReplaced) {
@@ -128,6 +132,7 @@ func (s *Service) DiscardDraft(ctx context.Context, id string) (DraftView, error
 func (s *Service) Publish(ctx context.Context, id string) (uint64, error) {
 	return submit(ctx, s, id, "publishConfig", func() (uint64, error) {
 		view, changed, newVersion, err := s.repo.Publish(ctx, id)
+		// 发布事务成功且内容有变化时，才刷新内存配置并记录发生变化的字段。
 		if err == nil && changed {
 			s.runtime.ApplyConfiguration(id, view, newVersion)
 			s.audit("config.publish", id, map[string]any{"version": view.Version, "changedPaths": view.Changes})

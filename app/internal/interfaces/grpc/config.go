@@ -12,6 +12,7 @@ func configResponse(delta domain.Delta) *pb.ConfigResp {
 		Timestamp: model.Now(), BaseVersion: delta.BaseVersion, Version: delta.Version,
 		ReportInterval: delta.ReportInterval, Ignore: delta.Ignore,
 	}
+	// 转换需要下发的设备及功能，同时传递 Ignore，供网关保留对应的本地配置。
 	for _, d := range delta.Devices {
 		device := &pb.DeviceConfig{Id: d.ID, GatewayId: d.GatewayID, Ignore: d.Ignore}
 		for _, channel := range d.Communication {

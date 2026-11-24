@@ -19,6 +19,7 @@ type proxyTrace struct {
 }
 
 func traceRequest(req ProxyRequest) proxyTrace {
+	// 按请求类型提取审计需要的字段。请求和响应共用一个请求 ID，便于配对查询。
 	t := proxyTrace{request: map[string]any{"requestId": req.ID}, result: map[string]any{"requestId": req.ID}}
 	switch m := req.Body.(type) {
 	case *pb.StatusReq:
@@ -68,6 +69,7 @@ func (t *proxyTrace) received(body any) {
 		if f := m.GetListLogFilesResp(); f != nil {
 			t.result["fileCount"] = len(f.List)
 		}
+		// 一次下载会收到多块数据，逐块累加实际收到的字节数，供结束时记录审计。
 		t.bytes += uint64(len(m.GetLogFileResp().GetChunk()))
 	}
 }

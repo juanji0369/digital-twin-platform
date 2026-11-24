@@ -22,7 +22,7 @@ type Registration struct {
 	Digest [sha256.Size]byte
 }
 
-// Repository 在一次事务中保存聚合或提交网关登记及其初始配置。
+// Repository 负责网关登记、草稿和已发布配置的读写。发布时在同一事务内更新配置并清除草稿。
 type Repository interface {
 	Registrations(context.Context) ([]Registration, error)
 	Register(context.Context, Registration) (View, error)

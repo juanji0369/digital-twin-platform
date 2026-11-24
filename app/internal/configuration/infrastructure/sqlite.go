@@ -30,6 +30,7 @@ func Open(path string, gateways []string) (*Repository, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	// 在同一事务内识别旧表并暂移旧数据，新表支持按网关区分通信配置 ID。
 	var legacy bool
 	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('communications') WHERE name='id') AND NOT EXISTS(SELECT 1 FROM pragma_table_info('communications') WHERE name='gateway_id')`).Scan(&legacy)
 	if err == nil && legacy {
@@ -60,10 +61,12 @@ CREATE TABLE IF NOT EXISTS properties (
 CREATE INDEX IF NOT EXISTS properties_version ON properties(device_id,version);
 CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,communication_id);`)
 	}
+	// 先恢复通信配置，再恢复引用它们的功能，最后删除旧表。
 	if err == nil && legacy {
 		_, err = tx.Exec(`INSERT INTO communications SELECT d.gateway_id,c.id,c.device_id,c.protocol,c.config FROM legacy_communications c JOIN devices d ON c.device_id=d.id; INSERT INTO properties SELECT * FROM legacy_properties; DROP TABLE legacy_properties; DROP TABLE legacy_communications;`)
 	}
 	if err == nil {
+		// 旧库可能把名称和凭据保存在独立登记表里，升级时将它们并入网关表。
 		var upgrade bool
 		err = tx.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('gateways') WHERE name='token_digest')").Scan(&upgrade)
 		if err == nil && upgrade {
@@ -98,6 +101,7 @@ CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,comm
 func (r *Repository) Close() error { return r.db.Close() }
 
 func (r *Repository) Current(ctx context.Context, id string) (domain.View, domain.Index, error) {
+	// 在一个只读事务内组装发布配置和版本索引，避免多次查询跨到两次不同的发布。
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return domain.View{}, domain.Index{}, err
@@ -121,6 +125,7 @@ func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.In
 		return view, index, err
 	}
 	defer drows.Close()
+	// 先记下每台设备在切片中的位置，后面读出连接和功能时，就能按归属逐层装回配置树。
 	devices := map[string]int{}
 	for drows.Next() {
 		d := model.Device{GatewayID: id, Communication: []model.Communication{}}
@@ -162,6 +167,7 @@ func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.In
 		return view, index, err
 	}
 	defer prows.Close()
+	// 按设备和通信配置把功能挂回树中，同时保存它的版本，供增量同步使用。
 	for prows.Next() {
 		var p model.Property
 		var device, comm, raw string
@@ -189,6 +195,7 @@ func (r *Repository) Draft(ctx context.Context, id string) (domain.View, bool, e
 	var view domain.View
 	err = tx.QueryRowContext(ctx, "SELECT g.version,COALESCE(g.name,g.id),d.config FROM gateway_drafts d JOIN gateways g ON g.id=d.gateway_id WHERE g.id=?", id).Scan(&view.Version, &view.Config.Name, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
+		// 找不到草稿时，在同一次读取中取出已发布配置，让编辑器从当前版本开始编辑。
 		view, _, err = current(ctx, tx, id)
 		return view, false, err
 	}
@@ -223,6 +230,7 @@ func (r *Repository) SaveDraft(ctx context.Context, id string, c model.Configura
 	if err != nil {
 		return view, err
 	}
+	// 草稿按网关整份保存。再次保存覆盖上次的编辑内容，发布前采集仍使用原配置。
 	_, err = tx.ExecContext(ctx, "INSERT INTO gateway_drafts VALUES(?,?) ON CONFLICT(gateway_id) DO UPDATE SET config=excluded.config", id, string(raw))
 	if err != nil {
 		return view, err
@@ -256,6 +264,7 @@ func (r *Repository) DiscardDraft(ctx context.Context, id string) (domain.View, 
 }
 
 func ownership(ctx context.Context, tx *sql.Tx, id string, index domain.Index) error {
+	// 检查候选配置是否引用了已归属其他网关的设备，或同网关中已归属其他设备的通信配置。
 	for device := range index.Devices {
 		if err := checkOwner(ctx, tx, id, "SELECT gateway_id FROM devices WHERE id=?", device); err != nil {
 			return err
@@ -315,6 +324,7 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 	if err != nil {
 		return old, false, false, fmt.Errorf("%w：%v", domain.ErrInvalid, err)
 	}
+	// 以当前发布配置为基准计算变化。改名会更新网关登记名称，采集版本由采集参数的变化决定。
 	change := domain.Compare(old, previous, c)
 	if old.Config.Name != c.Name {
 		change.Changed = true
@@ -340,6 +350,7 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 			return old, false, false, err
 		}
 	}
+	// 草稿与发布配置相同时也要清除草稿。删除失败会回滚本次发布，原草稿仍可重试。
 	if _, err = tx.ExecContext(ctx, "DELETE FROM gateway_drafts WHERE gateway_id=?", id); err != nil {
 		return old, false, false, err
 	}
@@ -371,6 +382,7 @@ func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, ol
 			return err
 		}
 	}
+	// 有变化才写功能行。保留既有功能的 ID，可以更新采集参数或把同一功能迁移到新连接。
 	for key, p := range next.Properties {
 		v := p.Property
 		if before, ok := previous.Properties[key]; ok && before.Version == p.Version && before.Property.Remark == v.Remark && before.Property.Unit == v.Unit {
@@ -387,6 +399,7 @@ func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, ol
 			return err
 		}
 	}
+	// 先清理被移除的功能，再删关联通信和设备，避免删除仍被引用的对象。
 	for k := range previous.Properties {
 		if _, ok := next.Properties[k]; !ok {
 			if err := exec("DELETE FROM properties WHERE device_id=? AND id=?", k.Device, k.Property); err != nil {

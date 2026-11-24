@@ -9,6 +9,7 @@ import (
 )
 
 func (r *Repository) Registrations(ctx context.Context) ([]domain.Registration, error) {
+	// 只恢复已经获得接入凭据的网关。缺少凭据的旧记录可以在登记时补齐。
 	rows, err := r.db.QueryContext(ctx, "SELECT id,name,token_digest FROM gateways WHERE token_digest IS NOT NULL ORDER BY id")
 	if err != nil {
 		return nil, err
@@ -30,7 +31,6 @@ func (r *Repository) Registrations(ctx context.Context) ([]domain.Registration, 
 	return items, rows.Err()
 }
 
-// Register 将网关的空配置和接入凭据一并提交，避免留下无法接入的网关。
 func (r *Repository) Register(ctx context.Context, item domain.Registration) (domain.View, error) {
 	r.write.Lock()
 	defer r.write.Unlock()
@@ -39,6 +39,7 @@ func (r *Repository) Register(ctx context.Context, item domain.Registration) (do
 		return domain.View{}, err
 	}
 	defer tx.Rollback()
+	// 将登记信息和凭据摘要写入同一条记录。已有凭据时保留原登记，缺凭据的旧记录允许补登记。
 	result, err := tx.ExecContext(ctx, `INSERT INTO gateways(id,name,token_digest) VALUES(?,?,?)
 	ON CONFLICT(id) DO UPDATE SET name=excluded.name,token_digest=excluded.token_digest WHERE gateways.token_digest IS NULL`, item.ID, item.Name, item.Digest[:])
 	if err != nil {
@@ -65,6 +66,7 @@ func (r *Repository) UpdateRegistration(ctx context.Context, id, name string, di
 	if digest != nil {
 		token = digest[:]
 	}
+	// 省略的名称或凭据摘要沿用现值，换发凭据时因此可以只更新摘要。
 	result, err := r.db.ExecContext(ctx, "UPDATE gateways SET name=COALESCE(NULLIF(?,''),name),token_digest=COALESCE(?,token_digest) WHERE id=? AND token_digest IS NOT NULL", name, token, id)
 	if err != nil {
 		return err

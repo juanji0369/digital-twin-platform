@@ -28,6 +28,7 @@ func (r *Receiver) Snapshot(ctx context.Context, gateway *Gateway, session strin
 	if !valid {
 		return ErrInvalidSnapshot
 	}
+	// 实时视图会过滤过期快照。审计仍接收每份合法上报，重复记录由事件库识别。
 	gateway.applyRuntime(session, canonical)
 	if err := r.audit.Snapshot(ctx, gateway.id, canonical); err != nil {
 		slog.Error("状态事件写入失败", "gateway", gateway.id, "error", err)

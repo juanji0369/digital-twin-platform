@@ -48,6 +48,7 @@ func New(config *application.Service, sessions *connectivity.Service, events eve
 }
 
 func (a *API) Register(mux *http.ServeMux) {
+	// 注册路由时先接入审计，登录失败、网关不存在等提前返回的结果也能和请求配对。
 	register := func(pattern string, handler http.HandlerFunc) {
 		mux.HandleFunc(pattern, a.auditHTTP(handler))
 	}
@@ -77,6 +78,7 @@ func respond(w http.ResponseWriter, code int, data any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
+	// 成功响应把返回值放入 data，失败响应把给用户看的说明放入 message。
 	body := map[string]any{"code": code}
 	if code == 200 {
 		body["data"] = data
@@ -93,6 +95,7 @@ func parse(w http.ResponseWriter, r *http.Request, limit int64, dst any) error {
 	if err := d.Decode(dst); err != nil {
 		return err
 	}
+	// 读完参数后应当到达请求末尾，防止把两个连续的 JSON 对象当成一次操作。
 	var trailing any
 	if d.Decode(&trailing) != io.EOF {
 		return errors.New("请求必须包含单个 JSON 对象")
@@ -114,6 +117,7 @@ func (a *API) current(r *http.Request) *session {
 
 func sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
+	// 浏览器带 Origin 时检查来源是否与当前 HTTPS 站点一致。没有 Origin 的请求继续走各自的入口校验。
 	if origin == "" {
 		return true
 	}
@@ -143,6 +147,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) {
 		respond(w, 401, "账号或密码错误")
 		return
 	}
+	// 用仅 HTTPS 可发送且脚本无法读取的 Cookie 保存凭证，浏览器访问 API 时会自动携带。
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Path: "/api", Expires: expires, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	respond(w, 200, struct{}{})
 }
@@ -161,6 +166,7 @@ func (a *API) logout(w http.ResponseWriter, r *http.Request) {
 		respond(w, 403, "来源不受信任")
 		return
 	}
+	// 清除 Cookie 时沿用登录时的路径，让浏览器删掉原来的凭证。
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/api", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	respond(w, 200, struct{}{})
 }
@@ -171,6 +177,7 @@ func (a *API) authenticated(next func(http.ResponseWriter, *http.Request, *sessi
 			respond(w, 403, "来源不受信任")
 			return
 		}
+		// 统一从 Cookie 验证管理员身份，再把登录信息交给具体接口。
 		s := a.current(r)
 		if s == nil {
 			respond(w, 401, "请先登录")
@@ -182,6 +189,7 @@ func (a *API) authenticated(next func(http.ResponseWriter, *http.Request, *sessi
 
 func (a *API) gateway(next func(http.ResponseWriter, *http.Request, *session, string)) http.HandlerFunc {
 	return a.authenticated(func(w http.ResponseWriter, r *http.Request, s *session) {
+		// 管理接口先校验身份，再确认目标网关仍在登记列表里。
 		id := r.PathValue("gatewayId")
 		if a.gatewaysService.View(id) == nil {
 			respond(w, 404, "网关不存在")
@@ -206,6 +214,7 @@ func result(w http.ResponseWriter, data any, err error) {
 	case errors.Is(err, domain.ErrGatewayNotFound):
 		respond(w, 404, err.Error())
 	default:
+		// 把网关 gRPC 查询错误映射为浏览器可识别的 HTTP 状态码。
 		switch status.Code(err) {
 		case codes.NotFound:
 			respond(w, 404, "文件不存在")
@@ -234,6 +243,7 @@ func (a *API) published(w http.ResponseWriter, r *http.Request, _ *session, id s
 	result(w, v, e)
 }
 func (a *API) runtime(w http.ResponseWriter, r *http.Request, _ *session, id string) {
+	// 详情页按需向网关查询完整状态，再转成浏览器接口使用的快照结构。
 	v, err := a.gatewaysService.Runtime(r.Context(), id)
 	if err != nil {
 		result(w, nil, err)
@@ -278,6 +288,7 @@ func pagination(r *http.Request) (uint32, uint32, error) {
 	if err != nil || size < 1 || size > 1000 {
 		return 0, 0, records.ErrFilter
 	}
+	// 请求省略页码时从第一页开始。页大小仍由调用方传入。
 	page := uint64(1)
 	if q.Has("page") {
 		page, err = strconv.ParseUint(q.Get("page"), 10, 32)
@@ -291,12 +302,14 @@ func pagination(r *http.Request) (uint32, uint32, error) {
 func (a *API) history(w http.ResponseWriter, r *http.Request, _ *session, id string) {
 	f, err := filter(r)
 	f.Device = r.URL.Query().Get("deviceId")
+	// 同一个 propertyId 参数可以在 URL 中出现多次，作为本次筛选的功能列表。
 	f.Properties = r.URL.Query()["propertyId"]
 	slices.Sort(f.Properties)
 	if err != nil || f.Device == "" || slices.Contains(f.Properties, "") {
 		result(w, nil, records.ErrFilter)
 		return
 	}
+	// 采集历史保存在网关。把筛选条件交给网关查询，再将该页采样返回给浏览器。
 	page, err := a.gatewaysService.History(r.Context(), id, f)
 	samples := records.Page[model.Sample]{Data: make([]model.Sample, 0, len(page.Data)), Page: page.Page, Size: page.Size, Total: page.Total}
 	for _, r := range page.Data {
@@ -341,6 +354,7 @@ func (a *API) properties(w http.ResponseWriter, r *http.Request) {
 		Name       string  `json:"name"`
 		Properties []point `json:"properties"`
 	}
+	// 从已发布配置生成大屏订阅目录。按设备汇总各通信配置的功能，显示名优先用备注。
 	items := []device{}
 	for _, d := range view.Config.Devices {
 		row := device{ID: d.ID, Name: d.Remark}

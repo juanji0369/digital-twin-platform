@@ -42,6 +42,7 @@ func NewIndex() Index {
 }
 
 func IndexOf(c model.Configuration) Index {
+	// 把嵌套配置展开成按标识查找的索引。功能用设备 ID 和功能 ID 共同定位，并保留所属通信配置。
 	i := NewIndex()
 	for _, d := range c.Devices {
 		i.Devices[d.ID] = DeviceEntry{Device: d}
@@ -67,6 +68,7 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 	}
 	devices := map[string]bool{}
 	comms := map[string]bool{}
+	// 补全设备归属和草稿标识，同时检查网关内设备与通信配置标识是否重复。
 	for i := range c.Devices {
 		d := &c.Devices[i]
 		if d.GatewayID == "" {
@@ -85,9 +87,11 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 		if d.Communication == nil {
 			d.Communication = []model.Communication{}
 		}
+		// 功能 ID 在同一设备内唯一，即使两个功能使用不同的通信连接也要检查重复。
 		points := map[string]bool{}
 		for j := range d.Communication {
 			comm := &d.Communication[j]
+			// 通信参数够生成正式标识时用端点生成，尚未填全的草稿可以保留已有标识。
 			if endpoint := endpointID(*comm); endpoint != "" {
 				comm.ID = endpoint
 			}
@@ -119,7 +123,6 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 	return nil
 }
 
-// 端点完整后使用协议约定的标识；未填完的草稿仍可使用临时标识。
 func endpointID(c model.Communication) string {
 	o, err := model.DecodeOptions[model.ConnectionOptions](c.Config)
 	if err != nil {
@@ -158,6 +161,7 @@ func Validate(c model.Configuration) error {
 			if err != nil {
 				return fmt.Errorf("通信配置 %q：%w", comm.ID, err)
 			}
+			// 按驱动实际的路由方式检查冲突。TCP 以监听端点和来源 IP 区分，MQTT 以规范化后的 Broker 端点区分。
 			switch comm.Protocol {
 			case "TCP":
 				key := net.JoinHostPort(net.ParseIP(o.ListenHost).String(), strconv.Itoa(int(o.ListenPort))) + "/" + net.ParseIP(o.DeviceIP).String()
@@ -177,13 +181,13 @@ func Validate(c model.Configuration) error {
 	return nil
 }
 
-// mqttEndpoint 接收已校验的 broker 地址，合并同一传输协议的别名。
 func mqttEndpoint(broker string) string {
 	u, _ := url.Parse(broker)
 	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 	if ip := net.ParseIP(host); ip != nil {
 		host = ip.String()
 	}
+	// 统一端口写法，并将同种传输的协议别名归并。WebSocket 仍用路径区分端点。
 	port := strings.TrimLeft(u.Port(), "0")
 	addr := net.JoinHostPort(host, port)
 	switch u.Scheme {
@@ -206,13 +210,13 @@ type Change struct {
 	Changed bool
 }
 
-// Compare 分别跟踪展示变化和采集影响。只有后者需要推进网关版本。
 func Compare(old View, previous Index, next model.Configuration) Change {
 	result := Change{Index: IndexOf(next), Version: old.Version}
 	candidate := old.Version + 1
 	affected := map[string]bool{}
 	collecting := old.Version == 0 || old.Config.ReportInterval != next.ReportInterval
 	changedComm := map[string]bool{}
+	// 先找出变化的通信配置，后面会据此更新其所属设备和关联功能的版本。
 	for id, c := range result.Index.Communications {
 		before, ok := previous.Communications[id]
 		if !ok || !model.SameConnection(c.Config, before.Config) {
@@ -229,6 +233,7 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 	}
 	for key, p := range result.Index.Properties {
 		before, ok := previous.Properties[key]
+		// 先沿用功能版本。更换连接或改变采集参数时，才标记此功能和所属设备需要同步。
 		p.Version = before.Version
 		fieldsChanged := before.Property.Remark != p.Property.Remark || before.Property.Unit != p.Property.Unit
 		if !ok || before.CommunicationID != p.CommunicationID || changedComm[p.CommunicationID] || !model.SameProperty(p.Property, before.Property) {
@@ -236,11 +241,13 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 			affected[key.Device] = true
 			collecting = true
 		}
+		// 单位和备注用于平台展示。仅修改这些字段也要保存，可以沿用原来的采集版本。
 		if fieldsChanged {
 			result.Changed = true
 		}
 		result.Index.Properties[key] = p
 	}
+	// 删除功能也要推进所属设备版本，使增量响应能反映删除后的功能清单。
 	for key := range previous.Properties {
 		if _, ok := result.Index.Properties[key]; !ok {
 			affected[key.Device] = true
@@ -264,6 +271,7 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 			collecting = true
 		}
 	}
+	// 只有采集配置发生变化才递增网关版本。仅修改展示字段仍可保存。
 	if collecting {
 		result.Changed = true
 		result.Version = candidate

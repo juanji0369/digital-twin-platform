@@ -19,9 +19,9 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
 	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	grpcapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/grpc"
 	httpapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/http"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
 	"google.golang.org/grpc"
@@ -42,6 +42,7 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("读取 App TLS 证书：%w", err)
 	}
+	// 准备 HTTPS 和 gRPC 共用的服务端证书配置，后续给两个服务各传一份副本。
 	tlsConfig := &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
 	timeout, err := settings.Millis("APP_REQUEST_TIMEOUT_MS", 3000)
 	if err != nil {
@@ -71,6 +72,7 @@ func Run(ctx context.Context) error {
 	if _, err = os.Stat(filepath.Join(static, "index.html")); err != nil {
 		return fmt.Errorf("读取 Web 构建：%w", err)
 	}
+	// 先打开存放网关登记和配置的 SQLite 库，再打开按保留策略归档的事件库。
 	repo, err := conf.Open(filepath.Join(data, "configuration.sqlite"), nil)
 	if err != nil {
 		return err
@@ -95,6 +97,7 @@ func Run(ctx context.Context) error {
 	queries := application.NewQueries(repo)
 	receiver := gatewayview.NewReceiver(auditing)
 	sessions := connectivity.New(timeout, auditing.PublishDevice)
+	// 重建每个已登记网关的凭据摘要和大屏视图，使 App 重启后也能列出尚未重连的网关。
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)
 		if e != nil {
@@ -112,7 +115,7 @@ func Run(ctx context.Context) error {
 	})
 	assets := http.FileServer(http.Dir(static))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		// 文件路由由浏览器解析，静态资源仍由文件服务器处理缺失和缓存。
+		// 直接打开管理页或大屏地址时返回前端入口，由浏览器加载对应页面。脚本和图片仍按文件路径读取。
 		path := strings.TrimSuffix(r.URL.Path, "/")
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && (path == "/dashboard" || path == "/login" || path == "/management" || strings.HasPrefix(path, "/management/")) {
 			http.ServeFile(w, r, filepath.Join(static, "index.html"))
@@ -139,6 +142,7 @@ func Run(ctx context.Context) error {
 	pb.RegisterGatewayServiceServer(rpcServer, grpcapi.New(sessions, queries.GatewayDelta, receiver))
 	web := &http.Server{Handler: mux, TLSConfig: tlsConfig.Clone(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
+	// 分别启动 HTTPS 和 gRPC。退出时用缓冲通道接住两边的返回结果，避免协程卡在回传上。
 	errs := make(chan error, 2)
 	go func() { errs <- rpcServer.Serve(rpcListener) }()
 	go func() { errs <- web.ServeTLS(webListener, "", "") }()
@@ -149,6 +153,7 @@ func Run(ctx context.Context) error {
 		defer close(done)
 		ticker := time.NewTicker(archiveEvery)
 		defer ticker.Stop()
+		// 启动后立即执行一次事件维护，此后按周期归档早于时间阈值的事件并应用保留策略。
 		for {
 			if err := events.Maintain(maintenance, uint64(time.Now().Add(-archiveAge).UnixMilli())); err != nil && maintenance.Err() == nil {
 				slog.Error("App 事件归档失败", "error", err)
@@ -160,12 +165,14 @@ func Run(ctx context.Context) error {
 			}
 		}
 	}()
+	// 任一服务退出或进程收到停止信号时，先取消归档任务并等待它结束。
 	select {
 	case <-ctx.Done():
 	case err = <-errs:
 	}
 	stop()
 	<-done
+	// 先结束网关长连接，再限时等待正在处理的 HTTP 请求退出，最后由 defer 关闭数据库。
 	rpcServer.Stop()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

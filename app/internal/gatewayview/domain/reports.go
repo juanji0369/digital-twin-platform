@@ -11,6 +11,7 @@ func ValidBatch(id string, reportedAt uint64, items []model.Sample) bool {
 	if id == "" || reportedAt == 0 || len(items) == 0 {
 		return false
 	}
+	// 同一批上报中，每个设备功能只能有一个结果。发现重复时整批退回。
 	seen := make(map[model.Key]struct{}, len(items))
 	for _, item := range items {
 		if !item.Valid() {
@@ -33,6 +34,7 @@ func NormalizeSnapshot(snapshot model.Snapshot) (model.Snapshot, bool) {
 	if snapshot.Timestamp == 0 || !validState(status.Storage.Config) || !validState(status.Storage.Collection) || !validState(status.Storage.Log) {
 		return model.Snapshot{}, false
 	}
+	// 每条异常必须定位到一个连接，而且同一连接只能出现一次，后续才能按连接建立状态索引。
 	issues := make([]model.Issue, 0, len(status.ConnectionIssues))
 	seen := make(map[[2]string]struct{}, len(status.ConnectionIssues))
 	for _, issue := range status.ConnectionIssues {

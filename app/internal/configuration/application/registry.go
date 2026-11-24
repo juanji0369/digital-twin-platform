@@ -27,6 +27,7 @@ func gatewayToken() (string, [sha256.Size]byte) {
 	var raw [32]byte
 	rand.Read(raw[:])
 	token := hex.EncodeToString(raw[:])
+	// 把明文返回给登记或换发凭据的调用方。后续验证网关身份只需保存并比对摘要。
 	return token, sha256.Sum256([]byte(token))
 }
 
@@ -48,13 +49,13 @@ func (s *Service) CreateGateway(ctx context.Context, id, name string) (Gateway, 
 		if err != nil {
 			return Gateway{}, err
 		}
+		// 登记写库成功后再建立内存视图和接入身份，并返回本次生成的明文凭据。
 		s.runtime.Register(id, view, digest)
 		s.audit("gateway.create", id, map[string]string{"name": name})
 		return Gateway{ID: id, Name: name, Token: token}, nil
 	})
 }
 
-// 检查和写入在同一请求内串行执行，防止旧窗口操作同 ID 的新网关。
 func (s *Service) checkInstance(id, expected string) error {
 	if expected == "" {
 		return nil
@@ -72,6 +73,7 @@ func (s *Service) checkInstance(id, expected string) error {
 func (s *Service) RotateGateway(ctx context.Context, id, expected string) (string, error) {
 	return submit(ctx, s, id, "RotateGateway", func() (string, error) {
 		token, digest := gatewayToken()
+		// 在串行写入任务内用页面携带的实例 ID 确认网关身份，防止旧页面轮换同 ID 新网关的凭据。
 		if err := s.checkInstance(id, expected); err != nil {
 			return "", err
 		}
@@ -79,6 +81,7 @@ func (s *Service) RotateGateway(ctx context.Context, id, expected string) (strin
 		if err != nil {
 			return "", err
 		}
+		// 新凭据提交后刷新内存摘要，并关闭旧凭据已经建立的流。
 		s.runtime.Rotate(id, digest)
 		s.audit("gateway.rotateToken", id, struct{}{})
 		return token, nil
@@ -90,6 +93,7 @@ func (s *Service) DeleteGateway(ctx context.Context, id, expected string) error 
 		if err := s.checkInstance(id, expected); err != nil {
 			return struct{}{}, err
 		}
+		// 先提交数据库删除，再撤销接入资格并移除内存视图和大屏订阅。
 		err := s.repo.DeleteRegistration(ctx, id)
 		if err == nil {
 			s.runtime.Remove(id)

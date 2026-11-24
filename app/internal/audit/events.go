@@ -16,8 +16,10 @@ import (
 func (s *Service) Snapshot(ctx context.Context, id string, snapshot model.Snapshot) error {
 	state := records.SnapshotRecord(id, snapshot)
 	raw, _ := json.Marshal(state)
+	// 同一网关重发同一份快照会得到相同的事件 ID，事件库据此跳过重复记录。
 	hash := sha256.Sum256(append([]byte(id+"\x00"), raw...))
 	details, _ := json.Marshal(map[string]any{"version": snapshot.Version, "status": state.Status})
+	// 事件时间沿用网关生成快照的时间，接收时间用 App 当前时间，便于区分上报延迟。
 	s.enqueue(records.Event{ID: hex.EncodeToString(hash[:]), Type: "gRPC.StatusReportReq", GatewayID: &id, OccurredAt: snapshot.Timestamp, ReceivedAt: model.Now(), Details: details})
 	return nil
 }
@@ -50,7 +52,6 @@ func New(store Store) *Service {
 	return s
 }
 
-// 以消息产生时间入队，避免写库延迟影响接口响应及事件时间。
 func (s *Service) Publish(kind, gateway string, details any) {
 	s.PublishDevice(kind, gateway, "", details)
 }
@@ -61,6 +62,7 @@ func (s *Service) PublishDevice(kind, gateway, device string, details any) {
 		slog.Error("审计事件编码失败", "type", kind, "error", err)
 		return
 	}
+	// 在事件入队前记录发生时间，后台写库排队的时长不会改变事件时间。
 	at := model.Now()
 	e := records.Event{ID: model.ID(), Type: kind, Details: data, OccurredAt: at, ReceivedAt: at}
 	if gateway != "" {
@@ -75,6 +77,7 @@ func (s *Service) PublishDevice(kind, gateway, device string, details any) {
 func (s *Service) enqueue(e records.Event) {
 	s.queue.L.Lock()
 	defer s.queue.L.Unlock()
+	// 持有同一把锁追加事件并唤醒写入协程，关闭开始后停止接收新事件。
 	if !s.closing {
 		s.pending = append(s.pending, e)
 		s.queue.Signal()
@@ -85,13 +88,16 @@ func (s *Service) writeEvents() {
 	defer close(s.done)
 	for {
 		s.queue.L.Lock()
+		// 没有任务时休眠。被唤醒后重新检查队列和关闭标记。
 		for len(s.pending) == 0 && !s.closing {
 			s.queue.Wait()
 		}
+		// 在锁内取走待写事件，将空队列留给新请求，再解锁逐条写库。
 		batch := s.pending
 		s.pending = nil
 		closing := s.closing
 		s.queue.L.Unlock()
+		// 每条事件独立计时写入，单条写入失败时记录错误并继续处理本批的其余事件。
 		for _, e := range batch {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			err := s.store.AppendEvent(ctx, e)
@@ -108,6 +114,7 @@ func (s *Service) writeEvents() {
 
 func (s *Service) Close() {
 	s.queue.L.Lock()
+	// 关闭时唤醒写入协程，让它处理完已入队的事件后再退出。
 	s.closing = true
 	s.queue.Signal()
 	s.queue.L.Unlock()
