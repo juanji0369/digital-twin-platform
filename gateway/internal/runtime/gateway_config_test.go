@@ -1,4 +1,4 @@
-package tests
+package runtime_test
 
 import (
 	"context"

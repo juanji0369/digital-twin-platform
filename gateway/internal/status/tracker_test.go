@@ -1,4 +1,4 @@
-package tests
+package status_test
 
 import (
 	"testing"

@@ -1,4 +1,4 @@
-package httpapi
+package statushttp
 
 import (
 	"encoding/json"

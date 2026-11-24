@@ -1,4 +1,4 @@
-package tests
+package history_test
 
 import (
 	"path/filepath"

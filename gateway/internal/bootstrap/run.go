@@ -10,9 +10,9 @@ import (
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/diagnostics"
-	grpcclient "github.com/yuzhiyi520/digital-twin-platform/gateway/internal/interfaces/grpc"
-	httpapi "github.com/yuzhiyi520/digital-twin-platform/gateway/internal/interfaces/http"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/grpcclient"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/statushttp"
 )
 
 func Run(ctx context.Context) error {
@@ -58,7 +58,7 @@ func Run(ctx context.Context) error {
 		}
 		client.Run(platformCtx, pb.NewGatewayServiceClient(conn), c.token)
 	}()
-	web := &http.Server{Handler: httpapi.Handler(c.id, g.Snapshot), ReadHeaderTimeout: 5 * time.Second}
+	web := &http.Server{Handler: statushttp.Handler(c.id, g.Snapshot), ReadHeaderTimeout: 5 * time.Second}
 	// HTTP 服务也在后台运行。容量为一的通道允许它在主流程停机时独立返回。
 	webDone := make(chan error, 1)
 	go func() { webDone <- web.Serve(listener) }()

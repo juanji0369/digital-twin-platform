@@ -1,4 +1,4 @@
-package tests
+package grpcclient_test
 
 import (
 	"context"
@@ -7,7 +7,7 @@ import (
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
-	grpcclient "github.com/yuzhiyi520/digital-twin-platform/gateway/internal/interfaces/grpc"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/grpcclient"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 
