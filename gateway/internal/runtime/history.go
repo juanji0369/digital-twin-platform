@@ -24,7 +24,9 @@ func (g *Gateway) startHistory(open func() (*records.Store, error), archiveEvery
 	if g.business.Load() == nil {
 		g.scheduler.Schedule(scheduler.Task{ID: "history.open", Interval: g.retry, Run: openStore}, g.retry)
 	}
-	g.scheduler.Schedule(scheduler.Task{ID: "history.write", Interval: time.Second, Run: g.writeBatch}, time.Second)
+	g.scheduler.Schedule(scheduler.Task{ID: "history.write", Interval: time.Second, Run: func(ctx context.Context) {
+		g.writeBatch(ctx)
+	}}, time.Second)
 	g.scheduler.Schedule(scheduler.Task{ID: "history.archive", Interval: archiveEvery, Run: func(ctx context.Context) {
 		if store := g.business.Load(); store != nil {
 			err := store.Maintain(ctx, uint64(time.Now().Add(-archiveAge).UnixMilli()))
@@ -35,6 +37,6 @@ func (g *Gateway) startHistory(open func() (*records.Store, error), archiveEvery
 	}}, archiveEvery)
 }
 
-func (g *Gateway) writeBatch(ctx context.Context) {
-	g.history.Flush(ctx, g.business.Load(), func(operation, code string, err error) { g.storageResult(false, operation, code, err) })
+func (g *Gateway) writeBatch(ctx context.Context) bool {
+	return g.history.Flush(ctx, g.business.Load(), func(operation, code string, err error) { g.storageResult(false, operation, code, err) })
 }

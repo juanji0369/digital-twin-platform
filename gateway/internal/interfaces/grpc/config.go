@@ -28,7 +28,7 @@ func (g *Client) watchVersion(ctx context.Context, c pb.GatewayServiceClient, wa
 			return err
 		}
 		_, version := g.Runtime.CurrentConfig()
-		if r.Version > version {
+		if r.Version != version {
 			wake()
 		}
 	}

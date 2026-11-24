@@ -46,7 +46,8 @@ func (g *Gateway) Close(ctx context.Context) {
 		}
 	}
 	// 让写入协程完成当前事务，再排空已接收的剩余记录。
-	g.writeBatch(ctx)
+	for ctx.Err() == nil && g.writeBatch(ctx) {
+	}
 	if store := g.business.Load(); store != nil {
 		store.Close()
 	}

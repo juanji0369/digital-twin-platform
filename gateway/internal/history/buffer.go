@@ -3,7 +3,6 @@ package history
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -16,23 +15,47 @@ import (
 // Buffer 保存尚未提交的历史记录。调度器串行调用 Flush。
 type Buffer struct {
 	mu      sync.Mutex
-	samples []records.HistoryRecord
-	states  []records.StatusRecord
+	samples writeQueue[records.HistoryRecord]
+	states  writeQueue[records.StatusRecord]
+}
+
+type writeQueue[T any] struct {
+	pending []T
+	batch   []T
+}
+
+// 轮换后新记录进入空队列，失败批次保留并优先重试。
+func (q *writeQueue[T]) rotate() []T {
+	if len(q.batch) == 0 && len(q.pending) > 0 {
+		if q.batch == nil {
+			q.batch = make([]T, 0, cap(q.pending))
+		}
+		q.batch, q.pending = q.pending, q.batch
+	}
+	return q.batch
+}
+
+func (q *writeQueue[T]) committed() {
+	clear(q.batch)
+	q.batch = q.batch[:0]
 }
 
 func NewBuffer(samples, states int) *Buffer {
-	return &Buffer{samples: make([]records.HistoryRecord, 0, samples), states: make([]records.StatusRecord, 0, states)}
+	return &Buffer{
+		samples: writeQueue[records.HistoryRecord]{pending: make([]records.HistoryRecord, 0, samples)},
+		states:  writeQueue[records.StatusRecord]{pending: make([]records.StatusRecord, 0, states)},
+	}
 }
 
 func (b *Buffer) AddSamples(batch []drivers.Result) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, r := range batch {
-		if len(b.samples) == cap(b.samples) {
+		if len(b.samples.pending) == cap(b.samples.pending) {
 			break
 		}
 		if r.Store {
-			b.samples = append(b.samples, records.HistoryRecord{Sample: r.Sample, Precision: r.Precision})
+			b.samples.pending = append(b.samples.pending, records.HistoryRecord{Sample: r.Sample, Precision: r.Precision})
 		}
 	}
 }
@@ -40,12 +63,12 @@ func (b *Buffer) AddSamples(batch []drivers.Result) {
 func (b *Buffer) AddSnapshot(id string, s model.Snapshot) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.states) == cap(b.states) {
+	if len(b.states.pending) == cap(b.states.pending) {
 		return
 	}
 	record := records.SnapshotRecord(id, s)
 	record.ID = model.ID()
-	b.states = append(b.states, record)
+	b.states.pending = append(b.states.pending, record)
 }
 
 func diskFull(err error) bool {
@@ -94,31 +117,31 @@ func ErrorCode(err error, fallback string) string {
 	}
 }
 
-func (b *Buffer) Flush(ctx context.Context, store *records.Store, result func(operation, code string, err error)) {
+// Flush 返回本轮是否提交了记录，供停机时继续处理剩余队列。
+func (b *Buffer) Flush(ctx context.Context, store *records.Store, result func(operation, code string, err error)) bool {
 	if store == nil {
-		return
+		return false
 	}
-	// 写入期间允许在队尾添加记录。提交成功后才释放对应的队首。
 	b.mu.Lock()
-	history := slices.Clone(b.samples)
-	states := slices.Clone(b.states)
+	history := b.samples.rotate()
+	states := b.states.rotate()
 	b.mu.Unlock()
+	committed := false
 	if len(history) > 0 {
 		err := writeWithSpaceRecovery(ctx, store, records.History, func() error { return store.WriteHistory(ctx, history) })
 		if err == nil {
-			b.mu.Lock()
-			b.samples = slices.Delete(b.samples, 0, len(history))
-			b.mu.Unlock()
+			b.samples.committed()
+			committed = true
 		}
 		result("history.write", ErrorCode(err, "COLLECTION_DB_WRITE_ERROR"), err)
 	}
 	if len(states) > 0 {
 		err := writeWithSpaceRecovery(ctx, store, records.StatusHistory, func() error { return store.WriteStatus(ctx, states) })
 		if err == nil {
-			b.mu.Lock()
-			b.states = slices.Delete(b.states, 0, len(states))
-			b.mu.Unlock()
+			b.states.committed()
+			committed = true
 		}
 		result("status.write", ErrorCode(err, "COLLECTION_DB_WRITE_ERROR"), err)
 	}
+	return committed
 }
