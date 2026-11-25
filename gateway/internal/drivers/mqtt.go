@@ -3,7 +3,7 @@ package drivers
 import (
 	"context"
 	"encoding/json"
-	"maps"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +23,9 @@ type mqttDevice struct {
 	wake       chan struct{}
 	connection chan struct{}
 	wg         sync.WaitGroup
+	// 被拒绝的主题即使与已授权的通配订阅重叠，也不能产生成功样本。
+	rejectedMu sync.RWMutex
+	rejected   map[string]bool
 }
 
 func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver, error) {
@@ -49,7 +52,10 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 		SetTLSConfig(config).SetKeepAlive(keep).SetAutoReconnect(true).
 		SetMaxReconnectInterval(4 * time.Second).SetCleanSession(true).
 		SetOnConnectHandler(func(mqtt.Client) { notify() }).
-		SetConnectionLostHandler(func(mqtt.Client, error) { notify() }).
+		SetConnectionLostHandler(func(_ mqtt.Client, err error) {
+			slog.Warn("MQTT 连接中断", "clientId", o.ClientID, "error", err)
+			notify()
+		}).
 		SetDefaultPublishHandler(d.consume)
 	d.client = mqtt.NewClient(opts)
 	d.wg.Go(d.run)
@@ -88,6 +94,11 @@ func (d *mqttDevice) run() {
 		if token.Error() == nil {
 			break
 		}
+		if conn, ok := token.(*mqtt.ConnectToken); ok {
+			slog.Warn("MQTT 建连失败", "error", token.Error(), "returnCode", conn.ReturnCode())
+		} else {
+			slog.Warn("MQTT 建连失败", "error", token.Error())
+		}
 		d.cb.State("CONNECTION_ERROR")
 		if !wait(d.ctx, time.Second) {
 			return
@@ -112,9 +123,11 @@ func (d *mqttDevice) run() {
 			d.cb.State("CONNECTION_ERROR")
 			continue
 		}
+		d.cb.State("OK")
 		// 同一主题由多个采集项使用时，按其中最高的 QoS 订阅。
 		topics := map[string]byte{}
-		for _, p := range d.load() {
+		points := d.load()
+		for _, p := range points {
 			t := p.Options.Topic
 			if qos, ok := topics[t]; !ok || p.Options.QOS > qos {
 				topics[t] = p.Options.QOS
@@ -136,30 +149,54 @@ func (d *mqttDevice) run() {
 			}
 		}
 		if len(updates) > 0 {
-			token := d.client.SubscribeMultiple(updates, nil)
-			if response, ok := token.(*mqtt.SubscribeToken); ok && d.await(response) {
-				// SUBACK 可逐主题拒绝，令牌完成只表示收到应答。
-				grants := response.Result()
-				for topic, requested := range updates {
-					if granted, exists := grants[topic]; exists && granted <= requested {
-						// 服务端允许以较低 QoS 接受请求，本地仍记录请求值，避免每次检查都重复订阅。
-						current[topic] = requested
-					}
-				}
+			d.subscribe(updates, current, points)
+		}
+	}
+}
+
+func (d *mqttDevice) subscribe(updates, current map[string]byte, points []Point) {
+	token := d.client.SubscribeMultiple(updates, nil)
+	select {
+	case <-d.ctx.Done():
+		return
+	case <-token.Done():
+	}
+	if !d.client.IsConnectionOpen() {
+		clear(current)
+		d.cb.State("CONNECTION_ERROR")
+		return
+	}
+	var grants map[string]byte
+	if err := token.Error(); err != nil {
+		slog.Warn("MQTT 订阅失败", "error", err)
+	} else if response, ok := token.(*mqtt.SubscribeToken); ok {
+		grants = response.Result()
+	}
+	// SUBACK 逐主题返回结果。被拒绝的主题只影响引用它的功能，下一轮继续重试。
+	failed := make(map[string]bool)
+	for topic, qos := range updates {
+		if grant, ok := grants[topic]; ok && grant <= 2 {
+			current[topic] = qos
+		} else {
+			delete(current, topic)
+			failed[topic] = true
+			if grant, ok := grants[topic]; ok {
+				slog.Warn("MQTT 主题订阅失败", "topic", topic, "suback", grant)
 			}
 		}
-		if d.ctx.Err() != nil {
-			return
+	}
+	d.rejectedMu.Lock()
+	d.rejected = failed
+	d.rejectedMu.Unlock()
+	at := model.Now()
+	var results []Result
+	for _, p := range points {
+		if failed[p.Options.Topic] {
+			results = append(results, p.Result(at, 0, "SUBSCRIPTION_ERROR"))
 		}
-		// 连接正常时，再根据已确认订阅与目标订阅是否一致来区分订阅失败和正常。
-		switch {
-		case !d.client.IsConnectionOpen():
-			d.cb.State("CONNECTION_ERROR")
-		case !maps.Equal(current, topics):
-			d.cb.State("SUBSCRIPTION_ERROR")
-		default:
-			d.cb.State("OK")
-		}
+	}
+	if len(results) > 0 {
+		d.cb.Batch(d.ctx, results)
 	}
 }
 
@@ -180,8 +217,11 @@ func (d *mqttDevice) consume(_ mqtt.Client, message mqtt.Message) {
 	at := model.Now()
 	var output []Result
 	// 同一消息可以匹配多个采集项。每项按配置取 JSON 字段或原始字节，最后用同一采样时间批量交付。
+	d.rejectedMu.RLock()
+	rejected := d.rejected
+	d.rejectedMu.RUnlock()
 	for _, p := range d.load() {
-		if !matchTopic(p.Options.Topic, message.Topic()) {
+		if rejected[p.Options.Topic] || !matchTopic(p.Options.Topic, message.Topic()) {
 			continue
 		}
 		var value float64

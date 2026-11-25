@@ -2,6 +2,7 @@ package drivers
 
 import (
 	"encoding/binary"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -65,6 +66,9 @@ func (p Point) Field(payload []byte) (float64, string) {
 			return 0, "DECODE_ERROR"
 		}
 		v, e := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+		if errors.Is(e, strconv.ErrRange) {
+			return 0, "CONVERSION_ERROR"
+		}
 		if e != nil {
 			return 0, "DECODE_ERROR"
 		}

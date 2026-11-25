@@ -3,6 +3,8 @@ package drivers
 import (
 	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"net"
 	"strconv"
 	"sync"
@@ -133,6 +135,7 @@ func (d *tcpDevice) read(conn net.Conn) {
 		for len(pending) > 0 {
 			length, consume, oversize := frame(pending, f, delimiter)
 			if oversize {
+				slog.Warn("TCP 设备帧过长", "peer", conn.RemoteAddr(), "maxFrameLength", f.MaxFrameLength, "buffered", len(pending))
 				state = "FRAME_TOO_LARGE"
 				return
 			}
@@ -153,6 +156,9 @@ func (d *tcpDevice) read(conn net.Conn) {
 		}
 		// Read 可能同时带回字节和错误，先处理本次可成帧的数据，再结束连接。
 		if err != nil {
+			if d.ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
+				slog.Warn("TCP 设备读取中断", "peer", conn.RemoteAddr(), "error", err)
+			}
 			return
 		}
 		if len(pending) == 0 {

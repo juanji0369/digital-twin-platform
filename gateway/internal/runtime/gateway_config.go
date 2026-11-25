@@ -186,7 +186,7 @@ func (g *Gateway) openConnection(id string, co *connection, p configuration.Plan
 		Batch: g.accept,
 	})
 	if err != nil {
-		slog.Warn("设备连接初始化失败", "communication", id, "protocol", p.Config.Protocol)
+		slog.Warn("设备连接初始化失败", "error", err, "communication", id, "protocol", p.Config.Protocol)
 		g.setConnection(id, co, p.Device, "CONNECTION_ERROR")
 		return
 	}

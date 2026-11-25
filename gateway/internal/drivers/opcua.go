@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -71,6 +72,9 @@ func (d *opcDevice) Poll(ctx context.Context, p Point) (float64, string) {
 	// 主动读取目标节点的 Value 属性，再把协议返回值转换为统一的采集结果。
 	resp, err := c.Read(ctx, &ua.ReadRequest{TimestampsToReturn: ua.TimestampsToReturnBoth,
 		NodesToRead: []*ua.ReadValueID{{NodeID: id, AttributeID: ua.AttributeIDValue}}})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		slog.Warn("OPC UA 读取失败", "endpoint", d.options.Endpoint, "node", p.Options.NodeID, "error", err)
+	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ua.StatusBadTimeout) {
 		return 0, "TIMEOUT"
 	}
@@ -83,12 +87,16 @@ func (d *opcDevice) Poll(ctx context.Context, p Point) (float64, string) {
 	if len(resp.Results) != 1 {
 		return 0, "PROTOCOL_ERROR"
 	}
-	return opcValue(resp.Results[0])
+	return opcValue(p.Options.NodeID, resp.Results[0])
 }
 
-func opcValue(value *ua.DataValue) (float64, string) {
+func opcValue(node string, value *ua.DataValue) (float64, string) {
 	// 只接收 Good 质量，Uncertain 和 Bad 都以质量异常上报。
-	if value == nil || uint32(value.Status)&0xc0000000 != 0 {
+	if value == nil {
+		return 0, "PROTOCOL_QUALITY_BAD"
+	}
+	if uint32(value.Status)&0xc0000000 != 0 {
+		slog.Warn("OPC UA 节点质量异常", "node", node, "statusCode", uint32(value.Status), "status", value.Status.Error())
 		return 0, "PROTOCOL_QUALITY_BAD"
 	}
 	if value.Value == nil {
@@ -269,6 +277,10 @@ func (d *opcDevice) run() {
 	for d.ctx.Err() == nil {
 		c, err := d.connect()
 		if err != nil {
+			if d.ctx.Err() != nil {
+				return
+			}
+			slog.Warn("OPC UA 建立会话失败", "endpoint", d.options.Endpoint, "error", err)
 			d.cb.State("CONNECTION_ERROR")
 			if !wait(d.ctx, time.Second) {
 				return
@@ -356,6 +368,7 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 	sub, err := c.Subscribe(setup, &opcua.SubscriptionParameters{Interval: ms(o.PublishingInterval)}, notify)
 	if err != nil {
 		if ctx.Err() == nil {
+			slog.Warn("OPC UA 创建订阅失败", "node", o.NodeID, "error", err)
 			d.cb.Batch(ctx, []Result{p.Result(model.Now(), 0, "PROTOCOL_ERROR")})
 		}
 		return
@@ -370,8 +383,17 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 	request := opcua.NewMonitoredItemCreateRequestWithDefaults(id, ua.AttributeIDValue, 1)
 	request.RequestedParameters.SamplingInterval = float64(o.SamplingInterval)
 	resp, err := sub.Monitor(setup, ua.TimestampsToReturnBoth, request)
-	if err != nil || len(resp.Results) != 1 || resp.Results[0].StatusCode != ua.StatusOK {
+	if err == nil {
+		switch {
+		case len(resp.Results) != 1:
+			err = fmt.Errorf("监控结果数量为 %d", len(resp.Results))
+		case resp.Results[0].StatusCode != ua.StatusOK:
+			err = resp.Results[0].StatusCode
+		}
+	}
+	if err != nil {
 		if ctx.Err() == nil {
+			slog.Warn("OPC UA 监控节点失败", "node", o.NodeID, "error", err)
 			d.cb.Batch(ctx, []Result{p.Result(model.Now(), 0, "PROTOCOL_ERROR")})
 		}
 		return
@@ -383,7 +405,13 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 		case <-ctx.Done():
 			return
 		case data := <-notify:
-			if data == nil || data.Error != nil {
+			if data == nil {
+				return
+			}
+			if data.Error != nil {
+				if ctx.Err() == nil {
+					slog.Warn("OPC UA 订阅通知失败", "node", o.NodeID, "error", data.Error)
+				}
 				return
 			}
 			// 只处理数据变化通知，每个监控值都经统一质量检查后再交给运行时。
@@ -399,7 +427,7 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 				}
 				batch := make([]Result, 0, len(message.MonitoredItems))
 				for _, v := range message.MonitoredItems {
-					n, code := opcValue(v.Value)
+					n, code := opcValue(o.NodeID, v.Value)
 					batch = append(batch, latest.Result(at, n, code))
 				}
 				d.cb.Batch(ctx, batch)

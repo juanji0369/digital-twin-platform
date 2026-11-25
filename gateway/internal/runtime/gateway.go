@@ -40,7 +40,6 @@ type Gateway struct {
 	active                                      map[string]*connection
 	beforeApply                                 model.Snapshot
 	applying, closing, debounce, dirty, sending bool
-	debounceVersion                             uint64
 	latestSnapshot                              model.Snapshot
 	pending                                     []model.Snapshot
 

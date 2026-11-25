@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"strconv"
 	"sync"
@@ -61,10 +62,12 @@ func (d *modbusDevice) Poll(ctx context.Context, p Point) (float64, string) {
 	}
 	if err != nil {
 		// 按取消、超时、连接故障和协议错误分类。取消的请求直接结束，不把停机当作设备故障。
+		if ctx.Err() != nil {
+			return 0, "CONNECTION_ERROR"
+		}
+		slog.Warn("Modbus 读取失败", "address", d.address, "slave", o.SlaveID, "register", o.Address, "error", err)
 		var network net.Error
 		switch {
-		case ctx.Err() != nil:
-			return 0, "CONNECTION_ERROR"
 		case errors.As(err, &network) && network.Timeout():
 			d.cb.State("TIMEOUT")
 			return 0, "TIMEOUT"

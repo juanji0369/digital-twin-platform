@@ -123,15 +123,9 @@ func (g *Gateway) changedLocked() {
 		return
 	}
 	g.debounce = true
-	g.debounceVersion++
-	version := g.debounceVersion
 	g.scheduler.Schedule(scheduler.Task{ID: "state.debounce", Run: func(context.Context) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		// 只允许属于当前节流窗口的任务将快照入队。
-		if !g.debounce || version != g.debounceVersion {
-			return
-		}
 		g.debounce = false
 		if g.applying {
 			return

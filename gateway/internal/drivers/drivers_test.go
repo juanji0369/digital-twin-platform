@@ -51,7 +51,18 @@ func TestConversionPreservesZeroAndQuality(t *testing.T) {
 	if _, code = jsonField([]byte(`[1,2]`), "$[*]"); code != "DECODE_ERROR" {
 		t.Fatalf("ambiguous JSON result %q", code)
 	}
-	if _, code = opcValue(&ua.DataValue{Status: ua.StatusUncertain, Value: ua.MustVariant(float64(1))}); code != "PROTOCOL_QUALITY_BAD" {
+	if _, code = opcValue("i=1", &ua.DataValue{Status: ua.StatusUncertain, Value: ua.MustVariant(float64(1))}); code != "PROTOCOL_QUALITY_BAD" {
 		t.Fatalf("invalid quality %q", code)
+	}
+}
+
+func TestTextFieldOverflow(t *testing.T) {
+	from, to := uint32(0), uint32(5)
+	p := Point{Options: model.PointOptions{ByteFrom: &from, ByteTo: &to, DataType: "text"}}
+	if _, code := p.Field([]byte("1e999")); code != "CONVERSION_ERROR" {
+		t.Fatal(code)
+	}
+	if _, code := p.Field([]byte("hello")); code != "DECODE_ERROR" {
+		t.Fatal(code)
 	}
 }
