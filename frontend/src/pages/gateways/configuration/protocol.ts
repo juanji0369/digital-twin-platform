@@ -11,16 +11,16 @@ export type Field = {
   label: string
   kind?: 'number' | 'secret'
   choices?: string[]
+  showWhen?: (values: Fields) => boolean
   required?: boolean | ((values: Fields) => boolean)
 }
 
-const typed: Field = {
+const typed = {
   key: 'dataType',
   label: '数据类型',
   required: true,
   choices: [
     'text',
-    'bool',
     'int16',
     'uint16',
     'int32',
@@ -65,30 +65,63 @@ const hasOPCUASecurity = (values: Fields) =>
 const usesOPCUACertificateAuth = (values: Fields) =>
   read(values, 'auth.type') === 'certificate'
 
+const framingFields: Field[] = [
+  {
+    key: 'framing.mode',
+    label: '分帧模式',
+    choices: ['delimiter', 'fixedLength'],
+    required: true,
+  },
+  { key: 'framing.delimiter', label: '分隔符', required: true },
+  {
+    key: 'framing.frameLength',
+    label: '固定帧长度',
+    kind: 'number',
+    required: true,
+  },
+  {
+    key: 'framing.maxFrameLength',
+    label: '最大帧长度',
+    kind: 'number',
+    required: true,
+  },
+]
+
+export const tcpRequestFields: Field[] = [
+  { key: 'requestHex', label: '请求字节（十六进制）', required: true },
+  {
+    key: 'samplingInterval',
+    label: '请求采样间隔 (ms)',
+    kind: 'number',
+    required: true,
+  },
+  ...framingFields,
+]
+
+export type TCPRequestDraft = Fields & { id: string }
+export function tcpRequests(config: Fields): TCPRequestDraft[] {
+  return Array.isArray(config.requests) ? config.requests : []
+}
+
+export function newTCPRequest(id: string): TCPRequestDraft {
+  return {
+    id,
+    samplingInterval: 1000,
+    framing: { mode: 'delimiter', delimiter: '\n', maxFrameLength: 128 },
+  }
+}
+
 export const connections: Record<Protocol, Field[]> = {
   TCP: [
     { key: 'deviceIp', label: '设备 IP', required: true },
     { key: 'devicePort', label: '设备来源端口', kind: 'number' },
     { key: 'keepaliveTimeMs', label: '保活间隔 (ms)', kind: 'number' },
-    {
-      key: 'framing.mode',
-      label: '分帧模式',
-      choices: ['delimiter', 'fixedLength'],
-      required: true,
-    },
-    { key: 'framing.delimiter', label: '分隔符', required: true },
-    {
-      key: 'framing.frameLength',
-      label: '固定帧长度',
-      kind: 'number',
-      required: true,
-    },
-    {
-      key: 'framing.maxFrameLength',
-      label: '最大帧长度',
-      kind: 'number',
-      required: true,
-    },
+    ...framingFields,
+  ],
+  TCP_CLIENT: [
+    { key: 'host', label: '设备地址', required: true },
+    { key: 'port', label: '设备监听端口', kind: 'number', required: true },
+    { key: 'timeout', label: '超时 (ms)', kind: 'number', required: true },
   ],
   MODBUS_TCP: [
     { key: 'host', label: '主机', required: true },
@@ -156,17 +189,23 @@ export const connections: Record<Protocol, Field[]> = {
     },
   ],
 }
+const tcpPointFields: Field[] = [
+  ...bytes,
+  { key: 'encoding', label: '文本编码', choices: ['utf-8'] },
+  ...rangeFields,
+]
+
 export const points: Record<Protocol, Field[]> = {
-  TCP: [
-    ...bytes,
-    { key: 'encoding', label: '文本编码', choices: ['utf-8'] },
-    ...rangeFields,
+  TCP: tcpPointFields,
+  TCP_CLIENT: [
+    { key: 'requestId', label: '关联请求', required: true },
+    ...tcpPointFields,
   ],
   MODBUS_TCP: [
     { key: 'slaveId', label: '从站地址', kind: 'number', required: true },
     { key: 'functionCode', label: '功能码', kind: 'number', required: true },
     { key: 'address', label: '读取地址', kind: 'number', required: true },
-    typed,
+    { ...typed, choices: [...typed.choices, 'bool'] },
     { ...order, required: (values) => Number(values.functionCode) >= 3 },
     ...rangeFields,
   ],
@@ -200,13 +239,17 @@ export const points: Record<Protocol, Field[]> = {
     {
       key: 'samplingInterval',
       label: '订阅采样间隔 (ms)',
+      showWhen: (values) => values.mode === 'subscribe',
       kind: 'number',
       required: true,
     },
     ...rangeFields,
   ],
 }
-const endpointFields: Record<Exclude<Protocol, 'TCP'>, string[]> = {
+const endpointFields: Record<
+  Exclude<Protocol, 'TCP' | 'TCP_CLIENT'>,
+  string[]
+> = {
   MODBUS_TCP: ['host', 'port'],
   MQTT: ['broker', 'clientId'],
   OPC_UA: ['endpoint'],
@@ -219,6 +262,11 @@ export function communicationId(channel: Channel) {
     if (devicePort == null) return 'TCP:' + deviceIp
     const host = deviceIp.includes(':') ? `[${deviceIp}]` : deviceIp
     return `TCP:${host}:${devicePort}`
+  }
+  if (channel.protocol === 'TCP_CLIENT') {
+    const { host, port } = channel.config
+    if (typeof host !== 'string' || !host || !port) return channel.id
+    return `TCP_CLIENT:${host.includes(':') ? `[${host}]` : host}:${port}`
   }
   const parts = endpointFields[channel.protocol].map(
     (key) => channel.config[key],
@@ -233,6 +281,12 @@ export function defaultConnection(protocol: Protocol): Fields {
       return {
         deviceIp: '127.0.0.1',
         framing: { mode: 'delimiter', delimiter: '\n', maxFrameLength: 128 },
+      }
+    case 'TCP_CLIENT':
+      return {
+        host: '127.0.0.1',
+        timeout: 2000,
+        requests: [newTCPRequest('req-1')],
       }
     case 'MODBUS_TCP':
       return { host: '127.0.0.1', port: 1502, timeout: 2000 }
@@ -257,8 +311,16 @@ export function defaultConnection(protocol: Protocol): Fields {
 export function defaultPoint(
   protocol: Protocol,
   id: string = crypto.randomUUID(),
+  requestId?: string,
 ): Point {
   const config: Record<Protocol, Fields> = {
+    TCP_CLIENT: {
+      requestId,
+      byteFrom: 0,
+      byteTo: 1,
+      dataType: 'text',
+      encoding: 'utf-8',
+    },
     TCP: { byteFrom: 0, byteTo: 1, dataType: 'text', encoding: 'utf-8' },
     MODBUS_TCP: {
       slaveId: 1,
@@ -359,8 +421,8 @@ export function visible(field: Field, values: Fields) {
     return read(values, 'framing.mode') === 'delimiter'
   if (field.key === 'framing.frameLength')
     return read(values, 'framing.mode') === 'fixedLength'
-  if (field.key === 'publishingInterval' || field.key === 'samplingInterval')
-    return values.mode === 'subscribe'
+  if (field.showWhen) return field.showWhen(values)
+  if (field.key === 'publishingInterval') return values.mode === 'subscribe'
   if (field.key === 'valuePath') return values.payloadType === 'json'
   if (values.payloadType === 'json' && bytes.includes(field)) return false
   return true

@@ -19,12 +19,13 @@ import type {
   Protocol,
 } from '@/types/api'
 import { Icon } from '@/components/common/icons'
-import { PointEditor, ProtocolFields } from './fields'
+import { PointEditor, ProtocolFields, TCPRequestEditor } from './fields'
 import {
   communicationId,
   connections,
   defaultConnection,
   defaultPoint,
+  tcpRequests,
 } from './protocol'
 import { ConfigurationTree } from './tree'
 import type { Selection } from './tree'
@@ -112,7 +113,14 @@ export function ConfigurationStructure({
     })
     mutateChannel(selected.device, selected.channel, (channel) => ({
       ...channel,
-      properties: [...channel.properties, defaultPoint(channel.protocol)],
+      properties: [
+        ...channel.properties,
+        defaultPoint(
+          channel.protocol,
+          undefined,
+          tcpRequests(channel.config)[0]?.id,
+        ),
+      ],
     }))
   }
   const remove = () => {
@@ -137,42 +145,6 @@ export function ConfigurationStructure({
       }))
       select({ device, channel })
     }
-  }
-
-  const move = (target: number) => {
-    if (!d || !p || !c || selected?.channel === undefined) return
-    const from = selected.channel
-    const receiver = d.communication[target]
-    const updated =
-      receiver.protocol === c.protocol
-        ? p
-        : {
-            ...defaultPoint(receiver.protocol, p.id),
-            remark: p.remark,
-            unit: p.unit,
-            displayScale: p.displayScale,
-            storeHistory: p.storeHistory,
-            transformType: p.transformType,
-          }
-    // 归属变化在一次表单更新内完成，功能 ID 用于追踪历史。
-    mutateDevice(selected.device, (item) => ({
-      ...item,
-      communication: item.communication.map((channel, index) => {
-        if (index === from)
-          return {
-            ...channel,
-            properties: channel.properties.filter((pt) => pt.id !== p.id),
-          }
-        if (index === target)
-          return { ...channel, properties: [...channel.properties, updated] }
-        return channel
-      }),
-    }))
-    select({
-      device: selected.device,
-      channel: target,
-      point: receiver.properties.length,
-    })
   }
 
   return (
@@ -205,13 +177,7 @@ export function ConfigurationStructure({
               </Button>
             </header>
             {p && c ? (
-              <PointEditor
-                point={p}
-                channel={c}
-                targets={d.communication}
-                onChange={mutatePoint}
-                move={move}
-              />
+              <PointEditor point={p} channel={c} onChange={mutatePoint} />
             ) : c && selected.channel !== undefined ? (
               <>
                 <FieldGrid>
@@ -222,16 +188,21 @@ export function ConfigurationStructure({
                       value={c.protocol}
                       onChange={(e) => {
                         const protocol = e.target.value as Protocol
+                        const connectionConfig = defaultConnection(protocol)
                         mutateChannel(
                           selected.device,
                           selected.channel!,
                           (channel) => ({
                             ...channel,
                             protocol,
-                            config: defaultConnection(protocol),
+                            config: connectionConfig,
                             properties: channel.properties.map((point) => ({
                               ...point,
-                              ...defaultPoint(protocol, point.id),
+                              ...defaultPoint(
+                                protocol,
+                                point.id,
+                                tcpRequests(connectionConfig)[0]?.id,
+                              ),
                               remark: point.remark,
                               unit: point.unit,
                               storeHistory: point.storeHistory,
@@ -260,6 +231,18 @@ export function ConfigurationStructure({
                     )
                   }
                 />
+                {c.protocol === 'TCP_CLIENT' && (
+                  <TCPRequestEditor
+                    channel={c}
+                    onChange={(channel) =>
+                      mutateChannel(
+                        selected.device,
+                        selected.channel!,
+                        () => channel,
+                      )
+                    }
+                  />
+                )}
                 <Button onClick={addPoint}>添加功能</Button>
               </>
             ) : (

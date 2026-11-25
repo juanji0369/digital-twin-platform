@@ -4,7 +4,8 @@ export const dateTime = (time: number) =>
   time ? new Date(time).toLocaleString('zh-CN', { hour12: false }) : '—'
 
 export const protocolName: Record<Protocol, string> = {
-  TCP: 'TCP',
+  TCP: 'TCP Server',
+  TCP_CLIENT: 'TCP Client',
   MODBUS_TCP: 'Modbus TCP',
   MQTT: 'MQTT',
   OPC_UA: 'OPC UA',

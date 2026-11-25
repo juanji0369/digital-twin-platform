@@ -1,4 +1,4 @@
-export type Protocol = 'TCP' | 'MODBUS_TCP' | 'MQTT' | 'OPC_UA'
+export type Protocol = 'TCP' | 'TCP_CLIENT' | 'MODBUS_TCP' | 'MQTT' | 'OPC_UA'
 export type Fields = Record<string, unknown>
 
 export interface Point {

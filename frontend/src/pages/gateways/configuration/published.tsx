@@ -4,7 +4,14 @@ import type { DialogHandle } from '@/components/ui'
 import { protocolName } from '@/lib/format'
 import type { Channel, Configuration, ConfigView, Fields } from '@/types/api'
 import { Icon } from '@/components/common/icons'
-import { connections, points, read } from './protocol'
+import {
+  connections,
+  points,
+  read,
+  tcpRequests,
+  tcpRequestFields,
+  visible,
+} from './protocol'
 import type { Field } from './protocol'
 
 const number = new Intl.NumberFormat('zh-CN')
@@ -110,6 +117,18 @@ function ChannelDetails({ channel }: { channel: Channel }) {
             fields={connections[channel.protocol]}
           />
         </div>
+        {channel.protocol === 'TCP_CLIENT' &&
+          tcpRequests(channel.config).map((request) => (
+            <section key={request.id} className="mt-4">
+              <h3 className="mb-2 font-semibold">采集请求 {request.id}</h3>
+              <Values
+                values={request}
+                fields={tcpRequestFields.filter((field) =>
+                  visible(field, request),
+                )}
+              />
+            </section>
+          ))}
       </section>
       <section className="border-t border-(--line) px-6 py-5">
         <h2 className="mb-3 flex items-baseline gap-3 text-base font-semibold">
