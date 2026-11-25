@@ -31,7 +31,7 @@
 - `id`（`string`，必填）。非空功能 ID，在所属设备内唯一。前端随机生成新 ID，在同一设备内迁移通信配置时沿用原 ID。
 - `remark`（`string`，可选）。展示备注。
 - `unit`（`string`，可选）。展示单位。
-- `displayScale`（`ufloat32`，可选，默认 `1`）。展示乘数，使用 JSON 数字，取值为 `0` 至 IEEE 754 `float32` 最大有限值，按 `float32` 精度保存。App 仅在通过 WebSocket 推送 `samplesReported` 时，将网关提供的 `value` 乘以此值。[展示值处理](../app.md#展示值处理)
+- `displayScale`（`float64`，可选，默认 `1`）。展示乘数，使用有限非负的 JSON 数字。App 仅在通过 WebSocket 推送 `samplesReported` 时，将网关提供的 `value` 乘以此值。[展示值处理](../app.md#展示值处理)
 - `samplingInterval`（`uint32`，条件必填）。轮询功能必填，单位为毫秒，必须为正数。订阅功能可省略。
 - `transformType`（`string`，可选）。`float32` 或 `float64`，默认 `float32`。
 - `storeHistory`（`boolean`，可选）。是否保存采集历史，默认 `true`。

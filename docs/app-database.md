@@ -51,8 +51,8 @@ SQLite 启用 WAL、FULL 同步与外键约束。
 | 项目 | `device_id` | `id` | `communication_id` | `version` | `remark` | `unit` | `display_scale` | `sampling_interval` | `transform_type` | `store_history` | `config` |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 类型 | TEXT | TEXT | TEXT | INTEGER | TEXT | TEXT | REAL | INTEGER | TEXT | INTEGER | TEXT |
-| 约束 | 非空，联合主键 | 非空，联合主键 | 非空 | | | | `NOT NULL DEFAULT 1`，非负且不超过 `float32` 最大有限值 | 轮询功能为正数，订阅功能可空 | `float32` 或 `float64` | `NOT NULL DEFAULT 1`，`CHECK (store_history IN (0, 1))` | 非空，合法 JSON |
-| 说明 | 所属设备 ID | 功能 ID | 所属通信配置 ID | 功能配置版本 | 展示备注，未填写时保存空字符串 | 展示单位，未填写时保存空字符串 | 展示乘数 `displayScale`，按 `float32` 精度保存 | 采集间隔 | 数值类型 | 0 表示不入库，1 表示入库，接口使用布尔值 | 功能配置 |
+| 约束 | 非空，联合主键 | 非空，联合主键 | 非空 | | | | `NOT NULL DEFAULT 1`，取值范围为 `0` 至 `float64` 最大有限值 | 轮询功能为正数，订阅功能可空 | `float32` 或 `float64` | `NOT NULL DEFAULT 1`，`CHECK (store_history IN (0, 1))` | 非空，合法 JSON |
+| 说明 | 所属设备 ID | 功能 ID | 所属通信配置 ID | 功能配置版本 | 展示备注，未填写时保存空字符串 | 展示单位，未填写时保存空字符串 | 展示乘数 `displayScale`，按 `float64` 精度保存 | 采集间隔 | 数值类型 | 0 表示不入库，1 表示入库，接口使用布尔值 | 功能配置 |
 
 复合外键 `(device_id, communication_id)` 引用 `communications(device_id, id)`，保证功能与通信配置属于同一设备。索引为 `(device_id, version)` 和 `(device_id, communication_id)`。
 
