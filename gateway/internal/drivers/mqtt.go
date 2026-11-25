@@ -74,7 +74,6 @@ func (d *mqttDevice) Update(points []Point) {
 	d.pointSet.Update(points)
 	d.signal()
 }
-func (d *mqttDevice) Poll(context.Context, Point) (float64, string) { return 0, "PROTOCOL_ERROR" }
 func (d *mqttDevice) Close() {
 	// 通知重试和订阅循环退出，再断开 MQTT 会话并等待驱动协程结束。
 	d.cancel()

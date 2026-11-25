@@ -9,9 +9,19 @@ import (
 )
 
 type Driver interface {
-	Update([]Point)
-	Poll(context.Context, Point) (float64, string)
 	Close()
+}
+
+type PointPoller interface {
+	Poll(context.Context, Point) (float64, string)
+}
+
+type RequestPoller interface {
+	PollRequest(context.Context, model.TCPRequest, []Point)
+}
+
+type PointSubscriber interface {
+	Update([]Point)
 }
 
 type Callbacks struct {

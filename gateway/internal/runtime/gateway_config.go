@@ -40,6 +40,13 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 					}
 				}
 			}
+			if old.plan.Config.Protocol == "TCP_CLIENT" {
+				for _, request := range old.plan.Options.Requests {
+					if done := g.scheduler.Remove(requestTaskID(id, request.ID)); done != nil {
+						waits = append(waits, done)
+					}
+				}
+			}
 			if old.driver != nil {
 				old.driver.Close()
 			}
@@ -69,7 +76,7 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			p.Points[i].Version = version
 		}
 		co := g.connections[id]
-		previous := map[string]drivers.Point{}
+		var previous map[string]drivers.Point
 		if co == nil {
 			// 新连接继承设备停机信号，也能在单独移除时通过自己的 cancel 停止。
 			ctx, cancel := context.WithCancel(g.deviceCtx)
@@ -81,24 +88,15 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			g.mu.Unlock()
 			g.openConnection(id, co, p)
 		} else {
+			previous = make(map[string]drivers.Point, len(co.plan.Points))
 			for _, point := range co.plan.Points {
 				previous[point.Property.ID] = point
 			}
 			co.plan = p
 		}
-		// 把新采集项交给驱动，供 TCP 收包和 MQTT、OPC UA 的订阅流程读取。
+		total += uint32(len(p.Points))
 		if co.driver != nil {
-			co.driver.Update(p.Points)
-		}
-		for _, point := range p.Points {
-			total++
-			if !poll(point, p) || co.driver == nil {
-				continue
-			}
-			// 同一连接上的采集项配置未变时，沿用已有调度时间，仅替换下次执行参数。
-			before, exists := previous[point.Property.ID]
-			same := exists && poll(before, p) && model.SameProperty(before.Property, point.Property)
-			g.schedulePoll(id, co, point, same)
+			g.configureCollection(id, co, previous)
 		}
 	}
 	g.mu.Lock()
@@ -170,7 +168,7 @@ func taskID(p drivers.Point) string {
 }
 
 func poll(p drivers.Point, c configuration.Plan) bool {
-	// Modbus 需要网关主动读，OPC UA 可按点配置主动读或订阅。TCP 和 MQTT 由驱动接收推送。
+	// Modbus 需要网关主动读，OPC UA 可按点配置主动读或订阅。TCP Client 按请求轮询，TCP Server 和 MQTT 由驱动接收推送。
 	return c.Config.Protocol == "MODBUS_TCP" || c.Config.Protocol == "OPC_UA" && p.Options.Mode == "poll"
 }
 
@@ -193,9 +191,46 @@ func (g *Gateway) openConnection(id string, co *connection, p configuration.Plan
 	co.driver = driver
 }
 
-func (g *Gateway) schedulePoll(id string, co *connection, point drivers.Point, keepDeadline bool) {
+func requestTaskID(connectionID, requestID string) string {
+	raw, _ := json.Marshal([2]string{connectionID, requestID})
+	return "tcp-request:" + string(raw)
+}
+
+func (g *Gateway) configureCollection(id string, co *connection, previous map[string]drivers.Point) {
+	plan := co.plan
+	if subscriber, ok := co.driver.(drivers.PointSubscriber); ok {
+		subscriber.Update(plan.Points)
+	}
+	if client, ok := co.driver.(drivers.RequestPoller); ok {
+		// 同一请求只发一次。任务捕获该配置版本的所有关联功能，在途响应仍按启动时的配置解码。
+		byRequest := make(map[string][]drivers.Point)
+		for _, point := range plan.Points {
+			key := point.Options.RequestID
+			byRequest[key] = append(byRequest[key], point)
+		}
+		for _, request := range plan.Options.Requests {
+			points := byRequest[request.ID]
+			interval := time.Duration(request.SamplingInterval) * time.Millisecond
+			task := scheduler.Task{ID: requestTaskID(id, request.ID), Connection: id, Interval: interval, Run: func(ctx context.Context) {
+				client.PollRequest(ctx, request, points)
+			}}
+			g.registerPoll(task, previous != nil)
+		}
+	}
+	if poller, ok := co.driver.(drivers.PointPoller); ok {
+		for _, point := range plan.Points {
+			if !poll(point, plan) {
+				continue
+			}
+			before, exists := previous[point.Property.ID]
+			same := exists && poll(before, plan) && model.SameProperty(before.Property, point.Property)
+			g.schedulePoll(id, poller, point, same)
+		}
+	}
+}
+
+func (g *Gateway) schedulePoll(id string, driver drivers.PointPoller, point drivers.Point, keepDeadline bool) {
 	interval := time.Duration(*point.Property.SamplingInterval) * time.Millisecond
-	driver := co.driver
 	// 任务闭包持有当时的驱动和采集项。调度器用连接标识限制同一连接的并发读取。
 	task := scheduler.Task{ID: taskID(point), Connection: id, Interval: interval, Run: func(ctx context.Context) {
 		value, code := driver.Poll(ctx, point)
@@ -204,11 +239,15 @@ func (g *Gateway) schedulePoll(id string, co *connection, point drivers.Point, k
 			g.accept(ctx, []drivers.Result{point.Result(model.Now(), value, code)})
 		}
 	}}
+	g.registerPoll(task, keepDeadline)
+}
+
+func (g *Gateway) registerPoll(task scheduler.Task, keepDeadline bool) {
 	// 采集项配置兼容时保留原截止时间，仅更新下一次执行使用的闭包。
 	if keepDeadline {
 		g.scheduler.UpdateRun(task.ID, task.Run)
 	} else {
-		g.scheduler.Schedule(task, interval)
+		g.scheduler.Schedule(task, task.Interval)
 	}
 }
 
@@ -232,12 +271,7 @@ func (g *Gateway) retryConnections(ctx context.Context) {
 				if co.driver == nil {
 					continue
 				}
-				co.driver.Update(co.plan.Points)
-				for _, point := range co.plan.Points {
-					if poll(point, co.plan) {
-						g.schedulePoll(id, co, point, false)
-					}
-				}
+				g.configureCollection(id, co, nil)
 			}
 		}
 		g.configMu.Unlock()

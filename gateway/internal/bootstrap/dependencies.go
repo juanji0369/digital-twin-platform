@@ -27,6 +27,7 @@ func newGateway(ctx context.Context, c config, tasks *scheduler.Scheduler) *runt
 		StatusHistoryCapacity: int(c.statusQueue),
 	}, tasks, map[string]drivers.Constructor{
 		"TCP":        tcp.Open,
+		"TCP_CLIENT": drivers.OpenTCPClient,
 		"MODBUS_TCP": drivers.Modbus,
 		"MQTT":       drivers.MQTT,
 		"OPC_UA":     drivers.OPCUA,

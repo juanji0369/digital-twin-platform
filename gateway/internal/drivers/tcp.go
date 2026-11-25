@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -96,8 +97,6 @@ func (t *TCP) accept(listener net.Listener) {
 	}
 }
 
-func (d *tcpDevice) Poll(context.Context, Point) (float64, string) { return 0, "PROTOCOL_ERROR" }
-
 func (d *tcpDevice) Close() {
 	t := d.mgr
 	t.mu.Lock()
@@ -128,46 +127,53 @@ func (d *tcpDevice) read(conn net.Conn) {
 			d.cb.State(state)
 		}
 	}()
-	f := d.options.Framing
-	delimiter := []byte(f.Delimiter)
-	var pending []byte
-	var read [16384]byte
+	reader := tcpFrameReader{source: conn}
 	for d.ctx.Err() == nil {
-		n, err := conn.Read(read[:])
-		// TCP 是字节流，一次读取可能拿到半帧或多帧。先拼到缓存，再尽可能拆出完整帧。
-		pending = append(pending, read[:n]...)
-		for len(pending) > 0 {
-			length, consume, oversize := frame(pending, f, delimiter)
-			if oversize {
-				slog.Warn("TCP 设备帧过长", "peer", conn.RemoteAddr(), "maxFrameLength", f.MaxFrameLength, "buffered", len(pending))
-				state = "FRAME_TOO_LARGE"
-				return
-			}
-			// 半帧留在接收缓存，下一次读取后继续拆帧。
-			if consume == 0 {
-				break
-			}
-			at := model.Now()
-			// 每帧读取一次当前采集项，从相同帧中取出各项字段，并共享采样时间。
-			points := d.load()
-			batch := make([]Result, 0, len(points))
-			for _, p := range points {
-				value, code := p.Field(pending[:length])
-				batch = append(batch, p.Result(at, value, code))
-			}
-			d.cb.Batch(d.ctx, batch)
-			pending = pending[consume:]
-		}
-		// Read 可能同时带回字节和错误，先处理本次可成帧的数据，再结束连接。
+		payload, err := reader.readFrame(d.options.Framing)
 		if err != nil {
+			if errors.Is(err, errFrameTooLarge) {
+				state = "FRAME_TOO_LARGE"
+			}
 			if d.ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
 				slog.Warn("TCP 设备读取中断", "peer", conn.RemoteAddr(), "error", err)
 			}
 			return
 		}
-		if len(pending) == 0 {
-			pending = nil
+		d.cb.Batch(d.ctx, tcpFrameResults(d.load(), payload, ""))
+	}
+}
+
+var errFrameTooLarge = errors.New("TCP 数据超过配置的帧长上限")
+
+type tcpFrameReader struct {
+	source  io.Reader
+	pending []byte
+	readErr error
+	chunk   [16384]byte
+}
+
+// 一次只交付一帧，保留同次读取的后续字节。Read 同时返回数据和错误时，先交付完整帧。
+func (r *tcpFrameReader) readFrame(f model.Framing) ([]byte, error) {
+	delimiter := []byte(f.Delimiter)
+	for {
+		length, consumed, oversized := frame(r.pending, f, delimiter)
+		if oversized {
+			return nil, fmt.Errorf("%w：上限 %d 字节", errFrameTooLarge, f.MaxFrameLength)
 		}
+		if consumed != 0 {
+			payload := r.pending[:length]
+			r.pending = r.pending[consumed:]
+			if len(r.pending) == 0 {
+				r.pending = nil
+			}
+			return payload, nil
+		}
+		if r.readErr != nil {
+			return nil, r.readErr
+		}
+		var n int
+		n, r.readErr = r.source.Read(r.chunk[:])
+		r.pending = append(r.pending, r.chunk[:n]...)
 	}
 }
 
@@ -193,4 +199,18 @@ func frame(data []byte, f model.Framing, delimiter []byte) (length, consume int,
 		}
 	}
 	return 0, 0, true
+}
+
+// 一帧内各功能共享采样时间，每个功能按自己的字节范围、精度和历史开关生成结果。
+func tcpFrameResults(points []Point, payload []byte, exchangeCode string) []Result {
+	at := model.Now()
+	batch := make([]Result, 0, len(points))
+	for _, point := range points {
+		value, code := 0.0, exchangeCode
+		if code == "" {
+			value, code = point.Field(payload)
+		}
+		batch = append(batch, point.Result(at, value, code))
+	}
+	return batch
 }

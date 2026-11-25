@@ -18,7 +18,6 @@ import (
 
 // 使用 goburrow 的功能码处理及 MBAP 校验，由传输适配器将配置取消传递给 net.Conn。
 type modbusDevice struct {
-	pointSet
 	*modbus.TCPClientHandler
 	cb            Callbacks
 	address       string
