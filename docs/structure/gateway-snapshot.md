@@ -100,7 +100,9 @@
   - `collection_database`（`string`）。[DuckDB 历史库状态](#历史库状态)。
   - `log_file`（`string`）。日志文件读写状态，使用[通用文件错误码](#通用文件错误码)。
 
-总数及存储状态取自最近有效的网关快照，未知和异常计数取自 [App 运行视图](../app.md#会话与运行状态)。首份快照到达前计数为 0，存储状态为 `unknown`。存储状态取值为 `unknown`、`ok` 或对应错误码。
+当前发布配置未经快照确认时，总数取自该配置，`connection_unknown` 等于 `connection_total`，`property_unknown` 等于 `property_total`，两项 `*_issues` 均为 0。版本匹配后，总数取自匹配快照，未知数和异常数取自 [App 运行视图](../app.md#会话与运行状态)。
+
+存储状态取自最近接受的网关快照，取值为 `unknown`、`ok` 或对应错误码。首份快照到达前为 `unknown`。
 
 ### WebSocket 消息示例
 
@@ -114,12 +116,12 @@
     "name": "一号网关",
     "status": {
       "connection": "unknown",
-      "device_total": 0,
-      "connection_total": 0,
-      "connection_unknown": 0,
+      "device_total": 2,
+      "connection_total": 3,
+      "connection_unknown": 3,
       "connection_issues": 0,
-      "property_total": 0,
-      "property_unknown": 0,
+      "property_total": 6,
+      "property_unknown": 6,
       "property_issues": 0,
       "config_database": "unknown",
       "collection_database": "unknown",
