@@ -37,8 +37,16 @@
 
 ## TCP · Go 标准库
 
+### TCP Server
+
 1. 用 `net.Listen("tcp", address)` 打开网关的共享监听端口。每次 `Accept()` 成功后，从连接的 `RemoteAddr()` 取出 `*net.TCPAddr`，用 `AddrPort()` 获取设备的来源 IP 和端口。
 2. 对 `*net.TCPConn` 调用 `SetKeepAliveConfig(net.KeepAliveConfig{...})` 配置 TCP 保活。 `Enable` 启用探测，`Idle` 控制首次探测前的空闲时长，`Interval` 控制探测间隔，`Count` 控制未应答探测次数。读取超时用 `SetReadDeadline` 单独设置。
-3. `Read` 返回字节流片段，单次读取可能只得到半帧，也可能得到多帧。固定长度可用 `io.ReadFull` 读满一帧。分隔符模式应跨多次读取匹配完整结束符，并限制累计帧长度。先处理已读到的 `n > 0` 个字节，再处理同次读取返回的错误。
 
-TCP 保活检测连接是否仍可用。应用报文的分帧和解码由调用方处理。 [Go net API](https://pkg.go.dev/net) · [Go io API](https://pkg.go.dev/io#ReadFull)
+### TCP Client
+
+1. 用 `net.Dialer.DialContext(ctx, "tcp", address)` 连接设备。可通过 `net.Dialer.Timeout` 设置建连超时。
+2. 每次发请求前用 `net.Conn.SetDeadline` 限制本次读写。用 `Write` 写入完整请求，再读取一帧响应。读写失败或超时后关闭连接。
+
+### 读取数据帧
+
+`Read` 返回字节流片段，单次读取可能只得到半帧，也可能得到多帧。固定长度可用 `io.ReadFull` 读满一帧。分隔符模式应跨多次读取匹配完整结束符，并限制累计帧长度。先处理已读到的 `n > 0` 个字节，再处理同次读取返回的错误。 [Go net API](https://pkg.go.dev/net) · [Go io API](https://pkg.go.dev/io#ReadFull)

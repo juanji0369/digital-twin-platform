@@ -103,11 +103,11 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
   - `ignore`（`string[]`）。保留本地配置和原通信归属的功能 ID。
   - `communication`（`CommunicationConfig[]`）。设备的通信配置。
     - `id`（`string`）。通信配置 ID。
-    - `protocol`（`Protocol`）。`MODBUS_TCP`、`MQTT`、`OPC_UA` 或 `TCP`。
+    - `protocol`（`Protocol`）。`MODBUS_TCP`、`MQTT`、`OPC_UA`、`TCP`（TCP Server）或 `TCP_CLIENT`。
     - `config_json`（`string`）。[协议参数](structure/gateway-configuration.md#协议参数)中对应的通信配置，编码为 JSON 字符串。
     - `properties`（`PropertyConfig[]`）。该通信配置下的功能。
       - `id`（`string`）。功能 ID。
-      - `sampling_interval`（`uint32`，轮询必填）。采样间隔。
+      - `sampling_interval`（`uint32`，按功能轮询时必填）。采样间隔。TCP Client 的采样间隔由通信 `config_json` 中关联的请求提供。
       - `transform_type`（`TransformType`）。`FLOAT32` 或 `FLOAT64`，默认 `FLOAT32`。
       - `store_history`（`bool`，可选）。是否保存采集历史，默认 `true`。
       - `config_json`（`string`）。对应协议的功能配置，编码为 JSON 字符串。

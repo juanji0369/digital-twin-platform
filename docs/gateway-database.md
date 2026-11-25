@@ -15,6 +15,8 @@
 
 运行配置取自 [gRPC 配置响应](gRPC.md#拉取增量配置)。JSON 根字段为 `reportInterval` 和 `devices`。设备包含 `id` 和 `communication`，通信配置包含 `id`、`protocol`、`config` 和 `properties`，功能包含 `id`、`samplingInterval`、`transformType`、`storeHistory` 和 `config`。两个 `config` 均保存解码后的[协议参数](structure/gateway-configuration.md#协议参数)。运行字段的取值和默认值沿用配置响应，`transformType` 使用 `float32` 或 `float64`。
 
+TCP Client 的请求及其采样间隔保存在通信 `config.requests`，功能通过自身 `config.requestId` 关联请求。[TCP Client 配置](structure/gateway-configuration.md#tcp-client)
+
 ### 更新
 
 1. 将完整运行配置写入同目录的临时文件并同步落盘，原子重命名为新版本的 JSON 文件，再同步目录。

@@ -18,11 +18,13 @@
 ## 通信配置
 
 - `id`（`string`，必填）。通信配置 ID，网关内唯一，由 `protocol` 决定。
-  - `protocol` 为 `TCP` 时，填写 `devicePort` 使用 `TCP:${TCP.deviceIp}:${TCP.devicePort}`，省略端口使用 `TCP:${TCP.deviceIp}`。IPv6 地址带端口时用方括号包住地址，如 `TCP:[2001:db8::1]:5000`。
+  - `protocol` 为 `TCP`（TCP Server）时，填写 `devicePort` 使用 `TCP:${deviceIp}:${devicePort}`，省略端口使用 `TCP:${deviceIp}`。
+  - `protocol` 为 `TCP_CLIENT` 时，使用 `TCP_CLIENT:${host}:${port}`。
   - `protocol`为`MODBUS_TCP`：`MODBUS_TCP:${MODBUS_TCP.host}:${MODBUS_TCP.port}`
   - `protocol`为`MQTT`：`MQTT:${MQTT.broker}:${MQTT.clientId}`
   - `protocol`为`OPC_UA`：`OPC_UA:${OPC_UA.endpoint}`
-- `protocol`（`string`，必填）。`MODBUS_TCP`、`MQTT`、`OPC_UA` 或 `TCP`。
+  - TCP Server 和 TCP Client 的通信 ID 包含 IPv6 地址及端口时，用方括号包住地址，如 `TCP:[2001:db8::1]:5000`。
+- `protocol`（`string`，必填）。`MODBUS_TCP`、`MQTT`、`OPC_UA`、`TCP`（TCP Server）或 `TCP_CLIENT`。
 - `config`（`object`，必填）。字段由 `protocol` 决定。
 - `properties`（`object[]`，必填）。通过该通信配置采集的功能。
 
@@ -32,7 +34,7 @@
 - `remark`（`string`，可选）。展示备注。
 - `unit`（`string`，可选）。展示单位。
 - `displayScale`（`float64`，可选，默认 `1`）。展示乘数，使用有限非负的 JSON 数字。App 仅在通过 WebSocket 推送 `samplesReported` 时，将网关提供的 `value` 乘以此值。[展示值处理](../app.md#展示值处理)
-- `samplingInterval`（`uint32`，条件必填）。轮询功能必填，单位为毫秒，必须为正数。订阅功能可省略。
+- `samplingInterval`（`uint32`，条件必填）。按功能轮询时必填，单位为毫秒，必须为正数。TCP Client 使用所属请求的采样间隔。订阅和 TCP Server 功能可省略。
 - `transformType`（`string`，可选）。`float32` 或 `float64`，默认 `float32`。
 - `storeHistory`（`boolean`，可选）。是否保存采集历史，默认 `true`。
 - `config`（`object`，必填）。字段由所属通信配置的协议决定。
@@ -76,7 +78,7 @@
 - `qos`（`integer`，可选，默认 0）。取 0、1 或 2。
 - `payloadType`（`string`，必填）。`json` 或 `bytes`。
 - `valuePath`（`string`，条件必填）。`json` 载荷须填写指向单个数值的 JSONPath。
-- `byteFrom`、`byteTo`、`dataType`、`byteOrder`（条件必填）。`bytes` 载荷须提供左闭右开的字节范围、数据类型和字节序，按 [TCP 功能参数](#tcp) 的规则填写。
+- `byteFrom`、`byteTo`、`dataType`、`byteOrder`（条件必填）。`bytes` 载荷须提供左闭右开的字节范围、数据类型和字节序，按 [TCP 功能参数](#tcp-功能参数)的规则填写。
 - `validRange`（`object`，可选）。[数值范围](#数值范围)。
 
 ```json
@@ -101,18 +103,46 @@
 - `mode`（`string`，必填）。`poll` 为轮询，使用功能通用字段 `samplingInterval`。 `subscribe` 为订阅。
 - `publishingInterval`、`samplingInterval`（正数毫秒，必填性未规定）。订阅模式的发布间隔和采样间隔。
 
-### `TCP`
+### TCP Server
+
+`protocol` 为 `TCP`。
 
 **通信 `config`**
 
 - `deviceIp`（`string`，必填）。网关接受设备连接时看到的来源 IP。
 - `devicePort`（`integer`，可选）。设备连接网关时使用的来源端口，范围为 1–65535。同一网关内，同一 IP 可配置多个不同端口，并可有一条省略端口的配置。
 - `keepaliveTimeMs`（正数毫秒，可选，默认 10000）。发送 TCP 保活探测前的空闲时长。
-- `framing`（`object`，必填）。报文分帧配置。
-  - `mode`（`string`，必填）。`fixedLength` 或 `delimiter`。
-  - `maxFrameLength`（正数 `uint32`，必填）。帧内容的字节数上限，不含结束符。
-  - `frameLength`（正数 `uint32`，条件必填）。`fixedLength` 模式必填，每帧的固定字节数，须小于或等于 `maxFrameLength`。
-  - `delimiter`（非空 `string`，条件必填）。`delimiter` 模式必填，按 UTF-8 编码为结束符。帧内容不得包含该字节序列。
+- `framing`（`object`，必填）。接收数据的[分帧配置](#tcp-分帧)。
+
+功能 `config` 使用 [TCP 功能参数](#tcp-功能参数)。
+
+### TCP Client
+
+`protocol` 为 `TCP_CLIENT`。
+
+**通信 `config`**
+
+- `host`（非空 `string`，必填）。设备的 IP 地址或主机名。
+- `port`（`integer`，必填）。设备监听端口，范围为 1–65535。
+- `timeout`（正数毫秒，必填）。分别限制建连和单次请求交换。请求交换从发送请求开始，到读完一帧响应结束。
+- `requests`（非空 `object[]`，必填）。共用该设备连接的采集请求。每条请求包含以下字段。
+  - `id`（非空 `string`，必填）。请求 ID，在所属通信配置内唯一。
+  - `requestHex`（非空 `string`，必填）。发送给设备的固定请求字节，每两个十六进制字符表示一个字节，如 `524541440D0A` 表示 `READ\r\n`。
+  - `samplingInterval`（正数 `uint32`，必填）。请求的采样间隔，单位为毫秒。
+  - `framing`（`object`，必填）。响应的[分帧配置](#tcp-分帧)。
+
+**功能 `config`**
+
+- `requestId`（非空 `string`，必填）。引用同一通信配置中 `requests` 里的请求 ID。多个功能可引用同一请求，并从同一帧响应取值。
+
+其余字段使用 [TCP 功能参数](#tcp-功能参数)，字节范围以所引用请求的响应帧为准。
+
+### TCP 分帧
+
+- `mode`（`string`，必填）。`fixedLength` 或 `delimiter`。
+- `maxFrameLength`（正数 `uint32`，必填）。帧内容的字节数上限，不含结束符。
+- `frameLength`（正数 `uint32`，条件必填）。`fixedLength` 模式必填，每帧的固定字节数，须小于或等于 `maxFrameLength`。
+- `delimiter`（非空 `string`，条件必填）。`delimiter` 模式必填，按 UTF-8 编码为结束符。帧内容不得包含该字节序列。
 
 ```json
 {"mode": "fixedLength", "frameLength": 16, "maxFrameLength": 16}
@@ -122,7 +152,7 @@
 {"mode": "delimiter", "delimiter": "\r\n", "maxFrameLength": 1024}
 ```
 
-**功能 `config`**
+### TCP 功能参数
 
 - `byteFrom`、`byteTo`（无符号整数，必填）。完整帧内的左闭右开字节区间，`byteFrom < byteTo`。分隔符模式的偏移从去除结束符后的帧起始处计算。
 - `dataType`（`string`，必填）。目标字段类型，`text` 按文本数值处理。
