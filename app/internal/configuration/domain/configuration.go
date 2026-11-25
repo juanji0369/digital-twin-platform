@@ -139,6 +139,10 @@ func endpointID(c model.Communication) string {
 		if o.Host != "" && o.Port != 0 {
 			return fmt.Sprintf("MODBUS_TCP:%s:%d", o.Host, o.Port)
 		}
+	case "TCP_CLIENT":
+		if o.Host != "" && o.Port != 0 {
+			return "TCP_CLIENT:" + net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port)))
+		}
 	case "TCP":
 		if o.DeviceIP != "" {
 			if o.DevicePort == nil {

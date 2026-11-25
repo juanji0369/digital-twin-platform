@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/netip"
@@ -17,6 +18,24 @@ type Framing struct {
 	Mode, Delimiter             string
 	FrameLength, MaxFrameLength uint32
 }
+type TCPRequest struct {
+	ID               string
+	RequestHex       string
+	Bytes            []byte `json:"-"`
+	SamplingInterval uint32
+	Framing          Framing
+}
+
+func (f Framing) validate() error {
+	if f.MaxFrameLength == 0 ||
+		(f.Mode != "delimiter" && f.Mode != "fixedLength") ||
+		(f.Mode == "delimiter" && f.Delimiter == "") ||
+		(f.Mode == "fixedLength" && (f.FrameLength == 0 || f.FrameLength > f.MaxFrameLength)) {
+		return fmt.Errorf("TCP 分帧参数非法")
+	}
+	return nil
+}
+
 type ConnectionOptions struct {
 	Host                                                  string
 	Port                                                  uint16
@@ -29,6 +48,7 @@ type ConnectionOptions struct {
 	DeviceIP                                              string
 	DevicePort                                            *uint16
 	Framing                                               Framing
+	Requests                                              []TCPRequest
 }
 
 // TCPDeviceAddress 将配置和远端地址转换为相同的路由键。端口 0 仅用于匹配任意来源端口。
@@ -56,7 +76,7 @@ type PointOptions struct {
 	QOS                                  uint8
 	PayloadType, ValuePath               string
 	ByteFrom, ByteTo                     *uint32
-	NodeID, Mode                         string
+	NodeID, Mode, RequestID              string
 	PublishingInterval, SamplingInterval uint32
 }
 
@@ -98,17 +118,36 @@ func ValidateCommunication(c Communication) (ConnectionOptions, error) {
 	if err != nil {
 		return o, err
 	}
+	var responseFrames map[string]Framing
 	switch c.Protocol {
 	case "TCP":
-		f := o.Framing
 		if _, err := o.TCPDeviceAddress(); err != nil {
 			return o, err
 		}
-		if f.MaxFrameLength == 0 ||
-			(f.Mode != "delimiter" && f.Mode != "fixedLength") ||
-			(f.Mode == "delimiter" && f.Delimiter == "") ||
-			(f.Mode == "fixedLength" && (f.FrameLength == 0 || f.FrameLength > f.MaxFrameLength)) {
-			return o, fmt.Errorf("TCP 分帧参数非法")
+		if err := o.Framing.validate(); err != nil {
+			return o, err
+		}
+	case "TCP_CLIENT":
+		if strings.TrimSpace(o.Host) == "" || o.Port == 0 || o.Timeout == 0 || len(o.Requests) == 0 {
+			return o, fmt.Errorf("TCP Client 需要设备地址、端口、超时和采集请求")
+		}
+		responseFrames = make(map[string]Framing, len(o.Requests))
+		for i := range o.Requests {
+			request := &o.Requests[i]
+			if _, exists := responseFrames[request.ID]; exists || strings.TrimSpace(request.ID) == "" {
+				return o, fmt.Errorf("TCP 请求 ID 缺失或重复：%q", request.ID)
+			}
+			request.Bytes, err = hex.DecodeString(request.RequestHex)
+			if err != nil || len(request.Bytes) == 0 {
+				return o, fmt.Errorf("TCP 请求 %q 的 requestHex 须为完整的十六进制字节", request.ID)
+			}
+			if request.SamplingInterval == 0 {
+				return o, fmt.Errorf("TCP 请求 %q 需要正数采样间隔", request.ID)
+			}
+			if err := request.Framing.validate(); err != nil {
+				return o, fmt.Errorf("TCP 请求 %q：%w", request.ID, err)
+			}
+			responseFrames[request.ID] = request.Framing
 		}
 	case "MODBUS_TCP":
 		if o.Host == "" || o.Port == 0 || o.Timeout == 0 {
@@ -148,14 +187,14 @@ func ValidateCommunication(c Communication) (ConnectionOptions, error) {
 		return o, fmt.Errorf("通信配置至少需要一个功能")
 	}
 	for _, p := range c.Properties {
-		if err := validatePoint(c.Protocol, o, p); err != nil {
+		if err := validatePoint(c.Protocol, o.Framing, responseFrames, p); err != nil {
 			return o, fmt.Errorf("功能 %q：%w", p.ID, err)
 		}
 	}
 	return o, nil
 }
 
-func validatePoint(protocol string, c ConnectionOptions, p Property) error {
+func validatePoint(protocol string, frame Framing, responseFrames map[string]Framing, p Property) error {
 	o, err := DecodeOptions[PointOptions](p.Config)
 	if err != nil {
 		return err
@@ -208,11 +247,18 @@ func validatePoint(protocol string, c ConnectionOptions, p Property) error {
 			return fmt.Errorf("MQTT payloadType 非法")
 		}
 		fallthrough
-	case "TCP":
+	case "TCP", "TCP_CLIENT":
+		if protocol == "TCP_CLIENT" {
+			var exists bool
+			frame, exists = responseFrames[o.RequestID]
+			if !exists {
+				return fmt.Errorf("关联的 TCP 请求不存在：%q", o.RequestID)
+			}
+		}
 		if o.ByteFrom == nil || o.ByteTo == nil || *o.ByteFrom >= *o.ByteTo {
 			return fmt.Errorf("字段字节范围非法")
 		}
-		if protocol == "TCP" && (*o.ByteTo > c.Framing.MaxFrameLength || c.Framing.Mode == "fixedLength" && *o.ByteTo > c.Framing.FrameLength) {
+		if protocol != "MQTT" && (*o.ByteTo > frame.MaxFrameLength || frame.Mode == "fixedLength" && *o.ByteTo > frame.FrameLength) {
 			return fmt.Errorf("字段超出帧长度")
 		}
 		if o.DataType == "text" && (o.Encoding == "" || strings.EqualFold(o.Encoding, "utf-8")) {

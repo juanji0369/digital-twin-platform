@@ -30,6 +30,7 @@ const (
 	Protocol_MQTT                 Protocol = 2
 	Protocol_OPC_UA               Protocol = 3
 	Protocol_TCP                  Protocol = 4
+	Protocol_TCP_CLIENT           Protocol = 5
 )
 
 // Enum value maps for Protocol.
@@ -40,6 +41,7 @@ var (
 		2: "MQTT",
 		3: "OPC_UA",
 		4: "TCP",
+		5: "TCP_CLIENT",
 	}
 	Protocol_value = map[string]int32{
 		"PROTOCOL_UNSPECIFIED": 0,
@@ -47,6 +49,7 @@ var (
 		"MQTT":                 2,
 		"OPC_UA":               3,
 		"TCP":                  4,
+		"TCP_CLIENT":           5,
 	}
 )
 
@@ -2484,7 +2487,7 @@ const file_api_gatewayrpc_gateway_proto_rawDesc = "" +
 	"\x04code\x18\x02 \x01(\rR\x04code\x12M\n" +
 	"\x13list_log_files_resp\x18\x03 \x01(\v2\x1c.monitoring.ListLogFilesRespH\x00R\x10listLogFilesResp\x12=\n" +
 	"\rlog_file_resp\x18\x04 \x01(\v2\x17.monitoring.LogFileRespH\x00R\vlogFileRespB\x06\n" +
-	"\x04body*S\n" +
+	"\x04body*c\n" +
 	"\bProtocol\x12\x18\n" +
 	"\x14PROTOCOL_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -2492,7 +2495,9 @@ const file_api_gatewayrpc_gateway_proto_rawDesc = "" +
 	"\x04MQTT\x10\x02\x12\n" +
 	"\n" +
 	"\x06OPC_UA\x10\x03\x12\a\n" +
-	"\x03TCP\x10\x04*)\n" +
+	"\x03TCP\x10\x04\x12\x0e\n" +
+	"\n" +
+	"TCP_CLIENT\x10\x05*)\n" +
 	"\rTransformType\x12\v\n" +
 	"\aFLOAT32\x10\x00\x12\v\n" +
 	"\aFLOAT64\x10\x012\xec\x03\n" +

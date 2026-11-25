@@ -55,6 +55,7 @@ enum Protocol {
   MQTT = 2;
   OPC_UA = 3;
   TCP = 4;
+  TCP_CLIENT = 5;
 }
 
 enum TransformType {

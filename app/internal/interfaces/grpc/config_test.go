@@ -152,3 +152,41 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	}
 
 }
+
+func TestTCPClientPublishedRequestDelta(t *testing.T) {
+	ctx := t.Context()
+	repo, err := cfg.Open(filepath.Join(t.TempDir(), "config.sqlite"), []string{"g"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	queries := application.NewQueries(repo)
+	comm := model.Communication{Protocol: "TCP_CLIENT", Properties: []model.Property{
+		{ID: "p", Config: json.RawMessage(`{"requestId":"read","byteFrom":0,"byteTo":2,"dataType":"text"}`)},
+	}}
+	draft := model.Configuration{Name: "测试网关", GatewayID: "g", ReportInterval: 1000, Devices: []model.Device{{ID: "d", GatewayID: "g", Communication: []model.Communication{comm}}}}
+	local := model.Configuration{GatewayID: "g"}
+	for base, command := range []string{"01", "02"} {
+		raw := json.RawMessage(`{"host":"2001:db8::1","port":5000,"timeout":1000,"requests":[{"id":"read","requestHex":"` + command + `","samplingInterval":250,"framing":{"mode":"fixedLength","frameLength":2,"maxFrameLength":2}}]}`)
+		draft.Devices[0].Communication[0].Config = raw
+		if _, err = repo.SaveDraft(ctx, "g", draft); err != nil {
+			t.Fatal(err)
+		}
+		published, _, _, err := repo.Publish(ctx, "g")
+		if err != nil || published.Version != uint64(base+1) {
+			t.Fatalf("publish %d: %v", published.Version, err)
+		}
+		delta, err := queries.GatewayDelta(ctx, "g", uint64(base))
+		if err != nil {
+			t.Fatal(err)
+		}
+		local, err = wire.ApplyConfig(local, uint64(base), configResponse(delta))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := local.Devices[0].Communication[0]
+		if got.ID != "TCP_CLIENT:[2001:db8::1]:5000" || got.Protocol != "TCP_CLIENT" || len(got.Properties) != 1 || got.Properties[0].SamplingInterval != nil || !model.JSONEqual(got.Config, raw) {
+			t.Fatalf("unexpected v%d communication: %+v", published.Version, got)
+		}
+	}
+}
