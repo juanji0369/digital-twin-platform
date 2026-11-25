@@ -84,17 +84,47 @@ func TestDisplayScaleMigrationAndPublish(t *testing.T) {
 		t.Fatalf("migration: %v, %v", view, err)
 	}
 	point := &config.Devices[0].Communication[0].Properties[0]
-	for _, scale := range []float64{0, 0.1, math.MaxFloat32} {
+	for _, scale := range []float64{0, 0.001, math.MaxFloat64} {
 		point.DisplayScale = &scale
 		v, err := publish()
-		if err != nil || v.Version != original.Version || *v.Config.Devices[0].Communication[0].Properties[0].DisplayScale != float64(float32(scale)) || len(v.Changes) != 1 || !strings.HasSuffix(v.Changes[0], ".displayScale") {
+		if err != nil || v.Version != original.Version || *v.Config.Devices[0].Communication[0].Properties[0].DisplayScale != scale || len(v.Changes) != 1 || !strings.HasSuffix(v.Changes[0], ".displayScale") {
 			t.Fatalf("scale %g: %+v, %v", scale, v, err)
 		}
 	}
-	for _, scale := range []float64{-1, math.Nextafter(math.MaxFloat32, math.Inf(1))} {
-		point.DisplayScale = &scale
-		if _, err := publish(); !errors.Is(err, domain.ErrInvalid) {
-			t.Fatalf("invalid scale %g: %v", scale, err)
-		}
+	scale := -1.0
+	point.DisplayScale = &scale
+	if _, err := publish(); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("invalid scale %g: %v", scale, err)
+	}
+}
+
+func TestUpgradeFloat32ScaleConstraint(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.sqlite")
+	repo, err := Open(path, []string{"g"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.db.Exec(`ALTER TABLE properties DROP COLUMN display_scale;
+ ALTER TABLE properties ADD COLUMN display_scale REAL NOT NULL DEFAULT 1 CHECK(display_scale BETWEEN 0 AND 3.4028234663852886e38);
+ INSERT INTO devices VALUES('d','g',1,'');
+ INSERT INTO communications VALUES('g','c','d','MQTT','{}');
+ INSERT INTO properties VALUES('d','p','c',1,'','',NULL,'float32',1,'{}',0.0010000000474974513)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, err = Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	var scale float64
+	if err = repo.db.QueryRow("SELECT display_scale FROM properties").Scan(&scale); err != nil || scale != float64(float32(0.001)) {
+		t.Fatalf("旧乘数 %g, %v", scale, err)
+	}
+	if _, err = repo.db.Exec("UPDATE properties SET display_scale=?", math.MaxFloat64); err != nil {
+		t.Fatal(err)
 	}
 }

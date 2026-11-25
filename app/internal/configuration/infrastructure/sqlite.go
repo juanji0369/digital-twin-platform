@@ -81,13 +81,8 @@ CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,comm
 			}
 		}
 	}
-	// 新旧库统一在原有功能表末尾添加乘数，已有记录自动取 1。
 	if err == nil {
-		var exists bool
-		err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('properties') WHERE name='display_scale')").Scan(&exists)
-		if err == nil && !exists {
-			_, err = tx.Exec("ALTER TABLE properties ADD COLUMN display_scale REAL NOT NULL DEFAULT 1 CHECK(display_scale BETWEEN 0 AND 3.4028234663852886e38)")
-		}
+		err = migrateDisplayScale(tx)
 	}
 	for _, id := range gateways {
 		if err != nil {
@@ -104,6 +99,24 @@ CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,comm
 		return nil, err
 	}
 	return &Repository{db: db}, nil
+}
+
+func migrateDisplayScale(tx *sql.Tx) error {
+	const addColumn = "ALTER TABLE properties ADD COLUMN display_scale REAL NOT NULL DEFAULT 1 CHECK(display_scale BETWEEN 0 AND 1.7976931348623157e308)"
+	var hasScale, oldLimit bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('properties') WHERE name='display_scale'),
+		instr(sql,'3.4028234663852886e38') > 0 FROM sqlite_schema WHERE name='properties' AND type='table'`).Scan(&hasScale, &oldLimit)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !hasScale:
+		_, err = tx.Exec(addColumn)
+	case oldLimit:
+		// SQLite 无法直接替换列约束。事务内复制已有乘数，保留原先实际保存的值。
+		_, err = tx.Exec("ALTER TABLE properties RENAME COLUMN display_scale TO old_scale; " + addColumn + "; UPDATE properties SET display_scale=old_scale; ALTER TABLE properties DROP COLUMN old_scale")
+	}
+	return err
 }
 
 func (r *Repository) Close() error { return r.db.Close() }

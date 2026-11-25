@@ -159,7 +159,7 @@ func Validate(c model.Configuration) error {
 		}
 		for _, comm := range d.Communication {
 			for _, p := range comm.Properties {
-				if s := p.DisplayScale; s != nil && !(*s >= 0 && *s <= math.MaxFloat32) {
+				if s := p.DisplayScale; s != nil && !(*s >= 0 && *s <= math.MaxFloat64) {
 					return fmt.Errorf("功能 %q 的展示乘数超出范围", p.ID)
 				}
 			}
