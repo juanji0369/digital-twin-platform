@@ -1,6 +1,9 @@
 package gatewayview
 
 import (
+	"encoding/json"
+	"math"
+
 	"context"
 	"errors"
 	"testing"
@@ -109,4 +112,40 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	g.applyRuntime("s", snap)
 	batch(3, 18)
 	check(1, 0)
+}
+
+func TestSubscriptionCapturesPublishedScale(t *testing.T) {
+	hub := NewHub()
+	b := hub.Connect()
+	var groups []SubscriptionGroup
+	if err := json.Unmarshal([]byte(`[{"gatewayId":"g","devices":[{"deviceId":"d","properties":["p"]}]}]`), &groups); err != nil {
+		t.Fatal(err)
+	}
+	subscribe := func() {
+		if !hub.Subscribe(b, groups) {
+			t.Fatal("subscription rejected")
+		}
+	}
+	sample := func(value *float64, code string) liveSample {
+		hub.samples("g", 1, []model.Sample{{DeviceID: "d", PropertyID: "p", Value: value, Code: code, TransformType: "float64"}})
+		return (<-b.Queue).Data.(SampleReport).Samples[0]
+	}
+	key := model.Key{Device: "d", Property: "p"}
+	value := 3.0
+	subscribe()
+	hub.setScales("g", map[model.Key]float64{key: 2})
+	if got := sample(&value, ""); *got.Value != 3 {
+		t.Fatal(got)
+	}
+	subscribe()
+	if got := sample(&value, ""); *got.Value != 6 || value != 3 {
+		t.Fatal(got)
+	}
+	maxValue := math.MaxFloat64
+	if got := sample(&maxValue, ""); got.Code != "CONVERSION_ERROR" || got.Value != nil {
+		t.Fatal(got)
+	}
+	if got := sample(nil, "TIMEOUT"); got.Code != "TIMEOUT" || got.Value != nil {
+		t.Fatal(got)
+	}
 }

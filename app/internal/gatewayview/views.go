@@ -18,6 +18,7 @@ type Gateway struct {
 	summary                       Summary
 	track                         tracking
 	channels                      map[connectionKey]struct{}
+	displayScales                 map[model.Key]float64
 	configPoints                  map[model.Key]connectionKey
 }
 
@@ -45,13 +46,16 @@ func (g *Gateway) indexConfig(version uint64, config model.Configuration) {
 	g.version = version
 	g.name = config.Name
 	g.channels = make(map[connectionKey]struct{})
+	g.displayScales = make(map[model.Key]float64)
 	g.configPoints = make(map[model.Key]connectionKey)
 	for _, d := range config.Devices {
 		for _, c := range d.Communication {
 			ch := connectionKey{d.ID, c.ID}
 			g.channels[ch] = struct{}{}
 			for _, p := range c.Properties {
-				g.configPoints[model.Key{Device: d.ID, Property: p.ID}] = ch
+				key := model.Key{Device: d.ID, Property: p.ID}
+				g.configPoints[key] = ch
+				g.displayScales[key] = p.Scale()
 			}
 		}
 	}
@@ -62,6 +66,9 @@ func (g *Gateway) SetConfig(version uint64, config model.Configuration) {
 	defer g.mu.Unlock()
 	// 发布后立即刷新配置索引和显示名称，功能状态由网关后续快照确认。
 	g.indexConfig(version, config)
+	if g.hub != nil {
+		g.hub.setScales(g.id, g.displayScales)
+	}
 	g.publishSummary()
 }
 func (g *Gateway) Connection(session, state string) {

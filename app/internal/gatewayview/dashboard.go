@@ -2,6 +2,7 @@ package gatewayview
 
 import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -39,15 +40,18 @@ type SubscriptionGroup struct {
 }
 type Browser struct {
 	Queue chan Message
-	subs  map[[3]string]bool
+	subs  map[[3]string]func(model.Sample) liveSample
 }
 type Hub struct {
 	mu      sync.Mutex
+	scales  map[string]map[model.Key]float64
 	rows    map[string]SummaryRow
 	clients map[*Browser]bool
 }
 
-func NewHub() *Hub { return &Hub{rows: map[string]SummaryRow{}, clients: map[*Browser]bool{}} }
+func NewHub() *Hub {
+	return &Hub{scales: make(map[string]map[model.Key]float64), rows: map[string]SummaryRow{}, clients: map[*Browser]bool{}}
+}
 func (h *Hub) List(keyword string) []SummaryRow {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -78,7 +82,9 @@ func (h *Hub) Connect() *Browser {
 }
 func (h *Hub) Disconnect(b *Browser) { h.mu.Lock(); defer h.mu.Unlock(); delete(h.clients, b) }
 func (h *Hub) Subscribe(b *Browser, groups []SubscriptionGroup) bool {
-	subs := map[[3]string]bool{}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	subs := map[[3]string]func(model.Sample) liveSample{}
 	for _, g := range groups {
 		if g.Gateway == "" || len(g.Devices) == 0 {
 			return false
@@ -91,12 +97,14 @@ func (h *Hub) Subscribe(b *Browser, groups []SubscriptionGroup) bool {
 				if p == "" {
 					return false
 				}
-				subs[[3]string{g.Gateway, d.Device, p}] = true
+				scale, ok := h.scales[g.Gateway][model.Key{Device: d.Device, Property: p}]
+				if !ok {
+					scale = 1
+				}
+				subs[[3]string{g.Gateway, d.Device, p}] = sampleProcessor(scale)
 			}
 		}
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	// 整份订阅通过校验后才替换旧集合。空列表表示取消该浏览器的全部采样订阅。
 	b.subs = subs
 	return true
@@ -134,6 +142,7 @@ func (h *Hub) remove(id string) {
 	defer h.mu.Unlock()
 	// 删除网关时同时清理各浏览器对该网关的订阅，防止同 ID 重新登记后沿用旧订阅。
 	delete(h.rows, id)
+	delete(h.scales, id)
 	for b := range h.clients {
 		for k := range b.subs {
 			if k[0] == id {
@@ -157,6 +166,28 @@ type SampleReport struct {
 	Samples   []liveSample `json:"samples"`
 }
 
+// 每次设置订阅时固定乘数，之后发布配置不会改变这份订阅的刻度。
+func sampleProcessor(scale float64) func(model.Sample) liveSample {
+	return func(r model.Sample) liveSample {
+		s := liveSample{r.DeviceID, r.PropertyID, nil, r.Code, r.TransformType}
+		if r.Value != nil {
+			value := *r.Value * scale
+			if math.IsInf(value, 0) {
+				s.Code = "CONVERSION_ERROR"
+			} else {
+				s.Value = &value
+			}
+		}
+		return s
+	}
+}
+
+func (h *Hub) setScales(id string, scales map[model.Key]float64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.scales[id] = scales
+}
+
 func (h *Hub) samples(id string, at uint64, items []model.Sample) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -164,8 +195,8 @@ func (h *Hub) samples(id string, at uint64, items []model.Sample) {
 	for b := range h.clients {
 		var selected []liveSample
 		for _, r := range items {
-			if b.subs[[3]string{id, r.DeviceID, r.PropertyID}] {
-				selected = append(selected, liveSample{r.DeviceID, r.PropertyID, r.Value, r.Code, r.TransformType})
+			if process := b.subs[[3]string{id, r.DeviceID, r.PropertyID}]; process != nil {
+				selected = append(selected, process(r))
 			}
 		}
 		if len(selected) > 0 {
@@ -192,6 +223,7 @@ func (g *Gateway) AttachDashboard(name string, h *Hub) {
 	defer g.mu.Unlock()
 	g.name = name
 	g.hub = h
+	h.setScales(g.id, g.displayScales)
 	g.publishSummary()
 }
 func (g *Gateway) publishSummary() {
