@@ -67,9 +67,8 @@ const usesOPCUACertificateAuth = (values: Fields) =>
 
 export const connections: Record<Protocol, Field[]> = {
   TCP: [
-    { key: 'listenHost', label: '监听 IP', required: true },
-    { key: 'listenPort', label: '监听端口', kind: 'number', required: true },
     { key: 'deviceIp', label: '设备 IP', required: true },
+    { key: 'devicePort', label: '设备来源端口', kind: 'number' },
     { key: 'keepaliveTimeMs', label: '保活间隔 (ms)', kind: 'number' },
     {
       key: 'framing.mode',
@@ -207,14 +206,20 @@ export const points: Record<Protocol, Field[]> = {
     ...rangeFields,
   ],
 }
-const endpointFields: Record<Protocol, string[]> = {
-  TCP: ['listenHost', 'listenPort'],
+const endpointFields: Record<Exclude<Protocol, 'TCP'>, string[]> = {
   MODBUS_TCP: ['host', 'port'],
   MQTT: ['broker', 'clientId'],
   OPC_UA: ['endpoint'],
 }
 
 export function communicationId(channel: Channel) {
+  if (channel.protocol === 'TCP') {
+    const { deviceIp, devicePort } = channel.config
+    if (typeof deviceIp !== 'string' || !deviceIp) return channel.id
+    if (devicePort == null) return 'TCP:' + deviceIp
+    const host = deviceIp.includes(':') ? `[${deviceIp}]` : deviceIp
+    return `TCP:${host}:${devicePort}`
+  }
   const parts = endpointFields[channel.protocol].map(
     (key) => channel.config[key],
   )
@@ -226,8 +231,6 @@ export function defaultConnection(protocol: Protocol): Fields {
   switch (protocol) {
     case 'TCP':
       return {
-        listenHost: '127.0.0.1',
-        listenPort: 9101,
         deviceIp: '127.0.0.1',
         framing: { mode: 'delimiter', delimiter: '\n', maxFrameLength: 128 },
       }
