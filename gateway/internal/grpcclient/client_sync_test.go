@@ -22,6 +22,7 @@ func TestNotificationDuringConfigSyncUsesNewEffectiveVersion(t *testing.T) {
 	g := runtime.New(ctx, runtime.Options{
 		ID: id, ConfigDir: dir, Timeout: time.Second, Retry: time.Second, DebounceDelay: time.Hour,
 	}, tasks, nil)
+	targets := make(chan uint64, 1)
 	signal := make(chan struct{}, 1)
 	requests := make(chan uint64)
 	replies := make(chan uint64)
@@ -40,7 +41,7 @@ func TestNotificationDuringConfigSyncUsesNewEffectiveVersion(t *testing.T) {
 	}
 	client := grpcclient.Client{ID: id, Timeout: time.Second, Runtime: g}
 	done := make(chan struct{})
-	go func() { defer close(done); client.SyncConfig(ctx, signal, read) }()
+	go func() { defer close(done); client.SyncConfig(ctx, signal, targets, read) }()
 	defer func() { cancel(); <-done; tasks.Wait() }()
 	check := func(want uint64) {
 		t.Helper()
@@ -55,13 +56,19 @@ func TestNotificationDuringConfigSyncUsesNewEffectiveVersion(t *testing.T) {
 	}
 	signal <- struct{}{}
 	check(0)
-	signal <- struct{}{}
+	targets <- 2
 	replies <- 1
 	check(1)
 	if _, v, e := configuration.Load(dir, id); e != nil || v != 1 {
 		t.Fatalf("persisted version %d: %v", v, e)
 	}
+	targets <- 2
 	replies <- 2
+	select {
+	case v := <-requests:
+		t.Fatalf("目标已生效仍在拉取: %d", v)
+	case <-time.After(30 * time.Millisecond):
+	}
 	signal <- struct{}{}
 	check(2)
 }
