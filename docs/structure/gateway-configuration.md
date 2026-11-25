@@ -18,7 +18,7 @@
 ## 通信配置
 
 - `id`（`string`，必填）。通信配置 ID，网关内唯一，由 `protocol` 决定。
-  - `protocol`为`TCP`：`TCP:${TCP.listenHost}:${TCP.listenPort}`
+  - `protocol` 为 `TCP` 时，填写 `devicePort` 使用 `TCP:${TCP.deviceIp}:${TCP.devicePort}`，省略端口使用 `TCP:${TCP.deviceIp}`。IPv6 地址带端口时用方括号包住地址，如 `TCP:[2001:db8::1]:5000`。
   - `protocol`为`MODBUS_TCP`：`MODBUS_TCP:${MODBUS_TCP.host}:${MODBUS_TCP.port}`
   - `protocol`为`MQTT`：`MQTT:${MQTT.broker}:${MQTT.clientId}`
   - `protocol`为`OPC_UA`：`OPC_UA:${OPC_UA.endpoint}`
@@ -105,9 +105,8 @@
 
 **通信 `config`**
 
-- `listenHost`（`string`，必填）。网关本地监听 IP。
-- `listenPort`（`integer`，必填）。网关本地监听端口，范围为 1–65535。
-- `deviceIp`（`string`，必填）。设备固定 IP，在同一监听地址下须唯一。
+- `deviceIp`（`string`，必填）。网关接受设备连接时看到的来源 IP。
+- `devicePort`（`integer`，可选）。设备连接网关时使用的来源端口，范围为 1–65535。同一网关内，同一 IP 可配置多个不同端口，并可有一条省略端口的配置。
 - `keepaliveTimeMs`（正数毫秒，可选，默认 10000）。发送 TCP 保活探测前的空闲时长。
 - `framing`（`object`，必填）。报文分帧配置。
   - `mode`（`string`，必填）。`fixedLength` 或 `delimiter`。

@@ -37,7 +37,7 @@
 
 ## TCP · Go 标准库
 
-1. 用 `net.JoinHostPort` 组合监听地址，通过 `net.Listen("tcp", address)` 或 `net.ListenTCP` 监听并接受连接。用连接的 `RemoteAddr()` 获取远端地址。
+1. 用 `net.Listen("tcp", address)` 打开网关的共享监听端口。每次 `Accept()` 成功后，从连接的 `RemoteAddr()` 取出 `*net.TCPAddr`，用 `AddrPort()` 获取设备的来源 IP 和端口。
 2. 对 `*net.TCPConn` 调用 `SetKeepAliveConfig(net.KeepAliveConfig{...})` 配置 TCP 保活。 `Enable` 启用探测，`Idle` 控制首次探测前的空闲时长，`Interval` 控制探测间隔，`Count` 控制未应答探测次数。读取超时用 `SetReadDeadline` 单独设置。
 3. `Read` 返回字节流片段，单次读取可能只得到半帧，也可能得到多帧。固定长度可用 `io.ReadFull` 读满一帧。分隔符模式应跨多次读取匹配完整结束符，并限制累计帧长度。先处理已读到的 `n > 0` 个字节，再处理同次读取返回的错误。
 

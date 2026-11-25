@@ -90,7 +90,9 @@ App 接入、配置版本通知、订阅消息及 TCP 到帧由对应模块直�
 | Modbus TCP | 复用设备连接，按功能轮询 |
 | OPC UA | 通过会话轮询节点或接收订阅通知 |
 | MQTT | 连接外部 broker，按配置的主题接收消息 |
-| TCP | 监听设备连接，按固定长度或分隔符拆帧 |
+| TCP | 多台设备共用一个监听端口，按固定长度或分隔符拆帧 |
+
+TCP 设备接入地址由网关启动参数 `GATEWAY_TCP_ADDR` 指定，默认为 `:9101`。设备连入时，网关先按来源 IP 和来源端口精确匹配，再查找同一 IP 下省略端口的配置。两者均未命中时关闭连接。[TCP 通信配置](structure/gateway-configuration.md#tcp)
 
 驱动解码后输出统一的[采集结果](structure/gateway-sample.md#采集数据结构)。MQTT 通道状态表示网关与 broker 的连接状态。底层 API 用法见[设备通信库使用指南](device-communication.md)。
 
