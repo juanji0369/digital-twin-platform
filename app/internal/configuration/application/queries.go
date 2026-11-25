@@ -7,7 +7,7 @@ import (
 )
 
 type PublishedReader interface {
-	Current(context.Context, string) (domain.View, domain.ConfigurationIndex, error)
+	Current(context.Context, string) (domain.View, domain.ConfigurationObjectsByID, error)
 }
 
 type Queries struct {
@@ -19,15 +19,15 @@ func NewQueries(repo PublishedReader) *Queries {
 }
 
 // PublishedSnapshot 读取同一事务快照中的完整配置与对象版本，用于网关同步。
-func (q *Queries) PublishedSnapshot(ctx context.Context, id string) (domain.View, domain.ConfigurationIndex, error) {
+func (q *Queries) PublishedSnapshot(ctx context.Context, id string) (domain.View, domain.ConfigurationObjectsByID, error) {
 	return q.repo.Current(ctx, id)
 }
 
 func (q *Queries) GatewayDelta(ctx context.Context, id string, base uint64) (domain.Delta, error) {
 	// 先从同一事务快照取出发布配置和对象版本，再按网关携带的本地版本计算差异。
-	view, index, err := q.PublishedSnapshot(ctx, id)
+	view, objectsByID, err := q.PublishedSnapshot(ctx, id)
 	if err != nil {
 		return domain.Delta{}, err
 	}
-	return domain.PublishedDelta(base, view, index), nil
+	return domain.PublishedDelta(base, view, objectsByID), nil
 }

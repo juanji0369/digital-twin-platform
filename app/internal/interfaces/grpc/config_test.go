@@ -53,7 +53,7 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	}
 
 	// 同网关允许同一 IP 配置默认设备和固定来源端口，完整下发保留两种标识。
-	channelsAtV1 := domain.IndexConfiguration(gateway).Communications
+	channelsAtV1 := domain.CollectConfigurationObjectsByID(gateway).Communications
 	for _, id := range []string{"TCP:127.0.0.1", "TCP:127.0.0.1:9102"} {
 		if _, exists := channelsAtV1[id]; !exists {
 			t.Fatalf("完整配置缺少通信标识 %q", id)

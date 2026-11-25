@@ -221,11 +221,11 @@ type connectionProblems struct {
 	issues  map[connectionKey]string
 }
 
-func (index connectionProblems) state(ch connectionKey) string {
-	if _, ok := index.unknown[ch]; ok {
+func (problems connectionProblems) state(ch connectionKey) string {
+	if _, ok := problems.unknown[ch]; ok {
 		return "unknown"
 	}
-	if code, ok := index.issues[ch]; ok {
+	if code, ok := problems.issues[ch]; ok {
 		return code
 	}
 	return "ok"

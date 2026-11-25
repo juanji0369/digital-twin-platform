@@ -33,29 +33,33 @@ type PropertyEntry struct {
 	Version         uint64
 }
 
-type ConfigurationIndex struct {
+type ConfigurationObjectsByID struct {
 	Devices        map[string]DeviceEntry
 	Communications map[string]CommunicationEntry
 	Properties     map[model.Key]PropertyEntry
 }
 
-func NewConfigurationIndex() ConfigurationIndex {
-	return ConfigurationIndex{map[string]DeviceEntry{}, map[string]CommunicationEntry{}, map[model.Key]PropertyEntry{}}
+func NewConfigurationObjectsByID() ConfigurationObjectsByID {
+	return ConfigurationObjectsByID{
+		Devices:        make(map[string]DeviceEntry),
+		Communications: make(map[string]CommunicationEntry),
+		Properties:     make(map[model.Key]PropertyEntry),
+	}
 }
 
-func IndexConfiguration(c model.Configuration) ConfigurationIndex {
+func CollectConfigurationObjectsByID(c model.Configuration) ConfigurationObjectsByID {
 	// 把嵌套配置展开成按标识查找的索引。功能用设备 ID 和功能 ID 共同定位，并保留所属通信配置。
-	i := NewConfigurationIndex()
+	objects := NewConfigurationObjectsByID()
 	for _, d := range c.Devices {
-		i.Devices[d.ID] = DeviceEntry{Device: d}
+		objects.Devices[d.ID] = DeviceEntry{Device: d}
 		for _, comm := range d.Communication {
-			i.Communications[comm.ID] = CommunicationEntry{comm, d.ID}
+			objects.Communications[comm.ID] = CommunicationEntry{comm, d.ID}
 			for _, p := range comm.Properties {
-				i.Properties[model.Key{Device: d.ID, Property: p.ID}] = PropertyEntry{Property: p, CommunicationID: comm.ID}
+				objects.Properties[model.Key{Device: d.ID, Property: p.ID}] = PropertyEntry{Property: p, CommunicationID: comm.ID}
 			}
 		}
 	}
-	return i
+	return objects
 }
 
 func Normalize(id string, c *model.Configuration, assignIDs bool) error {
@@ -215,13 +219,13 @@ func mqttEndpoint(broker string) string {
 }
 
 type Change struct {
-	Objects ConfigurationIndex
+	Objects ConfigurationObjectsByID
 	Version uint64
 	Changed bool
 }
 
-func Compare(old View, previous ConfigurationIndex, next model.Configuration) Change {
-	result := Change{Objects: IndexConfiguration(next), Version: old.Version}
+func Compare(old View, previous ConfigurationObjectsByID, next model.Configuration) Change {
+	result := Change{Objects: CollectConfigurationObjectsByID(next), Version: old.Version}
 	candidate := old.Version + 1
 	affected := map[string]bool{}
 	collecting := old.Version == 0 || old.Config.ReportInterval != next.ReportInterval

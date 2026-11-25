@@ -74,7 +74,7 @@ func diffFields(old, next map[string]any, parent string, level int, paths *[]str
 }
 
 func diffObjects(before, after any, path string, level int, paths *[]string) {
-	index := func(v any) map[string]map[string]any {
+	objectsByID := func(v any) map[string]map[string]any {
 		items, _ := v.([]any)
 		m := make(map[string]map[string]any, len(items))
 		for _, item := range items {
@@ -84,17 +84,17 @@ func diffObjects(before, after any, path string, level int, paths *[]string) {
 		return m
 	}
 	// 按 ID 配对发布前后的对象。调整功能在数组中的顺序时，审计路径仍指向同一个功能。
-	a, b := index(before), index(after)
+	beforeByID, afterByID := objectsByID(before), objectsByID(after)
 	objectPath := func(id string) string { return path + "[id=" + selectorEscape.Replace(id) + "]" }
-	for id, old := range a {
-		if next, ok := b[id]; ok {
+	for id, old := range beforeByID {
+		if next, ok := afterByID[id]; ok {
 			diffFields(old, next, objectPath(id), level, paths)
 		} else {
 			*paths = append(*paths, objectPath(id))
 		}
 	}
-	for id := range b {
-		if _, ok := a[id]; !ok {
+	for id := range afterByID {
+		if _, ok := beforeByID[id]; !ok {
 			*paths = append(*paths, objectPath(id))
 		}
 	}

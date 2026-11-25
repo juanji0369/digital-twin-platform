@@ -17,12 +17,12 @@ type DeviceDelta struct {
 	Communication []model.Communication
 }
 
-func PublishedDelta(base uint64, view View, index ConfigurationIndex) Delta {
+func PublishedDelta(base uint64, view View, objectsByID ConfigurationObjectsByID) Delta {
 	out := Delta{BaseVersion: base, Version: view.Version, ReportInterval: view.Config.ReportInterval}
 	// 版本为 0 或高于平台版本时，网关无法用本地配置拼出增量，按全量配置下发。
 	full := base == 0 || base > view.Version
 	for _, device := range view.Config.Devices {
-		if !full && index.Devices[device.ID].Version <= base {
+		if !full && objectsByID.Devices[device.ID].Version <= base {
 			// 设备自网关上次同步后没有变化，发回 ID 即可让网关保留整台设备的配置。
 			out.Ignore = append(out.Ignore, device.ID)
 			continue
@@ -32,7 +32,7 @@ func PublishedDelta(base uint64, view View, index ConfigurationIndex) Delta {
 			changed := channel
 			changed.Properties = nil
 			for _, point := range channel.Properties {
-				if !full && index.Properties[model.Key{Device: device.ID, Property: point.ID}].Version <= base {
+				if !full && objectsByID.Properties[model.Key{Device: device.ID, Property: point.ID}].Version <= base {
 					// 设备内可以只更新部分功能。这里列出可继续使用本地配置的功能 ID。
 					update.Ignore = append(update.Ignore, point.ID)
 				} else {

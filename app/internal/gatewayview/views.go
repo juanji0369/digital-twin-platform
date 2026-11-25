@@ -23,7 +23,7 @@ type Gateway struct {
 
 func New(id string, version uint64, config model.Configuration, events *GatewayEvents) *Gateway {
 	g := &Gateway{id: id, events: events, summary: Summary{Connection: "unknown", Config: "unknown", Collection: "unknown", Log: "unknown"}}
-	g.indexConfig(version, config)
+	g.refreshViewFromPublishedConfig(version, config)
 	g.events.Scales.Publish(PublishedScales{g.id, g.displayScales})
 	g.publishSummary()
 	return g
@@ -38,7 +38,7 @@ func (g *Gateway) Remove() {
 	g.events.Removed.Publish(g.id)
 }
 
-func (g *Gateway) indexConfig(version uint64, config model.Configuration) {
+func (g *Gateway) refreshViewFromPublishedConfig(version uint64, config model.Configuration) {
 	// 按发布配置建立连接集合及功能到连接的映射，收到对应版本的快照后用来跟踪状态。
 	g.version = version
 	g.name = config.Name
@@ -68,7 +68,7 @@ func (g *Gateway) SetConfig(version uint64, config model.Configuration) {
 	if g.version != version {
 		g.track.matched = false
 	}
-	g.indexConfig(version, config)
+	g.refreshViewFromPublishedConfig(version, config)
 	g.events.Scales.Publish(PublishedScales{g.id, g.displayScales})
 	g.publishSummary()
 }
