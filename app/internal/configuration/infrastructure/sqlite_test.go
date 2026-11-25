@@ -1,7 +1,12 @@
 package infrastructure
 
 import (
+	"encoding/json"
+	"errors"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	"math"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
@@ -36,5 +41,60 @@ func TestPublishRollsBackWhenDraftDeletionFails(t *testing.T) {
 	saved, exists, err := repo.Draft(ctx, "g")
 	if err != nil || !exists || saved.Config.Name != draft.Name || saved.Config.ReportInterval != draft.ReportInterval {
 		t.Fatalf("saved draft after rollback: %+v, %t, %v", saved, exists, err)
+	}
+}
+
+func TestDisplayScaleMigrationAndPublish(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "config.sqlite")
+	repo, err := Open(path, []string{"g"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config model.Configuration
+	err = json.Unmarshal([]byte(`{"name":"G","gatewayId":"g","devices":[{"id":"d","communication":[{"protocol":"MQTT","config":{"broker":"tcp://broker.test:1883","clientId":"worker","timeout":1000},"properties":[{"id":"p","config":{"topic":"a","payloadType":"json","valuePath":"$.value"}}]}]}]}`), &config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func() (domain.View, error) {
+		t.Helper()
+		if _, err := repo.SaveDraft(ctx, "g", config); err != nil {
+			t.Fatal(err)
+		}
+		v, _, _, err := repo.Publish(ctx, "g")
+		return v, err
+	}
+	original, err := publish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.db.Exec("ALTER TABLE properties DROP COLUMN display_scale"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, err = Open(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	view, _, err := repo.Current(ctx, "g")
+	if err != nil || view.Config.Devices[0].Communication[0].Properties[0].Scale() != 1 {
+		t.Fatalf("migration: %v, %v", view, err)
+	}
+	point := &config.Devices[0].Communication[0].Properties[0]
+	for _, scale := range []float64{0, 0.1, math.MaxFloat32} {
+		point.DisplayScale = &scale
+		v, err := publish()
+		if err != nil || v.Version != original.Version || *v.Config.Devices[0].Communication[0].Properties[0].DisplayScale != float64(float32(scale)) || len(v.Changes) != 1 || !strings.HasSuffix(v.Changes[0], ".displayScale") {
+			t.Fatalf("scale %g: %+v, %v", scale, v, err)
+		}
+	}
+	for _, scale := range []float64{-1, math.Nextafter(math.MaxFloat32, math.Inf(1))} {
+		point.DisplayScale = &scale
+		if _, err := publish(); !errors.Is(err, domain.ErrInvalid) {
+			t.Fatalf("invalid scale %g: %v", scale, err)
+		}
 	}
 }

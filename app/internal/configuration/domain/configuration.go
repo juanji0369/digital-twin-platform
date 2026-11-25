@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -157,6 +158,11 @@ func Validate(c model.Configuration) error {
 			return fmt.Errorf("设备 %q 至少需要一个通信配置", d.ID)
 		}
 		for _, comm := range d.Communication {
+			for _, p := range comm.Properties {
+				if s := p.DisplayScale; s != nil && !(*s >= 0 && *s <= math.MaxFloat32) {
+					return fmt.Errorf("功能 %q 的展示乘数超出范围", p.ID)
+				}
+			}
 			o, err := model.ValidateCommunication(comm)
 			if err != nil {
 				return fmt.Errorf("通信配置 %q：%w", comm.ID, err)
@@ -235,13 +241,13 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 		before, ok := previous.Properties[key]
 		// 先沿用功能版本。更换连接或改变采集参数时，才标记此功能和所属设备需要同步。
 		p.Version = before.Version
-		fieldsChanged := before.Property.Remark != p.Property.Remark || before.Property.Unit != p.Property.Unit
+		fieldsChanged := before.Property.Remark != p.Property.Remark || before.Property.Unit != p.Property.Unit || before.Property.Scale() != p.Property.Scale()
 		if !ok || before.CommunicationID != p.CommunicationID || changedComm[p.CommunicationID] || !model.SameProperty(p.Property, before.Property) {
 			p.Version = candidate
 			affected[key.Device] = true
 			collecting = true
 		}
-		// 单位和备注用于平台展示。仅修改这些字段也要保存，可以沿用原来的采集版本。
+		// 乘数、单位和备注用于平台展示。仅修改这些字段也要保存，可以沿用原来的采集版本。
 		if fieldsChanged {
 			result.Changed = true
 		}

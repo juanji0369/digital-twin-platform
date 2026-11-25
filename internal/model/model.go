@@ -41,11 +41,20 @@ type Communication struct {
 type Property struct {
 	ID               string          `json:"id"`
 	Remark           string          `json:"remark,omitempty"`
+	DisplayScale     *float64        `json:"displayScale,omitempty"`
 	Unit             string          `json:"unit,omitempty"`
 	SamplingInterval *uint32         `json:"samplingInterval,omitempty"`
 	TransformType    string          `json:"transformType,omitempty"`
 	StoreHistory     *bool           `json:"storeHistory,omitempty"`
 	Config           json.RawMessage `json:"config"`
+}
+
+// Scale 返回按 float32 精度保存的展示乘数，省略字段时保留网关原值。
+func (p Property) Scale() float64 {
+	if p.DisplayScale == nil {
+		return 1
+	}
+	return float64(float32(*p.DisplayScale))
 }
 
 func (p Property) History() bool { return p.StoreHistory == nil || *p.StoreHistory }

@@ -81,6 +81,14 @@ CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,comm
 			}
 		}
 	}
+	// 新旧库统一在原有功能表末尾添加乘数，已有记录自动取 1。
+	if err == nil {
+		var exists bool
+		err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('properties') WHERE name='display_scale')").Scan(&exists)
+		if err == nil && !exists {
+			_, err = tx.Exec("ALTER TABLE properties ADD COLUMN display_scale REAL NOT NULL DEFAULT 1 CHECK(display_scale BETWEEN 0 AND 3.4028234663852886e38)")
+		}
+	}
 	for _, id := range gateways {
 		if err != nil {
 			break
@@ -161,7 +169,7 @@ func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.In
 	if err = crows.Err(); err != nil {
 		return view, index, err
 	}
-	prows, err := tx.QueryContext(ctx, `SELECT p.device_id,p.id,p.communication_id,p.version,p.remark,p.unit,p.sampling_interval,
+	prows, err := tx.QueryContext(ctx, `SELECT p.device_id,p.id,p.communication_id,p.version,p.remark,p.unit,p.display_scale,p.sampling_interval,
  p.transform_type,p.store_history,p.config FROM properties p JOIN devices d ON d.id=p.device_id WHERE d.gateway_id=? ORDER BY p.id`, id)
 	if err != nil {
 		return view, index, err
@@ -173,7 +181,7 @@ func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.In
 		var device, comm, raw string
 		var version uint64
 		var store bool
-		if err = prows.Scan(&device, &p.ID, &comm, &version, &p.Remark, &p.Unit, &p.SamplingInterval, &p.TransformType, &store, &raw); err != nil {
+		if err = prows.Scan(&device, &p.ID, &comm, &version, &p.Remark, &p.Unit, &p.DisplayScale, &p.SamplingInterval, &p.TransformType, &store, &raw); err != nil {
 			return view, index, err
 		}
 		p.Config = json.RawMessage(raw)
@@ -385,17 +393,17 @@ func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, ol
 	// 有变化才写功能行。保留既有功能的 ID，可以更新采集参数或把同一功能迁移到新连接。
 	for key, p := range next.Properties {
 		v := p.Property
-		if before, ok := previous.Properties[key]; ok && before.Version == p.Version && before.Property.Remark == v.Remark && before.Property.Unit == v.Unit {
+		if before, ok := previous.Properties[key]; ok && before.Version == p.Version && before.Property.Remark == v.Remark && before.Property.Unit == v.Unit && before.Property.Scale() == v.Scale() {
 			continue
 		}
 		kind := v.TransformType
 		if kind == "" {
 			kind = "float32"
 		}
-		if err := exec(`INSERT INTO properties VALUES(?,?,?,?,?,?,?,?,?,?)
+		if err := exec(`INSERT INTO properties (device_id,id,communication_id,version,remark,unit,sampling_interval,transform_type,store_history,config,display_scale) VALUES(?,?,?,?,?,?,?,?,?,?,?)
  ON CONFLICT(device_id,id) DO UPDATE SET communication_id=excluded.communication_id,version=excluded.version,
- remark=excluded.remark,unit=excluded.unit,sampling_interval=excluded.sampling_interval,transform_type=excluded.transform_type,
- store_history=excluded.store_history,config=excluded.config`, key.Device, key.Property, p.CommunicationID, p.Version, v.Remark, v.Unit, v.SamplingInterval, kind, v.History(), string(v.Config)); err != nil {
+ display_scale=excluded.display_scale,remark=excluded.remark,unit=excluded.unit,sampling_interval=excluded.sampling_interval,transform_type=excluded.transform_type,
+ store_history=excluded.store_history,config=excluded.config`, key.Device, key.Property, p.CommunicationID, p.Version, v.Remark, v.Unit, v.SamplingInterval, kind, v.History(), string(v.Config), v.Scale()); err != nil {
 			return err
 		}
 	}
