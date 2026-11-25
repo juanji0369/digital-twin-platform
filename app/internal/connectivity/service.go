@@ -23,6 +23,7 @@ var (
 )
 
 type Service struct {
+	onDelta   func(gatewayview.StateDelta)
 	publish   PublishEvent
 	Dashboard *gatewayview.Hub
 	streams   map[streamKey]*Stream
@@ -32,8 +33,8 @@ type Service struct {
 	mu        sync.Mutex
 }
 
-func New(timeout time.Duration, publish PublishEvent) *Service {
-	return &Service{publish: publish, Dashboard: gatewayview.NewHub(), streams: make(map[streamKey]*Stream),
+func New(timeout time.Duration, publish PublishEvent, onDelta func(gatewayview.StateDelta)) *Service {
+	return &Service{onDelta: onDelta, publish: publish, Dashboard: gatewayview.NewHub(), streams: make(map[streamKey]*Stream),
 		timeout: timeout,
 		views:   make(map[string]*gatewayview.Gateway),
 		tokens:  make(map[string][sha256.Size]byte),
@@ -50,7 +51,7 @@ func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// 新登记的网关即使还没建立 gRPC 流，也要先在大屏上显示初始摘要。
-	s.views[id] = gatewayview.New(id, view.Version, view.Config)
+	s.views[id] = gatewayview.New(id, view.Version, view.Config, s.onDelta)
 	s.views[id].AttachDashboard(view.Config.Name, s.Dashboard)
 	s.tokens[id] = digest
 }

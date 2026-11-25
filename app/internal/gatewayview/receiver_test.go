@@ -28,14 +28,14 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 	config := model.Configuration{Devices: []model.Device{{
 		ID: "d", Communication: []model.Communication{{ID: "c"}},
 	}}}
-	gateway := New("g", 1, config)
+	gateway := New("g", 1, config, nil)
 	log := &reportLog{failure: errors.New("storage failure")}
 	receiver := NewReceiver(log)
 	gateway.Connection("current", "online")
 
 	ok := model.State{Status: "OK", Timestamp: 1}
 	issue := model.State{Status: "TIMEOUT", Timestamp: 1}
-	snapshot := model.Snapshot{Timestamp: 10, Status: model.Runtime{
+	snapshot := model.Snapshot{Timestamp: 10, Version: 1, Status: model.Runtime{
 		Storage: model.Storage{Config: ok, Collection: ok, Log: ok},
 		ConnectionIssues: []model.Issue{
 			{DeviceID: "z", CommunicationID: "old", State: issue},
@@ -73,7 +73,7 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	config := func(device, channel string) model.Configuration {
 		return model.Configuration{Devices: []model.Device{{ID: device, Communication: []model.Communication{{ID: channel, Properties: []model.Property{{ID: "p"}}}}}}}
 	}
-	g := New("g", 1, config("d", "c"))
+	g := New("g", 1, config("d", "c"), nil)
 	g.Connection("s", "online")
 	storage := model.State{Status: "OK"}
 	snap := model.Snapshot{Timestamp: 10, Version: 1, Status: model.Runtime{DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1, Storage: model.Storage{Config: storage, Collection: storage, Log: storage}}}
@@ -111,7 +111,7 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	snap.Version = 3
 	g.applyRuntime("s", snap)
 	batch(3, 18)
-	check(1, 0)
+	check(0, 0)
 }
 
 func TestSubscriptionCapturesPublishedScale(t *testing.T) {
@@ -155,5 +155,106 @@ func TestSubscriptionCapturesPublishedScale(t *testing.T) {
 	}
 	if got := sample(nil, "TIMEOUT"); got.Code != "TIMEOUT" || got.Value != nil {
 		t.Fatal(got)
+	}
+}
+
+func TestStateDeltaAcrossReports(t *testing.T) {
+	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{{ID: "c", Properties: []model.Property{{ID: "p"}}}}}}}
+	var events []StateDelta
+	g := New("g", 1, cfg, func(d StateDelta) { events = append(events, d) })
+	take := func() StateDelta {
+		t.Helper()
+		if len(events) != 1 || events[0].GatewayID != "g" {
+			t.Fatalf("expected one gateway delta, got %+v", events)
+		}
+		d := events[0]
+		events = nil
+		return d
+	}
+	g.Connection("s", "online")
+	if d := take(); len(d.Normal) != 1 || d.Normal[0].Before != "unknown" || d.Normal[0].After != "online" {
+		t.Fatal(d)
+	}
+	state := model.State{Status: "OK"}
+	s := model.Snapshot{Version: 1, Timestamp: 10, Status: model.Runtime{DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1, Storage: model.Storage{Config: state, Collection: state, Log: state}}}
+	g.applyRuntime("s", s)
+	if d := take(); len(d.Normal) != 4 {
+		t.Fatal(d)
+	}
+	batch := func(v, at uint64, code string) {
+		g.ReportBatch(t.Context(), v, at, []model.Sample{{DeviceID: "d", PropertyID: "p", Code: code}})
+	}
+	batch(1, 11, "TIMEOUT")
+	if d := take(); len(d.Issues) != 1 || d.Issues[0] != (StateChange{"property", "d", "p", "unknown", "TIMEOUT", 11}) {
+		t.Fatal(d)
+	}
+	batch(1, 12, "TIMEOUT")
+	batch(1, 13, "READ_ERROR")
+	if d := take(); len(d.Issues) != 1 || d.Issues[0].Before != "TIMEOUT" || d.Issues[0].After != "READ_ERROR" {
+		t.Fatal(d)
+	}
+	s.Version = 2
+	s.Timestamp = 14
+	s.Status.PropertyTotal = 5
+	s.Status.Storage.Log.Status = "LOG_ERROR"
+	g.applyRuntime("s", s)
+	if d := take(); len(d.Issues) != 1 || d.Issues[0].Object != "storage" || d.Issues[0].ID != "log_file" {
+		t.Fatal(d)
+	}
+	batch(1, 15, "")
+	batch(2, 15, "")
+	if got := g.Status(); got.Properties != 1 || got.BadProperties != 1 || len(events) != 0 {
+		t.Fatal(got, events)
+	}
+	s.Version = 1
+	s.Timestamp = 16
+	s.Status.PropertyTotal = 1
+	s.Status.ConnectionIssues = []model.Issue{{DeviceID: "d", CommunicationID: "c", State: model.State{Status: "TIMEOUT"}}}
+	g.applyRuntime("s", s)
+	if d := take(); len(d.Issues) != 1 || len(d.Unknown) != 1 || d.Unknown[0].Before != "READ_ERROR" {
+		t.Fatal(d)
+	}
+	s.Timestamp++
+	s.Status.ConnectionIssues[0].Status = "CONNECT_ERROR"
+	g.applyRuntime("s", s)
+	if d := take(); len(d.Issues) != 1 || d.Issues[0].Before != "TIMEOUT" {
+		t.Fatal(d)
+	}
+	s.Timestamp++
+	s.Status.ConnectionIssues = nil
+	g.applyRuntime("s", s)
+	if d := take(); len(d.Normal) != 1 || d.Normal[0].Before != "CONNECT_ERROR" {
+		t.Fatal(d)
+	}
+	batch(1, s.Timestamp, "")
+	batch(1, s.Timestamp+1, "")
+	if d := take(); len(d.Normal) != 1 || d.Normal[0].Object != "property" {
+		t.Fatal(d)
+	}
+	// 同一功能迁移后等新连接的采样确认；删除旧连接不产生恢复通知。
+	cfg.Devices[0].Communication[0].ID = "c2"
+	g.SetConfig(2, cfg)
+	for _, stale := range []uint64{0, 1} {
+		s.Version = stale
+		s.Status.PropertyTotal = 9
+		g.applyRuntime("s", s)
+		batch(stale, s.Timestamp+1, "TIMEOUT")
+	}
+	batch(2, s.Timestamp+1, "TIMEOUT")
+	if got := g.Status(); got.Properties != 1 || got.BadProperties != 0 || len(events) != 0 {
+		t.Fatal(got, events)
+	}
+	s.Status.PropertyTotal = 1
+	s.Version = 2
+	s.Timestamp += 2
+	g.applyRuntime("s", s)
+	if d := take(); len(d.Normal) != 1 || d.Normal[0].ID != "c2" || len(d.Unknown) != 1 || d.Unknown[0].ID != "p" {
+		t.Fatal(d)
+	}
+	g.applyRuntime("s", s)
+	g.Connection("old", "offline")
+	g.Connection("s", "offline")
+	if d := take(); len(d.Issues) != 1 || d.Issues[0].After != "offline" {
+		t.Fatal(d)
 	}
 }

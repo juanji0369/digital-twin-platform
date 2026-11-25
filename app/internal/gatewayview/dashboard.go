@@ -216,11 +216,25 @@ type functionState struct {
 	state   string
 	at      uint64
 }
+type connectionIndex struct {
+	unknown map[connectionKey]struct{}
+	issues  map[connectionKey]string
+}
+
+func (index connectionIndex) state(ch connectionKey) string {
+	if _, ok := index.unknown[ch]; ok {
+		return "unknown"
+	}
+	if code, ok := index.issues[ch]; ok {
+		return code
+	}
+	return "ok"
+}
+
 type tracking struct {
-	version     uint64
 	matched     bool
 	points      map[model.Key]functionState
-	connections map[connectionKey]string
+	connections connectionIndex
 	recovered   map[connectionKey]uint64
 }
 
@@ -238,47 +252,71 @@ func (g *Gateway) publishSummary() {
 	}
 	g.hub.change(SummaryRow{g.id, g.name, g.summary})
 }
-func (g *Gateway) trackSnapshot(s model.Snapshot) {
+func (g *Gateway) trackSnapshot(s model.Snapshot, delta *StateDelta) {
 	t := &g.track
-	// 只有快照版本能对应 App 已知配置时，才有依据跟踪各功能的状态。版本 0 对应空索引。
-	if !t.matched || t.version != s.Version {
-		next := tracking{version: s.Version, matched: s.Version == 0 || s.Version == g.version, connections: map[connectionKey]string{}, recovered: map[connectionKey]uint64{}, points: map[model.Key]functionState{}}
-		if next.matched && s.Version != 0 {
-			// 仍在原连接上的功能沿用已有状态。新增或换了连接的功能从未知开始。
-			for key, channel := range g.configPoints {
-				p, ok := t.points[key]
-				if !ok || p.channel != channel {
-					p = functionState{channel: channel, state: "unknown"}
+	if !t.matched {
+		points := make(map[model.Key]functionState, len(g.configPoints))
+		for key, channel := range g.configPoints {
+			p, exists := t.points[key]
+			if !exists || p.channel != channel {
+				if exists {
+					delta.add("property", key.Device, key.Property, p.state, "unknown", s.Timestamp)
 				}
-				next.points[key] = p
+				p = functionState{channel: channel, state: "unknown"}
 			}
-			for ch := range g.channels {
-				previous, ok := t.connections[ch]
-				if !ok {
-					previous = "UNKNOWN"
-				}
-				next.connections[ch] = previous
-				next.recovered[ch] = t.recovered[ch]
+			points[key] = p
+		}
+		t.points = points
+		if t.recovered == nil {
+			t.recovered = make(map[connectionKey]uint64)
+		}
+		for ch := range t.recovered {
+			if _, exists := g.channels[ch]; !exists {
+				delete(t.recovered, ch)
 			}
 		}
-		*t = next
+		if t.connections.unknown == nil {
+			t.connections.unknown = make(map[connectionKey]struct{})
+		}
+		for ch := range g.channels {
+			// 已确认正常的连接有恢复时间，未知和异常连接在问题索引中。
+			// 三处都没有记录的连接从未知开始，由本次快照确认。
+			if _, confirmed := t.recovered[ch]; !confirmed && t.connections.state(ch) == "ok" {
+				t.connections.unknown[ch] = struct{}{}
+			}
+		}
+		t.matched = true
 	}
-	// 把快照问题列表按连接索引。某个连接未出现在列表里，就视为已恢复或一直正常。
-	issues := map[connectionKey]string{}
-	for _, i := range s.Status.ConnectionIssues {
-		issues[connectionKey{i.DeviceID, i.CommunicationID}] = i.Status
+
+	// 问题列表是完整快照。仍在配置中的连接若未列出，本次状态为正常。
+	next := connectionIndex{unknown: make(map[connectionKey]struct{}), issues: make(map[connectionKey]string)}
+	for _, issue := range s.Status.ConnectionIssues {
+		ch := connectionKey{issue.DeviceID, issue.CommunicationID}
+		state := issue.Status
+		if state == "UNKNOWN" {
+			state = "unknown"
+			next.unknown[ch] = struct{}{}
+		} else {
+			next.issues[ch] = state
+		}
+		delta.add("connection", ch.device, ch.channel, t.connections.state(ch), state, s.Timestamp)
 	}
-	for ch, prev := range t.connections {
-		cur := issues[ch]
-		if cur == "" && prev != "" {
-			// 连接从异常或未知恢复时记下快照时间，后续只用恢复之后的采样判定功能状态。
+	checkRecovery := func(ch connectionKey, previous string) {
+		if _, exists := g.channels[ch]; exists && next.state(ch) == "ok" {
 			t.recovered[ch] = s.Timestamp
+			delta.add("connection", ch.device, ch.channel, previous, "ok", s.Timestamp)
 		}
-		t.connections[ch] = cur
 	}
-	// 连接未知或异常时，它关联的功能暂归为未知，等恢复后的采样再判断。
+	for ch := range t.connections.unknown {
+		checkRecovery(ch, "unknown")
+	}
+	for ch, code := range t.connections.issues {
+		checkRecovery(ch, code)
+	}
+	t.connections = next
 	for key, p := range t.points {
-		if t.connections[p.channel] != "" {
+		if next.state(p.channel) != "ok" && p.state != "unknown" {
+			delta.add("property", key.Device, key.Property, p.state, "unknown", s.Timestamp)
 			p.state = "unknown"
 			t.points[key] = p
 		}

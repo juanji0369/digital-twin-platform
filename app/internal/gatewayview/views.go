@@ -12,6 +12,7 @@ type connectionKey struct{ device, channel string }
 type Gateway struct {
 	mu                            sync.Mutex
 	id, instanceID, name, session string
+	onDelta                       func(StateDelta)
 	version, snapshotAt           uint64
 	removed                       bool
 	hub                           *Hub
@@ -22,8 +23,8 @@ type Gateway struct {
 	configPoints                  map[model.Key]connectionKey
 }
 
-func New(id string, version uint64, config model.Configuration) *Gateway {
-	g := &Gateway{id: id, instanceID: model.ID(), summary: Summary{Connection: "unknown", Config: "unknown", Collection: "unknown", Log: "unknown"}}
+func New(id string, version uint64, config model.Configuration, onDelta func(StateDelta)) *Gateway {
+	g := &Gateway{id: id, onDelta: onDelta, instanceID: model.ID(), summary: Summary{Connection: "unknown", Config: "unknown", Collection: "unknown", Log: "unknown"}}
 	g.indexConfig(version, config)
 	return g
 }
@@ -65,6 +66,9 @@ func (g *Gateway) SetConfig(version uint64, config model.Configuration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	// 发布后立即刷新配置索引和显示名称，功能状态由网关后续快照确认。
+	if g.version != version {
+		g.track.matched = false
+	}
 	g.indexConfig(version, config)
 	if g.hub != nil {
 		g.hub.setScales(g.id, g.displayScales)
@@ -84,7 +88,10 @@ func (g *Gateway) Connection(session, state string) {
 		g.session = ""
 	}
 	if g.summary.Connection != state {
+		var delta StateDelta
+		delta.add("gateway", "", g.id, g.summary.Connection, state, model.Now())
 		g.summary.Connection = state
+		g.publishDelta(delta)
 		g.publishSummary()
 	}
 }
@@ -111,34 +118,35 @@ func (g *Gateway) applyRuntime(session string, s model.Snapshot) {
 		return
 	}
 	g.snapshotAt = s.Timestamp
-	g.trackSnapshot(s)
 	status := s.Status
 	v := &g.summary
-	v.Devices, v.Connections, v.Properties = status.DeviceTotal, status.ConnectionTotal, status.PropertyTotal
-	v.Config, v.Collection, v.Log = storageStatus(status.Storage.Config.Status), storageStatus(status.Storage.Collection.Status), storageStatus(status.Storage.Log.Status)
-	// 连接计数以整份快照为准。未知和其他异常分别统计，未列出的连接视为正常。
-	v.UnknownConnections, v.BadConnections = 0, 0
-	for _, i := range status.ConnectionIssues {
-		if i.Status == "UNKNOWN" {
-			v.UnknownConnections++
-		} else {
-			v.BadConnections++
-		}
-	}
-	v.UnknownProperties, v.BadProperties = 0, 0
-	if !g.track.matched {
-		// 快照版本和功能配置尚未对应，先把网关报告的全部功能计入未知。
-		v.UnknownProperties = v.Properties
-	} else {
+	var delta StateDelta
+	config, collection, log := storageStatus(status.Storage.Config.Status), storageStatus(status.Storage.Collection.Status), storageStatus(status.Storage.Log.Status)
+	delta.add("storage", "", "config_database", v.Config, config, s.Timestamp)
+	delta.add("storage", "", "collection_database", v.Collection, collection, s.Timestamp)
+	delta.add("storage", "", "log_file", v.Log, log, s.Timestamp)
+	v.Config, v.Collection, v.Log = config, collection, log
+
+	// 版本无法对应时保留整份连接和功能状态，下一次匹配后再比较变化。
+	if s.Version == g.version {
+		g.trackSnapshot(s, &delta)
+		v.Devices, v.Connections, v.Properties = status.DeviceTotal, status.ConnectionTotal, status.PropertyTotal
+		v.UnknownConnections = len(g.track.connections.unknown)
+		v.BadConnections = len(g.track.connections.issues)
+		v.UnknownProperties, v.BadProperties = 0, 0
 		for _, p := range g.track.points {
 			switch p.state {
 			case "unknown":
 				v.UnknownProperties++
-			case "issue":
+			case "ok":
+			default:
 				v.BadProperties++
 			}
 		}
+	} else {
+		g.track.matched = false
 	}
+	g.publishDelta(delta)
 	g.publishSummary()
 }
 
@@ -153,32 +161,37 @@ func (g *Gateway) ReportBatch(ctx context.Context, version, at uint64, items []m
 		g.hub.samples(g.id, at, items)
 	}
 	t := &g.track
-	if !t.matched || t.version != version {
+	if !t.matched || version != g.version {
 		return
 	}
+	var delta StateDelta
 	old := g.summary
 	for _, r := range items {
 		key := r.Key()
 		p, ok := t.points[key]
 		// 连接恢复前的采样不能解除未知状态。同一功能已有较新结果时，也跳过迟到的旧批次。
-		if !ok || t.connections[p.channel] != "" || at <= t.recovered[p.channel] || at < p.at {
+		if !ok || t.connections.state(p.channel) != "ok" || at <= t.recovered[p.channel] || at < p.at {
 			continue
 		}
 		// 先扣除该功能原先占用的计数，再按本次结果归类，连续上报同一故障也只算一个异常功能。
 		switch p.state {
 		case "unknown":
 			g.summary.UnknownProperties--
-		case "issue":
+		case "ok":
+		default:
 			g.summary.BadProperties--
 		}
+		before := p.state
 		p.at = at
 		p.state = "ok"
 		if r.Code != "" {
-			p.state = "issue"
+			p.state = r.Code
 			g.summary.BadProperties++
 		}
+		delta.add("property", key.Device, key.Property, before, p.state, at)
 		t.points[key] = p
 	}
+	g.publishDelta(delta)
 	if old != g.summary {
 		g.publishSummary()
 	}

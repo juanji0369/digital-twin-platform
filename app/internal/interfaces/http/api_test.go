@@ -34,7 +34,7 @@ import (
 
 func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
 	ctx := t.Context()
-	sessions := connectivity.New(80*time.Millisecond, nil)
+	sessions := connectivity.New(80*time.Millisecond, nil, nil)
 	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("token")))
 	view := sessions.View("g")
 	rpc := grpcapi.New(sessions, nil, nil)
@@ -150,7 +150,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
 	receiver := gatewayview.NewReceiver(auditing)
-	sessions := connectivity.New(time.Second, auditing.PublishDevice)
+	sessions := connectivity.New(time.Second, auditing.PublishDevice, nil)
 	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver)
 	configService := application.New(repo, sessions, auditing.Publish)
 	defer configService.Close()
