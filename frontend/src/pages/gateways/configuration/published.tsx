@@ -9,6 +9,7 @@ import type { Field } from './protocol'
 
 const number = new Intl.NumberFormat('zh-CN')
 const commonPointFields: Field[] = [
+  { key: 'displayScale', label: '展示乘数' },
   { key: 'transformType', label: '输出精度' },
   { key: 'samplingInterval', label: '轮询采样间隔 (ms)' },
   { key: 'storeHistory', label: '保存采集历史' },
@@ -155,6 +156,7 @@ function ChannelDetails({ channel }: { channel: Channel }) {
                   <Values
                     values={{
                       ...point.config,
+                      displayScale: point.displayScale ?? 1,
                       transformType: point.transformType ?? 'float32',
                       samplingInterval: point.samplingInterval,
                       storeHistory: point.storeHistory ?? true,

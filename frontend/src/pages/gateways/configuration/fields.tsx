@@ -94,13 +94,14 @@ export function PointEditor({
   move: (index: number) => void
 }) {
   const changeOptional = (
-    key: 'remark' | 'unit' | 'samplingInterval',
+    key: 'remark' | 'unit' | 'displayScale' | 'samplingInterval',
     value: string,
   ) => {
     const next = { ...point }
     // 保存的配置会省略空字段，编辑时沿用相同的表示。
     if (value === '') delete next[key]
-    else if (key === 'samplingInterval') next[key] = Number(value)
+    else if (key === 'samplingInterval' || key === 'displayScale')
+      next[key] = Number(value)
     else next[key] = value
     onChange(next)
   }
@@ -120,6 +121,18 @@ export function PointEditor({
           <Input
             value={point.unit ?? ''}
             onChange={(e) => changeOptional('unit', e.target.value)}
+          />
+        </Label>
+        <Label>
+          展示乘数
+          <Input
+            type="number"
+            min={0}
+            max={3.4028234663852886e38}
+            step="any"
+            placeholder="1"
+            value={point.displayScale ?? ''}
+            onChange={(e) => changeOptional('displayScale', e.target.value)}
           />
         </Label>
         <Label>

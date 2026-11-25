@@ -5,6 +5,7 @@ export interface Point {
   id: string
   remark?: string
   unit?: string
+  displayScale?: number
   storeHistory?: boolean
   transformType?: 'float32' | 'float64'
   samplingInterval?: number

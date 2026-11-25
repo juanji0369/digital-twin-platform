@@ -150,6 +150,7 @@ export function ConfigurationStructure({
             ...defaultPoint(receiver.protocol, p.id),
             remark: p.remark,
             unit: p.unit,
+            displayScale: p.displayScale,
             storeHistory: p.storeHistory,
             transformType: p.transformType,
           }
