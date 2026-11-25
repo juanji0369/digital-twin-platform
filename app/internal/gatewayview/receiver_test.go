@@ -77,6 +77,9 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 		return model.Configuration{Devices: []model.Device{{ID: device, Communication: []model.Communication{{ID: channel, Properties: []model.Property{{ID: "p"}}}}}}}
 	}
 	g := New("g", 1, config("d", "c"), &GatewayEvents{})
+	if got := g.Status(); got.Connections != 1 || got.BadConnections != 1 || got.UnknownConnections != 1 || got.Properties != 1 || got.BadProperties != 1 || got.UnknownProperties != 1 {
+		t.Fatal("当前版本尚无快照", got)
+	}
 	g.Connection("s", "online")
 	storage := model.State{Status: "OK"}
 	snap := model.Snapshot{Timestamp: 10, Version: 1, Status: model.Runtime{DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1, Storage: model.Storage{Config: storage, Collection: storage, Log: storage}}}
@@ -114,7 +117,7 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	snap.Version = 3
 	g.applyRuntime("s", snap)
 	batch(3, 18)
-	check(0, 0)
+	check(1, 1)
 }
 
 func TestSubscriptionCapturesPublishedScale(t *testing.T) {
@@ -246,7 +249,7 @@ func TestStateDeltaAcrossReports(t *testing.T) {
 		batch(stale, s.Timestamp+1, "TIMEOUT")
 	}
 	batch(2, s.Timestamp+1, "TIMEOUT")
-	if got := g.Status(); got.Properties != 1 || got.BadProperties != 0 || len(events) != 0 {
+	if got := g.Status(); got.Properties != 1 || got.BadProperties != 1 || got.UnknownProperties != 1 || len(events) != 0 {
 		t.Fatal(got, events)
 	}
 	s.Status.PropertyTotal = 1

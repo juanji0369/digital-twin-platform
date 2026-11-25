@@ -56,6 +56,9 @@ func (g *Gateway) indexConfig(version uint64, config model.Configuration) {
 			}
 		}
 	}
+	g.summary.Devices = uint32(len(config.Devices))
+	g.summary.Connections = uint32(len(g.channels))
+	g.summary.Properties = uint32(len(g.configPoints))
 }
 
 func (g *Gateway) SetConfig(version uint64, config model.Configuration) {
@@ -92,7 +95,17 @@ func (g *Gateway) Connection(session, state string) {
 func (g *Gateway) Status() Summary {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.summary
+	return g.statusSummary()
+}
+
+// 当前配置还没有快照确认时，两个计数分别按总数展示。明细仍保留用于下次比较。
+func (g *Gateway) statusSummary() Summary {
+	s := g.summary
+	if !g.track.matched {
+		s.UnknownConnections, s.BadConnections = int(s.Connections), int(s.Connections)
+		s.UnknownProperties, s.BadProperties = s.Properties, s.Properties
+	}
+	return s
 }
 func storageStatus(code string) string {
 	switch code {

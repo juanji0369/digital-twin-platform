@@ -240,7 +240,7 @@ type gatewayStateTracking struct {
 
 func (g *Gateway) publishSummary() {
 	if !g.removed {
-		g.events.Summaries.Publish(SummaryRow{g.id, g.name, g.summary})
+		g.events.Summaries.Publish(SummaryRow{g.id, g.name, g.statusSummary()})
 	}
 }
 func (g *Gateway) trackSnapshot(s model.Snapshot, delta *StateDelta) {
