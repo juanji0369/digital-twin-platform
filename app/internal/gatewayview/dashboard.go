@@ -175,7 +175,13 @@ func sampleProcessor(scale float64) func(model.Sample) liveSample {
 			if math.IsInf(value, 0) {
 				s.Code = "CONVERSION_ERROR"
 			} else {
-				s.Value = &value
+				// 只放大小数部分取整，避免很大的有限值在舍入时溢出。
+				whole, fraction := math.Modf(value)
+				rounded := whole + math.Round(fraction*100)/100
+				if rounded == 0 {
+					rounded = 0
+				} // 将负零也显示为 0。
+				s.Value = &rounded
 			}
 		}
 		return s

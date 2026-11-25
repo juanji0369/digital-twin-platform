@@ -141,6 +141,14 @@ func TestSubscriptionCapturesPublishedScale(t *testing.T) {
 	if got := sample(&value, ""); *got.Value != 6 || value != 3 {
 		t.Fatal(got)
 	}
+	for _, tc := range []struct{ raw, want float64 }{
+		{0.0625, 0.13}, {-0.0625, -0.13}, {1.4999, 3}, {-0.001, 0}, {math.MaxFloat64 / 2, math.MaxFloat64},
+	} {
+		got := sample(&tc.raw, "")
+		if got.Value == nil || *got.Value != tc.want || math.Signbit(*got.Value) != math.Signbit(tc.want) {
+			t.Fatalf("raw %g: got %+v, want %g", tc.raw, got, tc.want)
+		}
+	}
 	maxValue := math.MaxFloat64
 	if got := sample(&maxValue, ""); got.Code != "CONVERSION_ERROR" || got.Value != nil {
 		t.Fatal(got)
