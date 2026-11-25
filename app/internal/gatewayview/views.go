@@ -98,12 +98,12 @@ func (g *Gateway) Status() Summary {
 	return g.statusSummary()
 }
 
-// 当前配置还没有快照确认时，两个计数分别按总数展示。明细仍保留用于下次比较。
+// 当前配置未经快照确认时，摘要将所有连接和功能计为未知。明细保留用于下次比较。
 func (g *Gateway) statusSummary() Summary {
 	s := g.summary
 	if !g.track.matched {
-		s.UnknownConnections, s.BadConnections = int(s.Connections), int(s.Connections)
-		s.UnknownProperties, s.BadProperties = s.Properties, s.Properties
+		s.UnknownConnections, s.BadConnections = int(s.Connections), 0
+		s.UnknownProperties, s.BadProperties = s.Properties, 0
 	}
 	return s
 }
