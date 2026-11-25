@@ -9,10 +9,10 @@ import (
 )
 
 type config struct {
-	id, token, platform, caCert, statusAddr, configDir, businessPath, logDir string
-	concurrency, historyQueue, statusQueue, stateQueue, latest               uint64
-	historyDays, stateDays, historyLimit, stateLimit                         uint64
-	timeout, retry, keepalive, shutdown, debounce, archiveEvery, archiveAge  time.Duration
+	id, token, platform, caCert, statusAddr, tcpAddr, configDir, businessPath, logDir string
+	concurrency, historyQueue, statusQueue, stateQueue, latest                        uint64
+	historyDays, stateDays, historyLimit, stateLimit                                  uint64
+	timeout, retry, keepalive, shutdown, debounce, archiveEvery, archiveAge           time.Duration
 }
 
 func readSettings() (config, error) {
@@ -21,6 +21,7 @@ func readSettings() (config, error) {
 		token:        os.Getenv("GATEWAY_TOKEN"),
 		platform:     os.Getenv("APP_GRPC_ADDR"),
 		caCert:       os.Getenv("APP_CA_CERT"),
+		tcpAddr:      settings.Env("GATEWAY_TCP_ADDR", ":9101"),
 		statusAddr:   settings.Env("GATEWAY_STATUS_ADDR", "127.0.0.1:9080"),
 		configDir:    settings.Env("GATEWAY_CONFIG_DIR", "./data/gateway/config"),
 		businessPath: settings.Env("BUSINESS_DATA_PATH", "./data/gateway/business"),

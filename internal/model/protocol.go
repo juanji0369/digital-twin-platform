@@ -3,7 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
-	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -26,9 +26,25 @@ type ConnectionOptions struct {
 	Endpoint, SecurityMode, SecurityPolicy                string
 	Auth                                                  struct{ Type, Username, Password, Certificate, Key string }
 	Certificate, Key                                      string
-	ListenHost, DeviceIP                                  string
-	ListenPort                                            uint16
+	DeviceIP                                              string
+	DevicePort                                            *uint16
 	Framing                                               Framing
+}
+
+// TCPDeviceAddress 将配置和远端地址转换为相同的路由键。端口 0 仅用于匹配任意来源端口。
+func (o ConnectionOptions) TCPDeviceAddress() (netip.AddrPort, error) {
+	ip, err := netip.ParseAddr(o.DeviceIP)
+	if err != nil || ip.Zone() != "" {
+		return netip.AddrPort{}, fmt.Errorf("设备 IP 非法：%q", o.DeviceIP)
+	}
+	var port uint16
+	if o.DevicePort != nil {
+		port = *o.DevicePort
+		if port == 0 {
+			return netip.AddrPort{}, fmt.Errorf("设备端口须在 1 至 65535 之间")
+		}
+	}
+	return netip.AddrPortFrom(ip.Unmap(), port), nil
 }
 
 type PointOptions struct {
@@ -85,11 +101,14 @@ func ValidateCommunication(c Communication) (ConnectionOptions, error) {
 	switch c.Protocol {
 	case "TCP":
 		f := o.Framing
-		if net.ParseIP(o.ListenHost) == nil || o.ListenPort == 0 || net.ParseIP(o.DeviceIP) == nil || f.MaxFrameLength == 0 ||
+		if _, err := o.TCPDeviceAddress(); err != nil {
+			return o, err
+		}
+		if f.MaxFrameLength == 0 ||
 			(f.Mode != "delimiter" && f.Mode != "fixedLength") ||
 			(f.Mode == "delimiter" && f.Delimiter == "") ||
 			(f.Mode == "fixedLength" && (f.FrameLength == 0 || f.FrameLength > f.MaxFrameLength)) {
-			return o, fmt.Errorf("TCP 监听、设备 IP 或分帧参数非法")
+			return o, fmt.Errorf("TCP 分帧参数非法")
 		}
 	case "MODBUS_TCP":
 		if o.Host == "" || o.Port == 0 || o.Timeout == 0 {

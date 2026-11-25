@@ -12,8 +12,8 @@ import (
 )
 
 func newGateway(ctx context.Context, c config, tasks *scheduler.Scheduler) *runtime.Gateway {
-	// 让 TCP 设备共用监听器管理，按监听地址复用套接字。
-	tcp := drivers.NewTCP()
+	// 同一网关的 TCP 设备共用部署时指定的监听地址。
+	tcp := drivers.NewTCP(c.tcpAddr)
 	// 运行时按配置中的协议名查表创建驱动。实时上报和两类历史记录各有自己的容量。
 	return runtime.New(ctx, runtime.Options{
 		ID:                    c.id,

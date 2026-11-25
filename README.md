@@ -91,7 +91,7 @@ CGO_ENABLED=1 APP_GRPC_ADDR=127.0.0.1:9443 APP_CA_CERT="$PWD/data/tls/ca/ca.pem"
   go run ./gateway/cmd/gateway
 ```
 
-`read` 等待输入网关 Token，输入后按回车。多个 Gateway 实例需要使用独立的本地数据目录和本机状态端口。
+`read` 等待输入网关 Token，输入后按回车。多个 Gateway 实例需要使用独立的本地数据目录、本机状态端口和 TCP 设备监听端口。
 
 在管理端删除网关会清除该网关在 App 中的配置和接入凭据。重新登记相同 ID 后，使用新 Token 和空的 `GATEWAY_CONFIG_DIR` 启动 Gateway，使其从版本 0 拉取配置。 [网关本地存储](docs/gateway-database.md#配置文件)
 
@@ -102,6 +102,7 @@ CGO_ENABLED=1 APP_GRPC_ADDR=127.0.0.1:9443 APP_CA_CERT="$PWD/data/tls/ca/ca.pem"
 | `GATEWAY_CONFIG_DIR` | `./data/gateway/config` |
 | `BUSINESS_DATA_PATH` | `./data/gateway/business` |
 | `GATEWAY_STATUS_ADDR` | `127.0.0.1:9080` |
+| `GATEWAY_TCP_ADDR`（设备接入地址） | `:9101` |
 
 在管理端配置设备、通信参数和采集项，保存并发布。Gateway 连接后获取配置并采集。访问 <https://127.0.0.1:8443/dashboard> 查看网关状态和汇总。在「配置曲线」中选择要订阅的功能，保存后查看实时读数曲线。
 

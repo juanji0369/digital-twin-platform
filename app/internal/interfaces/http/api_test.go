@@ -264,7 +264,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	}
 	readDraft("GET", "", 0, false)
 	request("POST", config+"/publish", "", operator, 409, nil)
-	draft := `{"name":"一号机组","gatewayId":"g1","reportInterval":500,"devices":[{"id":"d1","gatewayId":"g1","communication":[{"id":"c1","protocol":"TCP","config":{"listenHost":"127.0.0.1","deviceIp":"127.0.0.1","listenPort":9101,"framing":{"mode":"fixedLength","frameLength":4,"maxFrameLength":5}},"properties":[{"id":"p1","config":{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}}]}]}]}`
+	draft := `{"name":"一号机组","gatewayId":"g1","reportInterval":500,"devices":[{"id":"d1","gatewayId":"g1","communication":[{"id":"c1","protocol":"TCP","config":{"deviceIp":"127.0.0.1","framing":{"mode":"fixedLength","frameLength":4,"maxFrameLength":5}},"properties":[{"id":"p1","config":{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}}]}]}]}`
 	readDraft("PUT", draft, 0, true)
 	request("POST", config+"/publish", "", operator, 200, nil)
 	readDraft("GET", "", 1, false)

@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
-	"strconv"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -14,61 +15,64 @@ import (
 )
 
 type TCP struct {
-	mu        sync.Mutex
-	listeners map[string]*tcpListener
+	mu       sync.Mutex
+	address  string
+	listener net.Listener
+	devices  map[netip.AddrPort]*tcpDevice
 }
 
-func NewTCP() *TCP { return &TCP{listeners: map[string]*tcpListener{}} }
-
-type tcpListener struct {
-	net.Listener
-	routes map[string]*tcpDevice
+func NewTCP(address string) *TCP {
+	return &TCP{address: address, devices: make(map[netip.AddrPort]*tcpDevice)}
 }
 
 type tcpDevice struct {
 	pointSet
-	ctx         context.Context
-	options     model.ConnectionOptions
-	cb          Callbacks
-	mgr         *TCP
-	listener    *tcpListener
-	address, ip string
-	conn        net.Conn
-	wg          sync.WaitGroup
+	ctx     context.Context
+	options model.ConnectionOptions
+	cb      Callbacks
+	mgr     *TCP
+	peer    netip.AddrPort
+	conn    net.Conn
+	wg      sync.WaitGroup
 }
 
 func (t *TCP) Open(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver, error) {
-	address := net.JoinHostPort(o.ListenHost, strconv.Itoa(int(o.ListenPort)))
-	ip := net.ParseIP(o.DeviceIP).String()
+	peer, err := o.TCPDeviceAddress()
+	if err != nil {
+		return nil, err
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	entry := t.listeners[address]
-	// 同一监听地址只开一个套接字，各设备通过来源 IP 分流。
-	if entry == nil {
-		listener, err := net.Listen("tcp", address)
+	if _, exists := t.devices[peer]; exists {
+		return nil, fmt.Errorf("TCP 设备来源地址重复：%s", peer)
+	}
+	if t.listener == nil {
+		t.listener, err = net.Listen("tcp", t.address)
 		if err != nil {
 			return nil, err
 		}
-		entry = &tcpListener{listener, map[string]*tcpDevice{}}
-		t.listeners[address] = entry
-		go t.accept(entry)
+		go t.accept(t.listener)
 	}
-	d := &tcpDevice{ctx: ctx, options: o, cb: cb, mgr: t, listener: entry, address: address, ip: ip}
-	entry.routes[ip] = d
+	d := &tcpDevice{ctx: ctx, options: o, cb: cb, mgr: t, peer: peer}
+	t.devices[peer] = d
 	return d, nil
 }
 
-func (t *TCP) accept(entry *tcpListener) {
+func (t *TCP) accept(listener net.Listener) {
 	for {
-		conn, err := entry.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}
-		// 按对端 IP 找到配置中登记的设备，且只接纳仍有效的设备连接。
-		address := conn.RemoteAddr().(*net.TCPAddr).IP.String()
+		// 同 IP 的设备先按来源端口精确匹配，剩余连接交给省略端口的设备。
+		peer := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
+		ip := peer.Addr().WithZone("").Unmap()
 		t.mu.Lock()
-		d := entry.routes[address]
-		if d == nil || d.ctx.Err() != nil {
+		d := t.devices[netip.AddrPortFrom(ip, peer.Port())]
+		if d == nil {
+			d = t.devices[netip.AddrPortFrom(ip, 0)]
+		}
+		if listener != t.listener || d == nil || d.ctx.Err() != nil {
 			_ = conn.Close()
 			t.mu.Unlock()
 			continue
@@ -97,11 +101,11 @@ func (d *tcpDevice) Poll(context.Context, Point) (float64, string) { return 0, "
 func (d *tcpDevice) Close() {
 	t := d.mgr
 	t.mu.Lock()
-	delete(d.listener.routes, d.ip)
+	delete(t.devices, d.peer)
 	// 最后一个设备注销时才结束共享监听。
-	if len(d.listener.routes) == 0 {
-		delete(t.listeners, d.address)
-		_ = d.listener.Close()
+	if len(t.devices) == 0 {
+		_ = t.listener.Close()
+		t.listener = nil
 	}
 	if d.conn != nil {
 		_ = d.conn.Close()

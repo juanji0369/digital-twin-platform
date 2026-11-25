@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -135,8 +136,11 @@ func endpointID(c model.Communication) string {
 			return fmt.Sprintf("MODBUS_TCP:%s:%d", o.Host, o.Port)
 		}
 	case "TCP":
-		if o.ListenHost != "" && o.ListenPort != 0 {
-			return fmt.Sprintf("TCP:%s:%d", o.ListenHost, o.ListenPort)
+		if o.DeviceIP != "" {
+			if o.DevicePort == nil {
+				return "TCP:" + o.DeviceIP
+			}
+			return "TCP:" + net.JoinHostPort(o.DeviceIP, strconv.Itoa(int(*o.DevicePort)))
 		}
 	case "MQTT":
 		if o.Broker != "" && o.ClientID != "" {
@@ -151,7 +155,7 @@ func endpointID(c model.Communication) string {
 }
 
 func Validate(c model.Configuration) error {
-	tcp := map[string]bool{}
+	tcp := map[netip.AddrPort]bool{}
 	mqttClients := make(map[string]string)
 	for _, d := range c.Devices {
 		if len(d.Communication) == 0 {
@@ -167,12 +171,12 @@ func Validate(c model.Configuration) error {
 			if err != nil {
 				return fmt.Errorf("通信配置 %q：%w", comm.ID, err)
 			}
-			// 按驱动实际的路由方式检查冲突。TCP 以监听端点和来源 IP 区分，MQTT 以规范化后的 Broker 端点区分。
+			// 按驱动实际的路由方式检查冲突。TCP 以来源 IP 和可选端口区分，MQTT 以规范化后的 Broker 端点区分。
 			switch comm.Protocol {
 			case "TCP":
-				key := net.JoinHostPort(net.ParseIP(o.ListenHost).String(), strconv.Itoa(int(o.ListenPort))) + "/" + net.ParseIP(o.DeviceIP).String()
+				key, _ := o.TCPDeviceAddress()
 				if tcp[key] {
-					return fmt.Errorf("TCP 监听地址与设备 IP 重复")
+					return fmt.Errorf("TCP 设备 IP 和端口重复")
 				}
 				tcp[key] = true
 			case "MQTT":

@@ -22,14 +22,18 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	defer repo.Close()
 	queries := application.NewQueries(repo)
 	makeComm := func(id string, port uint16, point string) model.Communication {
-		raw, _ := json.Marshal(map[string]any{"listenHost": "127.0.0.1", "deviceIp": "127.0.0.1", "listenPort": port,
-			"framing": map[string]any{"mode": "fixedLength", "frameLength": 4, "maxFrameLength": 5}})
+		config := map[string]any{"deviceIp": "127.0.0.1",
+			"framing": map[string]any{"mode": "fixedLength", "frameLength": 4, "maxFrameLength": 5}}
+		if port != 0 {
+			config["devicePort"] = port
+		}
+		raw, _ := json.Marshal(config)
 		return model.Communication{ID: id, Protocol: "TCP", Config: raw, Properties: []model.Property{
 			{ID: point, Config: json.RawMessage(`{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}`)},
 		}}
 	}
 	template := model.Configuration{Name: "主网关", GatewayID: "g", ReportInterval: 1000, Devices: []model.Device{
-		{ID: "d", GatewayID: "g", Communication: []model.Communication{makeComm("a", 9101, "point"), makeComm("b", 9102, "same")}},
+		{ID: "d", GatewayID: "g", Communication: []model.Communication{makeComm("a", 0, "point"), makeComm("b", 9102, "same")}},
 		{ID: "ignored", GatewayID: "g", Communication: []model.Communication{makeComm("c", 9103, "q")}},
 	}}
 	if _, err = repo.SaveDraft(ctx, "g", template); err != nil {
@@ -46,6 +50,14 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	gateway, err := wire.ApplyConfig(model.Configuration{GatewayID: "g"}, 0, configResponse(full))
 	if err != nil || len(gateway.Devices) != 2 {
 		t.Fatalf("initial full configuration %+v: %v", gateway, err)
+	}
+
+	// 同网关允许同一 IP 配置默认设备和固定来源端口，完整下发保留两种标识。
+	channelsAtV1 := domain.IndexConfiguration(gateway).Communications
+	for _, id := range []string{"TCP:127.0.0.1", "TCP:127.0.0.1:9102"} {
+		if _, exists := channelsAtV1[id]; !exists {
+			t.Fatalf("完整配置缺少通信标识 %q", id)
+		}
 	}
 
 	// 仅修改显示字段，版本与采集对象均保持。
