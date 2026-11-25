@@ -17,9 +17,8 @@ export const TrendChart = memo(function TrendChart({
   variant = 'history',
 }: {
   samples: readonly Sample[]
-  variant?: 'history' | 'live' | 'sparkline'
+  variant?: 'history' | 'live'
 }) {
-  const compact = variant === 'sparkline'
   const live = variant === 'live'
   const definition = useMemo(() => {
     // 采集失败形成断点，数值 0 正常参与绘图。
@@ -44,19 +43,17 @@ export const TrendChart = memo(function TrendChart({
       scales: {
         x: {
           scale: scaleLinear,
-          axis: compact
-            ? false
-            : { ticks: { format: (value: number) => timeLabel.format(value) } },
+          axis: { ticks: { format: (value: number) => timeLabel.format(value) } },
         },
         y: {
           scale: scaleLinear,
-          axis: compact ? false : {},
-          grid: !compact,
+          axis: {},
+          grid: true,
           nice: true,
         },
       },
     })
-  }, [samples, compact, variant])
+  }, [samples, variant])
   if (!samples.some((sample) => sample.value !== undefined)) {
     return (
       <p className="text-(--muted) p-3 text-xs">
@@ -69,7 +66,7 @@ export const TrendChart = memo(function TrendChart({
   return (
     <Chart
       definition={definition}
-      height={compact ? 86 : live ? 190 : 240}
+      height={live ? 190 : 240}
       ariaLabel={variant === 'history' ? '历史趋势' : '实时趋势'}
     />
   )

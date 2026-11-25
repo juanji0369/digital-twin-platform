@@ -45,35 +45,6 @@ export interface Sample {
   value?: number
   transformType?: 'float64'
 }
-export interface Latest extends Sample {
-  reportedAt: number
-}
-export interface State {
-  status: string
-  timestamp: number
-}
-export interface Issue extends State {
-  deviceId: string
-  communicationId: string
-}
-export interface Runtime {
-  timestamp: number
-  version: number
-  status: {
-    deviceTotal: number
-    connectionTotal: number
-    propertyTotal: number
-    connectionIssues: Issue[]
-    storage: { configDatabase: State; collectionDatabase: State }
-  }
-}
-export interface Status {
-  gatewayId: string
-  connection: 'unknown' | 'online' | 'offline'
-  version: number
-  runtime: Runtime | null
-  deviceTotal: number
-}
 export type HistoryRecord = Sample
 
 export interface StatusRecord {
@@ -84,7 +55,7 @@ export interface StatusRecord {
     deviceTotal: number
     connectionTotal: number
     propertyTotal: number
-    connectionIssues: Omit<Issue, 'timestamp'>[]
+    connectionIssues: { deviceId: string; communicationId: string; status: string }[]
     storage: Record<string, string>
   }
 }
@@ -108,13 +79,6 @@ export interface Page<T> {
 
 export interface Session {
   username: string
-}
-
-export interface GatewayInfo {
-  gatewayId: string
-  instanceId: string
-  name: string
-  status: Status
 }
 
 export type GatewaySummary = {
