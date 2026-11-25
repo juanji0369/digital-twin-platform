@@ -66,7 +66,7 @@ func (s *Service) OpenStream(ctx context.Context, id, token string, method Metho
 	s.streams[key] = st
 	// 大屏的在线状态由状态流决定，其他业务流可独立重连。
 	if method == Status {
-		st.View.Connection(st.ID, "online")
+		s.Events.Sessions.Publish(gatewayview.SessionChange{Gateway: st.View, Session: st.ID, State: "online"})
 	}
 	return st, nil
 }
@@ -80,7 +80,7 @@ func (s *Service) CloseStream(st *Stream) {
 	}
 	delete(s.streams, st.key)
 	if st.key.method == Status {
-		st.View.Connection(st.ID, "offline")
+		s.Events.Sessions.Publish(gatewayview.SessionChange{Gateway: st.View, Session: st.ID, State: "offline"})
 	}
 }
 func (s *Service) Proxy(ctx context.Context, id string, method Method, body any, consume func(any) (bool, error)) (err error) {

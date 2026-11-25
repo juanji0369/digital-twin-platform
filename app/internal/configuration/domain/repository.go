@@ -28,7 +28,7 @@ type Repository interface {
 	Register(context.Context, Registration) (View, error)
 	UpdateRegistration(context.Context, string, string, *[sha256.Size]byte) error
 	DeleteRegistration(context.Context, string) error
-	Current(context.Context, string) (View, Index, error)
+	Current(context.Context, string) (View, ConfigurationIndex, error)
 	Draft(context.Context, string) (View, bool, error)
 	SaveDraft(context.Context, string, model.Configuration) (View, error)
 	DiscardDraft(context.Context, string) (View, bool, error)

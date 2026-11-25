@@ -43,7 +43,9 @@ type Browser struct {
 	subs  map[[3]string]func(model.Sample) liveSample
 }
 type Hub struct {
-	mu      sync.Mutex
+	queueMu sync.Mutex
+	pending []func()
+	running bool
 	scales  map[string]map[model.Key]float64
 	rows    map[string]SummaryRow
 	clients map[*Browser]bool
@@ -52,9 +54,11 @@ type Hub struct {
 func NewHub() *Hub {
 	return &Hub{scales: make(map[string]map[model.Key]float64), rows: map[string]SummaryRow{}, clients: map[*Browser]bool{}}
 }
-func (h *Hub) List(keyword string) []SummaryRow {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *Hub) List(keyword string) (items []SummaryRow) {
+	h.runInOrder(func() { items = h.list(keyword) })
+	return
+}
+func (h *Hub) list(keyword string) []SummaryRow {
 	items := []SummaryRow{}
 	keyword = strings.ToLower(keyword)
 	for _, r := range h.rows {
@@ -69,10 +73,12 @@ func (h *Hub) List(keyword string) []SummaryRow {
 func snapshotMessage(r SummaryRow) Message {
 	return Message{"snapshot", r.ID, map[string]any{"name": r.Name, "status": r.Status}}
 }
-func (h *Hub) Connect() *Browser {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	// 在锁内先排入所有网关的当前摘要，再加入广播列表，使后续变化排在初始快照之后。
+func (h *Hub) Connect() (b *Browser) {
+	h.runInOrder(func() { b = h.connect() })
+	return
+}
+func (h *Hub) connect() *Browser {
+	// 先排入所有网关的当前摘要，再加入广播列表，使后续变化排在初始快照之后。
 	b := &Browser{Queue: make(chan Message, len(h.rows)+128)}
 	for _, r := range h.rows {
 		b.Queue <- snapshotMessage(r)
@@ -80,10 +86,12 @@ func (h *Hub) Connect() *Browser {
 	h.clients[b] = true
 	return b
 }
-func (h *Hub) Disconnect(b *Browser) { h.mu.Lock(); defer h.mu.Unlock(); delete(h.clients, b) }
-func (h *Hub) Subscribe(b *Browser, groups []SubscriptionGroup) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *Hub) Disconnect(b *Browser) { h.runInOrder(func() { delete(h.clients, b) }) }
+func (h *Hub) Subscribe(b *Browser, groups []SubscriptionGroup) (ok bool) {
+	h.runInOrder(func() { ok = h.subscribe(b, groups) })
+	return
+}
+func (h *Hub) subscribe(b *Browser, groups []SubscriptionGroup) bool {
 	subs := map[[3]string]func(model.Sample) liveSample{}
 	for _, g := range groups {
 		if g.Gateway == "" || len(g.Devices) == 0 {
@@ -119,8 +127,6 @@ func (h *Hub) send(b *Browser, m Message) {
 	}
 }
 func (h *Hub) change(r SummaryRow) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	// 只广播实际变化。第一次出现的网关先发登记事件，再发初始摘要。
 	old, ok := h.rows[r.ID]
 	if ok && old == r {
@@ -138,8 +144,6 @@ func (h *Hub) change(r SummaryRow) {
 	}
 }
 func (h *Hub) remove(id string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	// 删除网关时同时清理各浏览器对该网关的订阅，防止同 ID 重新登记后沿用旧订阅。
 	delete(h.rows, id)
 	delete(h.scales, id)
@@ -189,14 +193,10 @@ func sampleProcessor(scale float64) func(model.Sample) liveSample {
 }
 
 func (h *Hub) setScales(id string, scales map[model.Key]float64) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.scales[id] = scales
 }
 
 func (h *Hub) samples(id string, at uint64, items []model.Sample) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	// 每个浏览器只收到它订阅的功能。仍沿用网关原批次时间，便于大屏对齐曲线。
 	for b := range h.clients {
 		var selected []liveSample
@@ -216,12 +216,12 @@ type functionState struct {
 	state   string
 	at      uint64
 }
-type connectionIndex struct {
+type connectionProblems struct {
 	unknown map[connectionKey]struct{}
 	issues  map[connectionKey]string
 }
 
-func (index connectionIndex) state(ch connectionKey) string {
+func (index connectionProblems) state(ch connectionKey) string {
 	if _, ok := index.unknown[ch]; ok {
 		return "unknown"
 	}
@@ -231,26 +231,17 @@ func (index connectionIndex) state(ch connectionKey) string {
 	return "ok"
 }
 
-type tracking struct {
+type gatewayStateTracking struct {
 	matched     bool
 	points      map[model.Key]functionState
-	connections connectionIndex
+	connections connectionProblems
 	recovered   map[connectionKey]uint64
 }
 
-func (g *Gateway) AttachDashboard(name string, h *Hub) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.name = name
-	g.hub = h
-	h.setScales(g.id, g.displayScales)
-	g.publishSummary()
-}
 func (g *Gateway) publishSummary() {
-	if g.hub == nil || g.removed {
-		return
+	if !g.removed {
+		g.events.Summaries.Publish(SummaryRow{g.id, g.name, g.summary})
 	}
-	g.hub.change(SummaryRow{g.id, g.name, g.summary})
 }
 func (g *Gateway) trackSnapshot(s model.Snapshot, delta *StateDelta) {
 	t := &g.track
@@ -289,7 +280,7 @@ func (g *Gateway) trackSnapshot(s model.Snapshot, delta *StateDelta) {
 	}
 
 	// 问题列表是完整快照。仍在配置中的连接若未列出，本次状态为正常。
-	next := connectionIndex{unknown: make(map[connectionKey]struct{}), issues: make(map[connectionKey]string)}
+	next := connectionProblems{unknown: make(map[connectionKey]struct{}), issues: make(map[connectionKey]string)}
 	for _, issue := range s.Status.ConnectionIssues {
 		ch := connectionKey{issue.DeviceID, issue.CommunicationID}
 		state := issue.Status

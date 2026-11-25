@@ -1,7 +1,6 @@
 package gatewayview
 
 import (
-	"context"
 	"sync"
 
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
@@ -10,26 +9,25 @@ import (
 type connectionKey struct{ device, channel string }
 
 type Gateway struct {
-	mu                            sync.Mutex
-	id, instanceID, name, session string
-	onDelta                       func(StateDelta)
-	version, snapshotAt           uint64
-	removed                       bool
-	hub                           *Hub
-	summary                       Summary
-	track                         tracking
-	channels                      map[connectionKey]struct{}
-	displayScales                 map[model.Key]float64
-	configPoints                  map[model.Key]connectionKey
+	mu                  sync.Mutex
+	id, name, session   string
+	events              *GatewayEvents
+	version, snapshotAt uint64
+	removed             bool
+	summary             Summary
+	track               gatewayStateTracking
+	channels            map[connectionKey]struct{}
+	displayScales       map[model.Key]float64
+	configPoints        map[model.Key]connectionKey
 }
 
-func New(id string, version uint64, config model.Configuration, onDelta func(StateDelta)) *Gateway {
-	g := &Gateway{id: id, onDelta: onDelta, instanceID: model.ID(), summary: Summary{Connection: "unknown", Config: "unknown", Collection: "unknown", Log: "unknown"}}
+func New(id string, version uint64, config model.Configuration, events *GatewayEvents) *Gateway {
+	g := &Gateway{id: id, events: events, summary: Summary{Connection: "unknown", Config: "unknown", Collection: "unknown", Log: "unknown"}}
 	g.indexConfig(version, config)
+	g.events.Scales.Publish(PublishedScales{g.id, g.displayScales})
+	g.publishSummary()
 	return g
 }
-
-func (g *Gateway) InstanceID() string { return g.instanceID }
 
 func (g *Gateway) Remove() {
 	g.mu.Lock()
@@ -37,9 +35,7 @@ func (g *Gateway) Remove() {
 	// 让持有旧视图的采集流忽略后续上报，再通知大屏移除该网关。
 	g.removed = true
 	g.session = ""
-	if g.hub != nil {
-		g.hub.remove(g.id)
-	}
+	g.events.Removed.Publish(g.id)
 }
 
 func (g *Gateway) indexConfig(version uint64, config model.Configuration) {
@@ -70,9 +66,7 @@ func (g *Gateway) SetConfig(version uint64, config model.Configuration) {
 		g.track.matched = false
 	}
 	g.indexConfig(version, config)
-	if g.hub != nil {
-		g.hub.setScales(g.id, g.displayScales)
-	}
+	g.events.Scales.Publish(PublishedScales{g.id, g.displayScales})
 	g.publishSummary()
 }
 func (g *Gateway) Connection(session, state string) {
@@ -150,16 +144,9 @@ func (g *Gateway) applyRuntime(session string, s model.Snapshot) {
 	g.publishSummary()
 }
 
-func (g *Gateway) ReportBatch(ctx context.Context, version, at uint64, items []model.Sample) {
+func (g *Gateway) applySamples(version, at uint64, items []model.Sample) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if ctx.Err() != nil || g.removed {
-		return
-	}
-	if g.hub != nil {
-		// 先按订阅推送曲线数据。下面更新摘要计数时，还需要核对采样所属的配置版本。
-		g.hub.samples(g.id, at, items)
-	}
 	t := &g.track
 	if !t.matched || version != g.version {
 		return

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
@@ -28,9 +29,11 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 	config := model.Configuration{Devices: []model.Device{{
 		ID: "d", Communication: []model.Communication{{ID: "c"}},
 	}}}
-	gateway := New("g", 1, config, nil)
+	bus := &GatewayEvents{}
+	bus.TrackState()
+	gateway := New("g", 1, config, bus)
 	log := &reportLog{failure: errors.New("storage failure")}
-	receiver := NewReceiver(log)
+	receiver := NewReceiver(bus, log)
 	gateway.Connection("current", "online")
 
 	ok := model.State{Status: "OK", Timestamp: 1}
@@ -73,13 +76,13 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	config := func(device, channel string) model.Configuration {
 		return model.Configuration{Devices: []model.Device{{ID: device, Communication: []model.Communication{{ID: channel, Properties: []model.Property{{ID: "p"}}}}}}}
 	}
-	g := New("g", 1, config("d", "c"), nil)
+	g := New("g", 1, config("d", "c"), &GatewayEvents{})
 	g.Connection("s", "online")
 	storage := model.State{Status: "OK"}
 	snap := model.Snapshot{Timestamp: 10, Version: 1, Status: model.Runtime{DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1, Storage: model.Storage{Config: storage, Collection: storage, Log: storage}}}
 	g.applyRuntime("s", snap)
 	sample := model.Sample{DeviceID: "d", PropertyID: "p", Code: "TIMEOUT"}
-	batch := func(v, at uint64) { g.ReportBatch(t.Context(), v, at, []model.Sample{sample}) }
+	batch := func(v, at uint64) { g.applySamples(v, at, []model.Sample{sample}) }
 	check := func(unknown, bad uint32) {
 		t.Helper()
 		s := g.Status()
@@ -161,7 +164,9 @@ func TestSubscriptionCapturesPublishedScale(t *testing.T) {
 func TestStateDeltaAcrossReports(t *testing.T) {
 	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{{ID: "c", Properties: []model.Property{{ID: "p"}}}}}}}
 	var events []StateDelta
-	g := New("g", 1, cfg, func(d StateDelta) { events = append(events, d) })
+	bus := &GatewayEvents{}
+	bus.Changes.Subscribe(func(d StateDelta) { events = append(events, d) })
+	g := New("g", 1, cfg, bus)
 	take := func() StateDelta {
 		t.Helper()
 		if len(events) != 1 || events[0].GatewayID != "g" {
@@ -182,7 +187,7 @@ func TestStateDeltaAcrossReports(t *testing.T) {
 		t.Fatal(d)
 	}
 	batch := func(v, at uint64, code string) {
-		g.ReportBatch(t.Context(), v, at, []model.Sample{{DeviceID: "d", PropertyID: "p", Code: code}})
+		g.applySamples(v, at, []model.Sample{{DeviceID: "d", PropertyID: "p", Code: code}})
 	}
 	batch(1, 11, "TIMEOUT")
 	if d := take(); len(d.Issues) != 1 || d.Issues[0] != (StateChange{"property", "d", "p", "unknown", "TIMEOUT", 11}) {
@@ -257,4 +262,58 @@ func TestStateDeltaAcrossReports(t *testing.T) {
 	if d := take(); len(d.Issues) != 1 || d.Issues[0].After != "offline" {
 		t.Fatal(d)
 	}
+}
+
+func TestSlowDashboardDoesNotBlockStatus(t *testing.T) {
+	events := &GatewayEvents{}
+	events.TrackState()
+	hub := NewHub()
+	hub.SubscribeEvents(events)
+	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{{ID: "c", Properties: []model.Property{{ID: "p"}}}}}}}
+	g := New("g", 1, cfg, events)
+	g.Connection("s", "online")
+	g.applyRuntime("s", model.Snapshot{Version: 1, Timestamp: 1, Status: model.Runtime{ConnectionTotal: 1, PropertyTotal: 1}})
+	browser := hub.Connect()
+	var groups []SubscriptionGroup
+	if err := json.Unmarshal([]byte(`[{"gatewayId":"g","devices":[{"deviceId":"d","properties":["p"]}]}]`), &groups); err != nil {
+		t.Fatal(err)
+	}
+	if !hub.Subscribe(browser, groups) {
+		t.Fatal("订阅失败")
+	}
+	<-browser.Queue
+	release := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	hub.enqueue(func() { <-release })
+	published := make(chan struct{})
+	go func() {
+		events.Samples.Publish(SampleBatch{Gateway: g, Version: 1, Timestamp: 2, Samples: []model.Sample{{DeviceID: "d", PropertyID: "p", Code: "TIMEOUT"}}})
+		close(published)
+	}()
+	select {
+	case <-published:
+	case <-time.After(time.Second):
+		t.Fatal("浏览器分发阻塞了状态处理")
+	}
+	if s := g.Status(); s.BadProperties != 1 {
+		t.Fatal(s)
+	}
+	close(release)
+	for _, want := range []string{"snapshot", "samplesReported"} {
+		select {
+		case msg := <-browser.Queue:
+			if msg.Type != want {
+				t.Fatalf("推送 %s, 期望 %s", msg.Type, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("缺少推送 %s", want)
+		}
+	}
+
 }

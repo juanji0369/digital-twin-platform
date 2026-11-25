@@ -17,6 +17,7 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/accounts"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/audit"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	conf "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/exceptions"
@@ -96,10 +97,10 @@ func Run(ctx context.Context) error {
 	auditing := audit.New(events)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
-	receiver := gatewayview.NewReceiver(auditing)
 	logger := exceptions.NewLogger()
 	defer logger.Close()
 	sessions := connectivity.New(timeout, auditing.PublishDevice, logger.Publish)
+	receiver := gatewayview.NewReceiver(&sessions.Events, auditing)
 	// 重建每个已登记网关的凭据摘要和大屏视图，使 App 重启后也能列出尚未重连的网关。
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)
@@ -108,7 +109,9 @@ func Run(ctx context.Context) error {
 		}
 		sessions.Register(item.ID, v, item.Digest)
 	}
-	config := application.New(repo, sessions, auditing.Publish)
+	configEvents := &domain.ConfigurationEvents{}
+	sessions.SubscribeConfiguration(configEvents)
+	config := application.New(repo, configEvents, auditing.Publish)
 	defer config.Close()
 	mux := http.NewServeMux()
 	httpapi.New(config, sessions, auditing, users).Register(mux)

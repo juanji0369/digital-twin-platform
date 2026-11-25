@@ -46,7 +46,7 @@ func TestHistoryResponseWhileStatusAuditIsPending(t *testing.T) {
 	sessions := connectivity.New(time.Second, nil, nil)
 	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("test-token")))
 	view := sessions.View("g")
-	rpc := New(sessions, nil, gatewayview.NewReceiver(audit))
+	rpc := New(sessions, nil, gatewayview.NewReceiver(&sessions.Events, audit))
 	listener := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	pb.RegisterGatewayServiceServer(server, rpc)

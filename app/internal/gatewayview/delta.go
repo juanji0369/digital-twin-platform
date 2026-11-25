@@ -31,8 +31,8 @@ func (d *StateDelta) add(object, device, id, before, after string, at uint64) {
 }
 
 func (g *Gateway) publishDelta(d StateDelta) {
-	if g.onDelta != nil && len(d.Normal)+len(d.Unknown)+len(d.Issues) > 0 {
+	if len(d.Normal)+len(d.Unknown)+len(d.Issues) > 0 {
 		d.GatewayID = g.id
-		g.onDelta(d)
+		g.events.Changes.Publish(d)
 	}
 }

@@ -149,25 +149,20 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	auditing := audit.New(events)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
-	receiver := gatewayview.NewReceiver(auditing)
 	sessions := connectivity.New(time.Second, auditing.PublishDevice, nil)
+	receiver := gatewayview.NewReceiver(&sessions.Events, auditing)
 	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver)
-	configService := application.New(repo, sessions, auditing.Publish)
+	configEvents := &domain.ConfigurationEvents{}
+	sessions.SubscribeConfiguration(configEvents)
+	configService := application.New(repo, configEvents, auditing.Publish)
 	defer configService.Close()
 	mux := http.NewServeMux()
 	New(configService, sessions, auditing, testAccounts(t)).Register(mux)
-	request := func(method, path, body string, cookie *http.Cookie, want int, data any, headers ...http.Header) *httptest.ResponseRecorder {
+	request := func(method, path, body string, cookie *http.Cookie, want int, data any) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://example/api"+path, strings.NewReader(body))
 		if cookie != nil {
 			r.AddCookie(cookie)
-		}
-		for _, values := range headers {
-			for key, list := range values {
-				for _, value := range list {
-					r.Header.Add(key, value)
-				}
-			}
 		}
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
@@ -258,7 +253,6 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	if list.Page != 3 || list.Total != 2 || len(list.Data) != 0 {
 		t.Fatalf("past last page: %+v", list)
 	}
-	oldInstance := sessions.InstanceID("g1")
 	config := "/gateway/g1/config"
 	readDraft := func(method, body string, version float64, hasDraft bool) {
 		t.Helper()
@@ -353,12 +347,9 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		t.Fatalf("deletion must close the active stream: %v", err)
 	}
 	request("POST", "/gateways", `{"gatewayId":"g1","name":"重新登记"}`, operator, 200, nil)
-	stale := http.Header{gatewayInstanceHeader: {oldInstance}}
-	request("POST", "/gateways/g1/token", "", operator, 409, nil, stale)
-	request("DELETE", "/gateways/g1", "", operator, 409, nil, stale)
 	request("GET", "/gateways?pageSize=10", "", operator, 200, &list)
-	if len(list.Data) != 2 || list.Data[0].Name != "重新登记" || sessions.InstanceID("g1") == oldInstance {
-		t.Fatalf("stale operations affected the replacement gateway: %+v", list)
+	if len(list.Data) != 2 || list.Data[0].Name != "重新登记" {
+		t.Fatalf("unexpected re-registered gateway: %+v", list)
 	}
 	if _, err := connect(reissued["token"]).Recv(); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("deleted token must be rejected after registration: %v", err)

@@ -205,7 +205,7 @@ func result(w http.ResponseWriter, data any, err error) {
 		respond(w, 200, data)
 	case errors.Is(err, domain.ErrInvalid), errors.Is(err, domain.ErrInvalidGateway):
 		respond(w, 400, err.Error())
-	case errors.Is(err, domain.ErrNoDraft), errors.Is(err, domain.ErrGatewayExists), errors.Is(err, application.ErrGatewayReplaced):
+	case errors.Is(err, domain.ErrNoDraft), errors.Is(err, domain.ErrGatewayExists):
 		respond(w, 409, err.Error())
 	case errors.Is(err, connectivity.ErrGatewayOffline):
 		respond(w, 503, "网关离线或暂不可用")

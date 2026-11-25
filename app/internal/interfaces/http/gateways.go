@@ -7,8 +7,6 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 )
 
-const gatewayInstanceHeader = "X-Gateway-Instance"
-
 func (a *API) gateways(w http.ResponseWriter, r *http.Request, _ *session) {
 	page, size, err := pagination(r)
 	if err != nil {
@@ -38,12 +36,11 @@ func (a *API) createGateway(w http.ResponseWriter, r *http.Request, s *session) 
 
 func (a *API) rotateGateway(w http.ResponseWriter, r *http.Request, s *session) {
 	id := r.PathValue("gatewayId")
-	// 把前端看到的网关实例标识一并交给配置服务，避免刷新前操作已重新登记的同 ID 网关。
-	token, err := a.config.RotateGateway(r.Context(), id, r.Header.Get(gatewayInstanceHeader))
+	token, err := a.config.RotateGateway(r.Context(), id)
 	result(w, map[string]string{"gatewayId": id, "token": token}, err)
 }
 
 func (a *API) deleteGateway(w http.ResponseWriter, r *http.Request, s *session) {
-	err := a.config.DeleteGateway(r.Context(), r.PathValue("gatewayId"), r.Header.Get(gatewayInstanceHeader))
+	err := a.config.DeleteGateway(r.Context(), r.PathValue("gatewayId"))
 	result(w, struct{}{}, err)
 }

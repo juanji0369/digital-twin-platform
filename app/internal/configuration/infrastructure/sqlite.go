@@ -121,19 +121,19 @@ func migrateDisplayScale(tx *sql.Tx) error {
 
 func (r *Repository) Close() error { return r.db.Close() }
 
-func (r *Repository) Current(ctx context.Context, id string) (domain.View, domain.Index, error) {
+func (r *Repository) Current(ctx context.Context, id string) (domain.View, domain.ConfigurationIndex, error) {
 	// 在一个只读事务内组装发布配置和版本索引，避免多次查询跨到两次不同的发布。
 	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return domain.View{}, domain.Index{}, err
+		return domain.View{}, domain.ConfigurationIndex{}, err
 	}
 	defer tx.Rollback()
 	return current(ctx, tx, id)
 }
 
-func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.Index, error) {
+func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.ConfigurationIndex, error) {
 	view := domain.View{Config: model.Configuration{GatewayID: id, Devices: []model.Device{}}}
-	index := domain.NewIndex()
+	index := domain.NewConfigurationIndex()
 	if err := tx.QueryRowContext(ctx, "SELECT version,report_interval,COALESCE(name,id) FROM gateways WHERE id=?", id).
 		Scan(&view.Version, &view.Config.ReportInterval, &view.Config.Name); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -244,7 +244,7 @@ func (r *Repository) SaveDraft(ctx context.Context, id string, c model.Configura
 		}
 		return view, err
 	}
-	if err = ownership(ctx, tx, id, domain.IndexOf(view.Config)); err != nil {
+	if err = ownership(ctx, tx, id, domain.IndexConfiguration(view.Config)); err != nil {
 		return view, err
 	}
 	raw, err := json.Marshal(view.Config)
@@ -284,7 +284,7 @@ func (r *Repository) DiscardDraft(ctx context.Context, id string) (domain.View, 
 	return view, count > 0, tx.Commit()
 }
 
-func ownership(ctx context.Context, tx *sql.Tx, id string, index domain.Index) error {
+func ownership(ctx context.Context, tx *sql.Tx, id string, index domain.ConfigurationIndex) error {
 	// 检查候选配置是否引用了已归属其他网关的设备，或同网关中已归属其他设备的通信配置。
 	for device := range index.Devices {
 		if err := checkOwner(ctx, tx, id, "SELECT gateway_id FROM devices WHERE id=?", device); err != nil {
@@ -355,7 +355,7 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 	}
 	published := old
 	if change.Changed {
-		if err = ownership(ctx, tx, id, change.Index); err != nil {
+		if err = ownership(ctx, tx, id, change.Objects); err != nil {
 			return old, false, false, err
 		}
 		if err = writeChange(ctx, tx, id, c.ReportInterval, old, previous, change); err != nil {
@@ -381,8 +381,8 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 	return published, change.Changed, published.Version != old.Version, nil
 }
 
-func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, old domain.View, previous domain.Index, change domain.Change) error {
-	next := change.Index
+func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, old domain.View, previous domain.ConfigurationIndex, change domain.Change) error {
+	next := change.Objects
 	exec := func(query string, args ...any) error { _, err := tx.ExecContext(ctx, query, args...); return err }
 	// 先插入新归属、再迁移功能，最后删除旧归属，保证复合外键始终成立。
 	for id, d := range next.Devices {

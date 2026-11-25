@@ -17,7 +17,7 @@ type DeviceDelta struct {
 	Communication []model.Communication
 }
 
-func PublishedDelta(base uint64, view View, index Index) Delta {
+func PublishedDelta(base uint64, view View, index ConfigurationIndex) Delta {
 	out := Delta{BaseVersion: base, Version: view.Version, ReportInterval: view.Config.ReportInterval}
 	// 版本为 0 或高于平台版本时，网关无法用本地配置拼出增量，按全量配置下发。
 	full := base == 0 || base > view.Version

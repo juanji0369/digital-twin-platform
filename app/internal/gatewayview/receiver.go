@@ -16,11 +16,16 @@ type ReportAudit interface {
 }
 
 type Receiver struct {
-	audit ReportAudit
+	events *GatewayEvents
 }
 
-func NewReceiver(audit ReportAudit) *Receiver {
-	return &Receiver{audit: audit}
+func NewReceiver(events *GatewayEvents, audit ReportAudit) *Receiver {
+	events.Snapshots.Subscribe(func(r SnapshotReport) {
+		if err := audit.Snapshot(r.Context, r.Gateway.id, r.Snapshot); err != nil {
+			slog.Error("状态事件写入失败", "gateway", r.Gateway.id, "error", err)
+		}
+	})
+	return &Receiver{events}
 }
 
 func (r *Receiver) Snapshot(ctx context.Context, gateway *Gateway, session string, snapshot model.Snapshot) error {
@@ -29,9 +34,6 @@ func (r *Receiver) Snapshot(ctx context.Context, gateway *Gateway, session strin
 		return ErrInvalidSnapshot
 	}
 	// 实时视图会过滤过期快照。审计仍接收每份合法上报，重复记录由事件库识别。
-	gateway.applyRuntime(session, canonical)
-	if err := r.audit.Snapshot(ctx, gateway.id, canonical); err != nil {
-		slog.Error("状态事件写入失败", "gateway", gateway.id, "error", err)
-	}
+	r.events.Snapshots.Publish(SnapshotReport{ctx, gateway, session, canonical})
 	return nil
 }

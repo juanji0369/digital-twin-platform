@@ -2,7 +2,7 @@ package application
 
 import (
 	"context"
-	"crypto/sha256"
+
 	"errors"
 	"fmt"
 
@@ -10,27 +10,19 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
-type Runtime interface {
-	Register(string, domain.View, [sha256.Size]byte)
-	Rotate(string, [sha256.Size]byte)
-	Remove(string)
-	InstanceID(string) string
-	ApplyConfiguration(string, domain.View, bool)
-}
-
 type RecordOperation func(kind, gateway string, details any)
 
 type Service struct {
-	repo    domain.Repository
-	runtime Runtime
-	audit   RecordOperation
-	writes  chan func()
-	stop    chan struct{}
-	done    chan struct{}
+	repo   domain.Repository
+	events *domain.ConfigurationEvents
+	audit  RecordOperation
+	writes chan func()
+	stop   chan struct{}
+	done   chan struct{}
 }
 
-func New(repo domain.Repository, runtime Runtime, audit RecordOperation) *Service {
-	s := &Service{repo: repo, runtime: runtime, audit: audit, writes: make(chan func()), stop: make(chan struct{}), done: make(chan struct{})}
+func New(repo domain.Repository, events *domain.ConfigurationEvents, audit RecordOperation) *Service {
+	s := &Service{repo: repo, events: events, audit: audit, writes: make(chan func()), stop: make(chan struct{}), done: make(chan struct{})}
 	// 一次处理一个写请求。前一次发布完成写库和内存更新后，才取出下一次操作。
 	go func() {
 		defer close(s.done)
@@ -92,7 +84,7 @@ func (s *Service) recordStorageError(id, operation string, err error) {
 	// 过滤取消、超时和预期业务错误，剩余异常才作为配置存储故障写入审计。
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, domain.ErrInvalid) || errors.Is(err, domain.ErrInvalidGateway) || errors.Is(err, domain.ErrGatewayExists) ||
-		errors.Is(err, domain.ErrGatewayNotFound) || errors.Is(err, domain.ErrNoDraft) || errors.Is(err, ErrGatewayReplaced) {
+		errors.Is(err, domain.ErrGatewayNotFound) || errors.Is(err, domain.ErrNoDraft) {
 		return
 	}
 	s.audit("runtime.storageError", id, map[string]string{"database": "configuration.sqlite", "operation": operation, "message": err.Error()})
@@ -134,7 +126,7 @@ func (s *Service) Publish(ctx context.Context, id string) (uint64, error) {
 		view, changed, newVersion, err := s.repo.Publish(ctx, id)
 		// 发布事务成功且内容有变化时，才刷新内存配置并记录发生变化的字段。
 		if err == nil && changed {
-			s.runtime.ApplyConfiguration(id, view, newVersion)
+			s.events.Published.Publish(domain.ConfigurationPublished{ID: id, View: view, VersionChanged: newVersion})
 			s.audit("config.publish", id, map[string]any{"version": view.Version, "changedPaths": view.Changes})
 		}
 		return view.Version, err

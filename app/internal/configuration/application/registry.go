@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -15,7 +14,6 @@ import (
 )
 
 var gatewayIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-var ErrGatewayReplaced = errors.New("网关已重新登记，请刷新列表后再操作")
 
 type Gateway struct {
 	ID    string
@@ -50,53 +48,32 @@ func (s *Service) CreateGateway(ctx context.Context, id, name string) (Gateway, 
 			return Gateway{}, err
 		}
 		// 登记写库成功后再建立内存视图和接入身份，并返回本次生成的明文凭据。
-		s.runtime.Register(id, view, digest)
+		s.events.Registered.Publish(domain.GatewayRegistered{ID: id, View: view, Digest: digest})
 		s.audit("gateway.create", id, map[string]string{"name": name})
 		return Gateway{ID: id, Name: name, Token: token}, nil
 	})
 }
 
-func (s *Service) checkInstance(id, expected string) error {
-	if expected == "" {
-		return nil
-	}
-	current := s.runtime.InstanceID(id)
-	if current == "" {
-		return domain.ErrGatewayNotFound
-	}
-	if current != expected {
-		return ErrGatewayReplaced
-	}
-	return nil
-}
-
-func (s *Service) RotateGateway(ctx context.Context, id, expected string) (string, error) {
+func (s *Service) RotateGateway(ctx context.Context, id string) (string, error) {
 	return submit(ctx, s, id, "RotateGateway", func() (string, error) {
 		token, digest := gatewayToken()
-		// 在串行写入任务内用页面携带的实例 ID 确认网关身份，防止旧页面轮换同 ID 新网关的凭据。
-		if err := s.checkInstance(id, expected); err != nil {
-			return "", err
-		}
 		err := s.repo.UpdateRegistration(ctx, id, "", &digest)
 		if err != nil {
 			return "", err
 		}
 		// 新凭据提交后刷新内存摘要，并关闭旧凭据已经建立的流。
-		s.runtime.Rotate(id, digest)
+		s.events.Rotated.Publish(domain.TokenRotated{ID: id, Digest: digest})
 		s.audit("gateway.rotateToken", id, struct{}{})
 		return token, nil
 	})
 }
 
-func (s *Service) DeleteGateway(ctx context.Context, id, expected string) error {
+func (s *Service) DeleteGateway(ctx context.Context, id string) error {
 	_, err := submit(ctx, s, id, "DeleteGateway", func() (struct{}, error) {
-		if err := s.checkInstance(id, expected); err != nil {
-			return struct{}{}, err
-		}
 		// 先提交数据库删除，再撤销接入资格并移除内存视图和大屏订阅。
 		err := s.repo.DeleteRegistration(ctx, id)
 		if err == nil {
-			s.runtime.Remove(id)
+			s.events.Deleted.Publish(id)
 			s.audit("gateway.delete", id, struct{}{})
 		}
 		return struct{}{}, err

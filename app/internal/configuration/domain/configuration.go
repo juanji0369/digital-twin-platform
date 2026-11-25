@@ -32,19 +32,19 @@ type PropertyEntry struct {
 	Version         uint64
 }
 
-type Index struct {
+type ConfigurationIndex struct {
 	Devices        map[string]DeviceEntry
 	Communications map[string]CommunicationEntry
 	Properties     map[model.Key]PropertyEntry
 }
 
-func NewIndex() Index {
-	return Index{map[string]DeviceEntry{}, map[string]CommunicationEntry{}, map[model.Key]PropertyEntry{}}
+func NewConfigurationIndex() ConfigurationIndex {
+	return ConfigurationIndex{map[string]DeviceEntry{}, map[string]CommunicationEntry{}, map[model.Key]PropertyEntry{}}
 }
 
-func IndexOf(c model.Configuration) Index {
+func IndexConfiguration(c model.Configuration) ConfigurationIndex {
 	// 把嵌套配置展开成按标识查找的索引。功能用设备 ID 和功能 ID 共同定位，并保留所属通信配置。
-	i := NewIndex()
+	i := NewConfigurationIndex()
 	for _, d := range c.Devices {
 		i.Devices[d.ID] = DeviceEntry{Device: d}
 		for _, comm := range d.Communication {
@@ -211,19 +211,19 @@ func mqttEndpoint(broker string) string {
 }
 
 type Change struct {
-	Index   Index
+	Objects ConfigurationIndex
 	Version uint64
 	Changed bool
 }
 
-func Compare(old View, previous Index, next model.Configuration) Change {
-	result := Change{Index: IndexOf(next), Version: old.Version}
+func Compare(old View, previous ConfigurationIndex, next model.Configuration) Change {
+	result := Change{Objects: IndexConfiguration(next), Version: old.Version}
 	candidate := old.Version + 1
 	affected := map[string]bool{}
 	collecting := old.Version == 0 || old.Config.ReportInterval != next.ReportInterval
 	changedComm := map[string]bool{}
 	// 先找出变化的通信配置，后面会据此更新其所属设备和关联功能的版本。
-	for id, c := range result.Index.Communications {
+	for id, c := range result.Objects.Communications {
 		before, ok := previous.Communications[id]
 		if !ok || !model.SameConnection(c.Config, before.Config) {
 			changedComm[id] = true
@@ -232,12 +232,12 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 		}
 	}
 	for id, c := range previous.Communications {
-		if _, ok := result.Index.Communications[id]; !ok {
+		if _, ok := result.Objects.Communications[id]; !ok {
 			affected[c.DeviceID] = true
 			collecting = true
 		}
 	}
-	for key, p := range result.Index.Properties {
+	for key, p := range result.Objects.Properties {
 		before, ok := previous.Properties[key]
 		// 先沿用功能版本。更换连接或改变采集参数时，才标记此功能和所属设备需要同步。
 		p.Version = before.Version
@@ -251,16 +251,16 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 		if fieldsChanged {
 			result.Changed = true
 		}
-		result.Index.Properties[key] = p
+		result.Objects.Properties[key] = p
 	}
 	// 删除功能也要推进所属设备版本，使增量响应能反映删除后的功能清单。
 	for key := range previous.Properties {
-		if _, ok := result.Index.Properties[key]; !ok {
+		if _, ok := result.Objects.Properties[key]; !ok {
 			affected[key.Device] = true
 			collecting = true
 		}
 	}
-	for id, d := range result.Index.Devices {
+	for id, d := range result.Objects.Devices {
 		before, ok := previous.Devices[id]
 		d.Version = before.Version
 		if !ok || affected[id] {
@@ -270,10 +270,10 @@ func Compare(old View, previous Index, next model.Configuration) Change {
 		if before.Device.Remark != d.Device.Remark {
 			result.Changed = true
 		}
-		result.Index.Devices[id] = d
+		result.Objects.Devices[id] = d
 	}
 	for id := range previous.Devices {
-		if _, ok := result.Index.Devices[id]; !ok {
+		if _, ok := result.Objects.Devices[id]; !ok {
 			collecting = true
 		}
 	}

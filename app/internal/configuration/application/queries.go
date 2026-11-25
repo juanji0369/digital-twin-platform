@@ -7,7 +7,7 @@ import (
 )
 
 type PublishedReader interface {
-	Current(context.Context, string) (domain.View, domain.Index, error)
+	Current(context.Context, string) (domain.View, domain.ConfigurationIndex, error)
 }
 
 type Queries struct {
@@ -19,7 +19,7 @@ func NewQueries(repo PublishedReader) *Queries {
 }
 
 // PublishedSnapshot 读取同一事务快照中的完整配置与对象版本，用于网关同步。
-func (q *Queries) PublishedSnapshot(ctx context.Context, id string) (domain.View, domain.Index, error) {
+func (q *Queries) PublishedSnapshot(ctx context.Context, id string) (domain.View, domain.ConfigurationIndex, error) {
 	return q.repo.Current(ctx, id)
 }
 

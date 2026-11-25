@@ -23,7 +23,7 @@ var (
 )
 
 type Service struct {
-	onDelta   func(gatewayview.StateDelta)
+	Events    gatewayview.GatewayEvents
 	publish   PublishEvent
 	Dashboard *gatewayview.Hub
 	streams   map[streamKey]*Stream
@@ -34,11 +34,24 @@ type Service struct {
 }
 
 func New(timeout time.Duration, publish PublishEvent, onDelta func(gatewayview.StateDelta)) *Service {
-	return &Service{onDelta: onDelta, publish: publish, Dashboard: gatewayview.NewHub(), streams: make(map[streamKey]*Stream),
+	service := &Service{publish: publish, Dashboard: gatewayview.NewHub(), streams: make(map[streamKey]*Stream),
 		timeout: timeout,
 		views:   make(map[string]*gatewayview.Gateway),
 		tokens:  make(map[string][sha256.Size]byte),
 	}
+	service.Events.TrackState()
+	service.Dashboard.SubscribeEvents(&service.Events)
+	if onDelta != nil {
+		service.Events.Changes.Subscribe(onDelta)
+	}
+	return service
+}
+
+func (s *Service) SubscribeConfiguration(events *domain.ConfigurationEvents) {
+	events.Registered.Subscribe(func(r domain.GatewayRegistered) { s.Register(r.ID, r.View, r.Digest) })
+	events.Rotated.Subscribe(func(r domain.TokenRotated) { s.Rotate(r.ID, r.Digest) })
+	events.Deleted.Subscribe(s.Remove)
+	events.Published.Subscribe(func(p domain.ConfigurationPublished) { s.ApplyConfiguration(p.ID, p.View, p.VersionChanged) })
 }
 
 func (s *Service) View(id string) *gatewayview.Gateway {
@@ -51,16 +64,8 @@ func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// 新登记的网关即使还没建立 gRPC 流，也要先在大屏上显示初始摘要。
-	s.views[id] = gatewayview.New(id, view.Version, view.Config, s.onDelta)
-	s.views[id].AttachDashboard(view.Config.Name, s.Dashboard)
+	s.views[id] = gatewayview.New(id, view.Version, view.Config, &s.Events)
 	s.tokens[id] = digest
-}
-
-func (s *Service) InstanceID(id string) string {
-	if view := s.View(id); view != nil {
-		return view.InstanceID()
-	}
-	return ""
 }
 
 func (s *Service) ApplyConfiguration(id string, view domain.View, newVersion bool) {
@@ -104,7 +109,7 @@ func (s *Service) disconnect(id string) {
 			st.cancel()
 			delete(s.streams, key)
 			if key.method == Status {
-				st.View.Connection(st.ID, "offline")
+				s.Events.Sessions.Publish(gatewayview.SessionChange{Gateway: st.View, Session: st.ID, State: "offline"})
 			}
 		}
 	}
@@ -164,4 +169,14 @@ func (s *Service) StatusHistory(ctx context.Context, id string, filter records.F
 		return true, nil
 	})
 	return page, err
+}
+
+// PublishSamples 与更换、关闭采集流共用登记锁。旧流不能在同 ID 网关重新登记后发布迟到批次。
+func (s *Service) PublishSamples(st *Stream, version, at uint64, samples []model.Sample) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.streams[st.key] != st || st.Context.Err() != nil {
+		return
+	}
+	s.Events.Samples.Publish(gatewayview.SampleBatch{Gateway: st.View, Version: version, Timestamp: at, Samples: samples})
 }

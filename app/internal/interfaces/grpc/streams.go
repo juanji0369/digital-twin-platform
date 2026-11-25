@@ -156,7 +156,7 @@ func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionRepor
 			}
 			if st.Context.Err() == nil {
 				s.sessions.Record("gRPC.CollectionReportReq", st.Gateway, "", map[string]any{"timestamp": r.Timestamp, "version": r.Version, "sampleCount": len(items)})
-				st.View.ReportBatch(st.Context, r.Version, r.Timestamp, items)
+				s.sessions.PublishSamples(st, r.Version, r.Timestamp, items)
 			}
 		}
 	})
