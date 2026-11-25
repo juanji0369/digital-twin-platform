@@ -128,7 +128,7 @@ export function PointEditor({
           <Input
             type="number"
             min={0}
-            max={3.4028234663852886e38}
+            max={Number.MAX_VALUE}
             step="any"
             placeholder="1"
             value={point.displayScale ?? ''}
