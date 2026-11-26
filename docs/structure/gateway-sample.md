@@ -24,16 +24,17 @@
 
 ## 采集数据上报结构
 
-网关通过 `CollectionReportReq` 上报同一配置版本的采集结果。
+网关通过 `CollectionReportReq` 按设备分组上报同一配置版本的采集结果。同一设备组可以包含不同采集时刻的结果。
 
-- `timestamp`（`integer`）。网关生成上报批次的时间，适用于批次中的所有样本。
+- `timestamp`（`integer`）。网关生成上报批次的时间。
 - `version`（`uint64`）。批次中样本使用的网关生效配置版本。
-- `samples`（非空数组）。每个设备与功能组合最多一项。
+- `devices`（非空数组）。每个设备最多一组。
   - `deviceId`（非空 `string`）。设备 ID。
-  - `propertyId`（非空 `string`）。功能 ID。
-  - `value`（`number`，条件必填）。采集正常时的有限数值。
-  - `code`（非空 `string`，条件必填）。采集异常时的错误码。
-  - `transformType`（`string`，条件必填）。`float64` 数值须显式提供，默认的 `float32` 可省略。
+  - `samples`（非空数组）。该设备在本批次中的功能样本，每个功能最多一条。
+    - `propertyId`（非空 `string`）。功能 ID。
+    - `value`（`number`，条件必填）。采集正常时的有限数值。
+    - `code`（非空 `string`，条件必填）。采集异常时的错误码。
+    - `transformType`（`string`，条件必填）。`float64` 数值须显式提供，默认的 `float32` 可省略。
 
 结果字段沿用 `Sample` 的 JSON 和 gRPC 编码规则。
 
@@ -41,16 +42,19 @@
 {
   "timestamp": 1794355200100,
   "version": 4,
-  "samples": [
+  "devices": [
     {
       "deviceId": "device_001",
-      "propertyId": "property_001",
-      "value": 23.5
-    },
-    {
-      "deviceId": "device_001",
-      "propertyId": "property_002",
-      "code": "OUT_OF_RANGE"
+      "samples": [
+        {
+          "propertyId": "property_001",
+          "value": 23.5
+        },
+        {
+          "propertyId": "property_002",
+          "code": "OUT_OF_RANGE"
+        }
+      ]
     }
   ]
 }

@@ -206,7 +206,7 @@ HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响
 
 - Cookie `admin_token`（必填）。管理员登录凭据。
 - 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
-- 请求体为 `GatewayConfiguration`。已有的设备、通信配置和功能 ID 必填。
+- 请求体为 `GatewayConfiguration`。已有的设备、通信配置、采集请求和功能 ID 必填。
 
 **响应 `200 OK`**。以下字段位于 `data`。
 
@@ -238,7 +238,7 @@ HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响
 
 #### 发布配置
 
-`POST /api/gateway/{gatewayId}/config/publish`。发布当前已保存的草稿。每台设备至少有一个通信配置，每个通信配置至少有一个功能。成功后清除该网关的草稿，此时读取草稿返回已发布配置，`hasDraft` 为 `false`。
+`POST /api/gateway/{gatewayId}/config/publish`。发布当前已保存的草稿。每台设备至少有一个通信配置，每个通信配置至少有一个功能，每条轮询请求至少有一个功能。成功后清除该网关的草稿，此时读取草稿返回已发布配置，`hasDraft` 为 `false`。
 
 **请求**
 
@@ -427,7 +427,7 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 
 #### 设置采集订阅（setSampleSubscriptions）
 
-每次发送当前连接的完整采集订阅列表。App 用新列表整体替换已有订阅，移除的网关或功能随即取消订阅，发送空数组取消全部采集订阅。App 在设置订阅时读取各订阅项的已发布展示乘数。订阅生效后，后续匹配的上报使用本次读取的乘数生成推送值。
+每次发送当前连接的完整采集订阅列表。App 用新列表整体替换已有订阅，移除的网关或功能随即取消订阅，发送空数组取消全部采集订阅。App 在设置订阅时读取各订阅项的已发布展示乘数。网关配置版本变化后，App 自动重新订阅该网关已选的功能并读取最新乘数。后续匹配的上报使用当前订阅读取的乘数生成推送值。
 
 - `data`（数组，必填）。按网关分组的完整订阅列表。
   - `gatewayId`（非空 `string`，必填）。网关 ID。
@@ -484,7 +484,7 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 
 #### 采集上报（samplesReported）
 
-`data` 包含网关上报的 `timestamp` 和 `samples`。`samples` 沿用[采集数据上报结构](structure/gateway-sample.md#采集数据上报结构)中的样本字段，只含当前连接订阅的样本，其中 `value` 为 App 应用设置订阅时读取的乘数后得到的[展示值](app.md#展示值处理)。无匹配样本时跳过推送。
+`data` 包含网关上报批次的 `timestamp` 和当前连接订阅的 `samples` 数组。每条推送样本包含所属设备的 `deviceId`、功能的 `propertyId` 和[上报结果字段](structure/gateway-sample.md#采集数据上报结构)。其中 `value` 为 App 使用当前订阅的展示乘数计算的[展示值](app.md#展示值处理)。无匹配样本时跳过推送。
 
 ```json
 {

@@ -100,28 +100,38 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 - `devices`（`DeviceConfig[]`）。全量或待更新的设备。
   - `id`（`string`）。设备 ID。
   - `gateway_id`（`string`）。所属网关 ID。
-  - `ignore`（`string[]`）。保留本地配置和原通信归属的功能 ID。
-  - `communication`（`CommunicationConfig[]`）。设备的通信配置。
+  - `ignore_communication_ids`（`string[]`）。在该设备下保留完整本地配置的通信配置 ID。
+  - `communication`（`CommunicationConfig[]`）。全量或待更新的通信配置。
     - `id`（`string`）。通信配置 ID。
     - `protocol`（`Protocol`）。`MODBUS_TCP`、`MQTT`、`OPC_UA`、`TCP`（TCP Server）或 `TCP_CLIENT`。
-    - `config_json`（`string`）。[协议参数](structure/gateway-configuration.md#协议参数)中对应的通信配置，编码为 JSON 字符串。
-    - `properties`（`PropertyConfig[]`）。该通信配置下的功能。
-      - `id`（`string`）。功能 ID。
-      - `sampling_interval`（`uint32`，按功能轮询时必填）。采样间隔。TCP Client 的采样间隔由通信 `config_json` 中关联的请求提供。
-      - `transform_type`（`TransformType`）。`FLOAT32` 或 `FLOAT64`，默认 `FLOAT32`。
-      - `store_history`（`bool`，可选）。是否保存采集历史，默认 `true`。
-      - `config_json`（`string`）。对应协议的功能配置，编码为 JSON 字符串。
+    - `config_json`（`string`）。完整的连接和会话参数，编码为 JSON 字符串。
+    - `subscriptions`（`PropertyConfig[]`）。全量或待更新的接收型采集功能，适用于 MQTT、OPC UA 订阅和 TCP Server。
+    - `ignore_subscription_ids`（`string[]`）。在该通信配置下保留完整本地配置的订阅功能 ID。
+    - `requests`（`CollectionRequestConfig[]`）。全量或待更新的轮询请求。
+      - `id`（`string`）。请求 ID，在该通信配置内唯一。
+      - `sampling_interval`（`uint32`）。轮询间隔，单位为毫秒。
+      - `config_json`（`string`）。[协议专用的请求参数](structure/gateway-configuration.md#协议参数)，编码为 JSON 字符串。OPC UA 轮询请求使用空 JSON 对象。
+      - `properties`（`PropertyConfig[]`）。该请求下的完整功能列表。
+    - `ignore_request_ids`（`string[]`）。在该通信配置下保留完整本地配置的轮询请求 ID。
+
+**`PropertyConfig`**
+
+- `id`（`string`）。功能 ID。
+- `transform_type`（`TransformType`）。`FLOAT32` 或 `FLOAT64`，默认 `FLOAT32`。
+- `store_history`（`bool`，可选）。是否保存采集历史，默认 `true`。
+- `config_json`（`string`）。对应协议的功能参数，编码为 JSON 字符串。
 
 **版本规则**
 
 - 双方版本均为 `0` 时，`devices` 和 `ignore` 均为空，`report_interval` 为 `1000`。
-- 请求版本为 `0` 且 App 已发布配置，或请求版本高于 App 当前版本时，返回全量配置，`ignore` 为空。
+- 请求版本为 `0` 且 App 已发布配置，或请求版本高于 App 当前版本时，返回全量配置，各层保留 ID 列表均为空。
 - 双方版本相同且非零时，`devices` 为空，`ignore` 包含全部设备 ID。
-- 请求版本低于 App 当前版本且非零时，返回更新的设备和未变更的设备 ID。每个更新设备只携带包含更新功能的通信组，并在该设备的 `ignore` 中列出未变更的功能 ID。
+- 请求版本低于 App 当前版本且非零时，设备和通信配置按各自的版本筛选。版本大于请求版本的对象返回完整设备字段或连接参数，其余仍存在的 ID 分别放入 `ignore` 或 `ignore_communication_ids`。
+- 对返回的通信配置，版本大于请求版本的轮询请求连同下属功能放入 `requests`，其余仍存在的请求 ID 放入 `ignore_request_ids`。版本大于请求版本的订阅功能放入 `subscriptions`，其余仍存在的订阅功能 ID 放入 `ignore_subscription_ids`。
 
-增量合并时，设备集合由 `devices` 和顶层 `ignore` 共同确定。更新设备的功能集合由各通信组下的 `properties` 与该设备的 `ignore` 共同确定。本地存在但未列入相应集合的项删除。
+增量合并时，设备集合由 `devices` 和顶层 `ignore` 共同确定。更新设备的通信配置集合由 `communication` 和 `ignore_communication_ids` 共同确定。对返回的通信配置，轮询请求集合由 `requests` 和 `ignore_request_ids` 共同确定，订阅功能集合由 `subscriptions` 和 `ignore_subscription_ids` 共同确定。返回的请求和订阅功能整体替换同 ID 的本地项，保留 ID 沿用完整本地配置。本地存在但未列入相应集合的项删除。
 
-以下响应将配置从版本 3 更新至 4。保留整个 `device_002`，保留 `device_001` 中的 `property_001` 及其原通信配置，并移除 `device_001` 中的其他功能。
+以下响应将配置从版本 3 更新至 4。保留 `device_002` 和 `device_001` 的 TCP Client 配置。Modbus TCP 更新 `read-environment` 的采样间隔，保留 `read-status`，删除其余原有请求。OPC UA 更新 `motor-alarm` 的发布间隔，保留轮询请求 `read-motor` 和订阅功能 `motor-temperature`。MQTT 更新 `mqtt-temperature` 的取值路径，保留 `mqtt-humidity`。TCP Server 更新 `tcp-server-temperature` 的解码字节序，保留 `tcp-server-humidity`。
 
 ```json
 {
@@ -134,7 +144,69 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
     {
       "id": "device_001",
       "gatewayId": "gateway_001",
-      "ignore": ["property_001"]
+      "ignoreCommunicationIds": ["TCP_CLIENT:192.168.1.102:9000"],
+      "communication": [
+        {
+          "id": "MODBUS_TCP:192.168.1.100:502",
+          "protocol": "MODBUS_TCP",
+          "configJson": "{\"host\":\"192.168.1.100\",\"port\":502,\"timeout\":2000}",
+          "requests": [
+            {
+              "id": "read-environment",
+              "samplingInterval": 500,
+              "configJson": "{\"slaveId\":1,\"functionCode\":3,\"startAddress\":10,\"quantity\":3}",
+              "properties": [
+                {
+                  "id": "property_001",
+                  "configJson": "{\"offset\":1,\"dataType\":\"float32\",\"byteOrder\":\"ABCD\",\"validRange\":{\"min\":-40,\"max\":125}}"
+                },
+                {
+                  "id": "property_002",
+                  "configJson": "{\"offset\":0,\"dataType\":\"uint16\",\"byteOrder\":\"AB\"}"
+                }
+              ]
+            }
+          ],
+          "ignoreRequestIds": ["read-status"]
+        },
+        {
+          "id": "OPC_UA:opc.tcp://192.168.1.101:4840",
+          "protocol": "OPC_UA",
+          "configJson": "{\"endpoint\":\"opc.tcp://192.168.1.101:4840\",\"timeout\":2000,\"sessionTimeout\":30000}",
+          "ignoreRequestIds": ["read-motor"],
+          "subscriptions": [
+            {
+              "id": "motor-alarm",
+              "configJson": "{\"nodeId\":\"ns=2;s=Motor.Alarm\",\"publishingInterval\":1000}"
+            }
+          ],
+          "ignoreSubscriptionIds": ["motor-temperature"]
+        },
+        {
+          "id": "MQTT:tcp://192.168.1.103:1883:gateway_001",
+          "protocol": "MQTT",
+          "configJson": "{\"broker\":\"tcp://192.168.1.103:1883\",\"clientId\":\"gateway_001\",\"timeout\":2000}",
+          "subscriptions": [
+            {
+              "id": "mqtt-temperature",
+              "configJson": "{\"topic\":\"sensor/environment\",\"qos\":1,\"payloadType\":\"json\",\"valuePath\":\"$.values.temperature\"}"
+            }
+          ],
+          "ignoreSubscriptionIds": ["mqtt-humidity"]
+        },
+        {
+          "id": "TCP:192.168.1.104",
+          "protocol": "TCP",
+          "configJson": "{\"deviceIp\":\"192.168.1.104\",\"framing\":{\"mode\":\"fixedLength\",\"frameLength\":4,\"maxFrameLength\":4}}",
+          "subscriptions": [
+            {
+              "id": "tcp-server-temperature",
+              "configJson": "{\"byteFrom\":0,\"byteTo\":2,\"dataType\":\"uint16\",\"byteOrder\":\"BA\"}"
+            }
+          ],
+          "ignoreSubscriptionIds": ["tcp-server-humidity"]
+        }
+      ]
     }
   ]
 }
@@ -144,7 +216,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 
 ### 上报采集批次
 
-`ReportSamples` 使用独立的客户端流。网关每个上报周期发送一条 `CollectionReportReq`。
+`ReportSamples` 使用独立的客户端流。上报周期到期时，网关将待上报样本按设备分组，发送一条 `CollectionReportReq`。空批次跳过。
 
 **请求 `CollectionReportReq`**。消息体见[采集数据上报结构](structure/gateway-sample.md#采集数据上报结构)。
 
