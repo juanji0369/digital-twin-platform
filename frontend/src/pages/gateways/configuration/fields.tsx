@@ -43,16 +43,22 @@ export function ProtocolFields({
                     <option key={v}>{v}</option>
                   ))}
                 </Select>
+              ) : f.kind === 'secret' ? (
+                <Input
+                  required={required}
+                  type="password"
+                  value={value}
+                  autoComplete="new-password"
+                  onChange={(e) => {
+                    const raw = e.target.value
+                    const next = raw === '' ? undefined : raw
+                    change(write(values, f.key, next))
+                  }}
+                />
               ) : (
                 <Input
                   required={required}
-                  type={
-                    f.kind === 'number'
-                      ? 'number'
-                      : f.kind === 'secret'
-                        ? 'password'
-                        : 'text'
-                  }
+                  type={f.kind === 'number' ? 'number' : 'text'}
                   step={f.kind === 'number' ? 'any' : undefined}
                   value={value}
                   onChange={(e) => {
