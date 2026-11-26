@@ -31,19 +31,31 @@ message DeviceConfig {
   string id = 1;
   string gateway_id = 2;
   repeated CommunicationConfig communication = 3;
-  repeated string ignore = 4;
+  reserved 4;
+  repeated string ignore_communication_ids = 5;
 }
 
 message CommunicationConfig {
   string id = 1;
   Protocol protocol = 2;
   string config_json = 3;
+  reserved 4;
+  repeated PropertyConfig subscriptions = 5;
+  repeated string ignore_subscription_ids = 6;
+  repeated CollectionRequestConfig requests = 7;
+  repeated string ignore_request_ids = 8;
+}
+
+message CollectionRequestConfig {
+  string id = 1;
+  uint32 sampling_interval = 2;
+  string config_json = 3;
   repeated PropertyConfig properties = 4;
 }
 
 message PropertyConfig {
   string id = 1;
-  optional uint32 sampling_interval = 2;
+  reserved 2;
   TransformType transform_type = 3;
   optional bool store_history = 4;
   string config_json = 5;
@@ -154,9 +166,10 @@ message StatusHistoryResp {
 }
 
 message ConfigVersionNotification { uint64 timestamp = 1; uint64 version = 2; }
-message CollectionReportReq { uint64 timestamp = 1; uint64 version = 2; repeated ReportSample samples = 3; }
+message CollectionReportReq { uint64 timestamp = 1; uint64 version = 2; reserved 3; repeated DeviceSamples devices = 4; }
+message DeviceSamples { string device_id = 1; repeated ReportSample samples = 2; }
 message ReportSample {
-  string device_id = 1;
+  reserved 1;
   string property_id = 2;
   oneof result {float value = 3; double value_float64 = 4; string code = 5;}
 }

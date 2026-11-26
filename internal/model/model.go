@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"iter"
 	"math"
 	"time"
 )
@@ -32,21 +33,89 @@ type Device struct {
 }
 
 type Communication struct {
-	ID         string          `json:"id"`
-	Protocol   string          `json:"protocol"`
-	Config     json.RawMessage `json:"config"`
-	Properties []Property      `json:"properties"`
+	ID            string              `json:"id"`
+	Protocol      string              `json:"protocol"`
+	Config        json.RawMessage     `json:"config"`
+	Requests      []CollectionRequest `json:"requests,omitempty"`
+	Subscriptions []Property          `json:"subscriptions,omitempty"`
+}
+
+// AllProperties 遍历设备状态、目录和展示乘数共同使用的功能集合。
+func (c Communication) AllProperties() iter.Seq[Property] {
+	return func(yield func(Property) bool) {
+		for _, r := range c.Requests {
+			for _, p := range r.Properties {
+				if !yield(p) {
+					return
+				}
+			}
+		}
+		for _, p := range c.Subscriptions {
+			if !yield(p) {
+				return
+			}
+		}
+	}
+}
+
+type CollectionRequest struct {
+	ID               string
+	SamplingInterval uint32
+	Config           json.RawMessage
+	Properties       []Property
+}
+
+// HTTP 和本地文件将协议参数放在请求顶层，数据库和 gRPC 独立保存这部分 JSON。
+func (r *CollectionRequest) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for _, field := range []struct {
+		name   string
+		target any
+	}{{"id", &r.ID}, {"samplingInterval", &r.SamplingInterval}, {"properties", &r.Properties}} {
+		if value, ok := fields[field.name]; ok {
+			if err := json.Unmarshal(value, field.target); err != nil {
+				return err
+			}
+			delete(fields, field.name)
+		}
+	}
+	var err error
+	r.Config, err = json.Marshal(fields)
+	return err
+}
+func (r CollectionRequest) MarshalJSON() ([]byte, error) {
+	fields := map[string]any{}
+	if len(r.Config) > 0 {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(r.Config, &raw); err != nil {
+			return nil, err
+		}
+		for k, v := range raw {
+			fields[k] = v
+		}
+	}
+	fields["id"] = r.ID
+	fields["samplingInterval"] = r.SamplingInterval
+	properties := r.Properties
+	if properties == nil {
+		properties = []Property{}
+	}
+	fields["properties"] = properties
+	return json.Marshal(fields)
 }
 
 type Property struct {
-	ID               string          `json:"id"`
-	Remark           string          `json:"remark,omitempty"`
-	DisplayScale     *float64        `json:"displayScale,omitempty"`
-	Unit             string          `json:"unit,omitempty"`
-	SamplingInterval *uint32         `json:"samplingInterval,omitempty"`
-	TransformType    string          `json:"transformType,omitempty"`
-	StoreHistory     *bool           `json:"storeHistory,omitempty"`
-	Config           json.RawMessage `json:"config"`
+	ID           string   `json:"id"`
+	Remark       string   `json:"remark,omitempty"`
+	DisplayScale *float64 `json:"displayScale,omitempty"`
+	Unit         string   `json:"unit,omitempty"`
+
+	TransformType string          `json:"transformType,omitempty"`
+	StoreHistory  *bool           `json:"storeHistory,omitempty"`
+	Config        json.RawMessage `json:"config"`
 }
 
 // Scale 返回展示乘数，省略字段时保留网关原值。
@@ -77,14 +146,7 @@ func SameConnection(a, b Communication) bool {
 }
 
 func SameProperty(a, b Property) bool {
-	aInterval, bInterval := uint32(0), uint32(0)
-	if a.SamplingInterval != nil {
-		aInterval = *a.SamplingInterval
-	}
-	if b.SamplingInterval != nil {
-		bInterval = *b.SamplingInterval
-	}
-	return aInterval == bInterval && (a.TransformType == "float64") == (b.TransformType == "float64") &&
+	return (a.TransformType == "float64") == (b.TransformType == "float64") &&
 		a.History() == b.History() && JSONEqual(a.Config, b.Config)
 }
 

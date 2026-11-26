@@ -18,12 +18,15 @@ type Framing struct {
 	Mode, Delimiter             string
 	FrameLength, MaxFrameLength uint32
 }
-type TCPRequest struct {
-	ID               string
-	RequestHex       string
-	Bytes            []byte `json:"-"`
-	SamplingInterval uint32
-	Framing          Framing
+type RequestOptions struct {
+	SlaveID                uint8
+	FunctionCode           uint8
+	StartAddress, Quantity uint16
+	ID                     string
+	RequestHex             string
+	Bytes                  []byte `json:"-"`
+	SamplingInterval       uint32
+	Framing                Framing
 }
 
 func (f Framing) validate() error {
@@ -48,7 +51,6 @@ type ConnectionOptions struct {
 	DeviceIP                                              string
 	DevicePort                                            *uint16
 	Framing                                               Framing
-	Requests                                              []TCPRequest
 }
 
 // TCPDeviceAddress 将配置和远端地址转换为相同的路由键。端口 0 仅用于匹配任意来源端口。
@@ -68,16 +70,15 @@ func (o ConnectionOptions) TCPDeviceAddress() (netip.AddrPort, error) {
 }
 
 type PointOptions struct {
-	SlaveID, FunctionCode                uint8
-	Address                              uint16
-	DataType, ByteOrder, Encoding        string
-	ValidRange                           *Range
-	Topic                                string
-	QOS                                  uint8
-	PayloadType, ValuePath               string
-	ByteFrom, ByteTo                     *uint32
-	NodeID, Mode, RequestID              string
-	PublishingInterval, SamplingInterval uint32
+	Offset                        uint16
+	DataType, ByteOrder, Encoding string
+	ValidRange                    *Range
+	Topic                         string
+	QOS                           uint8
+	PayloadType, ValuePath        string
+	ByteFrom, ByteTo              *uint32
+	NodeID                        string
+	PublishingInterval            uint32
 }
 
 func DecodeOptions[T any](raw json.RawMessage) (T, error) {
@@ -118,7 +119,7 @@ func ValidateCommunication(c Communication) (ConnectionOptions, error) {
 	if err != nil {
 		return o, err
 	}
-	var responseFrames map[string]Framing
+
 	switch c.Protocol {
 	case "TCP":
 		if _, err := o.TCPDeviceAddress(); err != nil {
@@ -128,26 +129,8 @@ func ValidateCommunication(c Communication) (ConnectionOptions, error) {
 			return o, err
 		}
 	case "TCP_CLIENT":
-		if strings.TrimSpace(o.Host) == "" || o.Port == 0 || o.Timeout == 0 || len(o.Requests) == 0 {
+		if strings.TrimSpace(o.Host) == "" || o.Port == 0 || o.Timeout == 0 {
 			return o, fmt.Errorf("TCP Client 需要设备地址、端口、超时和采集请求")
-		}
-		responseFrames = make(map[string]Framing, len(o.Requests))
-		for i := range o.Requests {
-			request := &o.Requests[i]
-			if _, exists := responseFrames[request.ID]; exists || strings.TrimSpace(request.ID) == "" {
-				return o, fmt.Errorf("TCP 请求 ID 缺失或重复：%q", request.ID)
-			}
-			request.Bytes, err = hex.DecodeString(request.RequestHex)
-			if err != nil || len(request.Bytes) == 0 {
-				return o, fmt.Errorf("TCP 请求 %q 的 requestHex 须为完整的十六进制字节", request.ID)
-			}
-			if request.SamplingInterval == 0 {
-				return o, fmt.Errorf("TCP 请求 %q 需要正数采样间隔", request.ID)
-			}
-			if err := request.Framing.validate(); err != nil {
-				return o, fmt.Errorf("TCP 请求 %q：%w", request.ID, err)
-			}
-			responseFrames[request.ID] = request.Framing
 		}
 	case "MODBUS_TCP":
 		if o.Host == "" || o.Port == 0 || o.Timeout == 0 {
@@ -183,48 +166,91 @@ func ValidateCommunication(c Communication) (ConnectionOptions, error) {
 	default:
 		return o, fmt.Errorf("未知协议 %q", c.Protocol)
 	}
-	if len(c.Properties) == 0 {
+	if len(c.Requests)+len(c.Subscriptions) == 0 {
 		return o, fmt.Errorf("通信配置至少需要一个功能")
 	}
-	for _, p := range c.Properties {
-		if err := validatePoint(c.Protocol, o.Framing, responseFrames, p); err != nil {
+	if len(c.Subscriptions) > 0 && (c.Protocol == "MODBUS_TCP" || c.Protocol == "TCP_CLIENT") || len(c.Requests) > 0 && (c.Protocol == "MQTT" || c.Protocol == "TCP") {
+		return o, fmt.Errorf("采集方式与协议不符")
+	}
+	for _, r := range c.Requests {
+		req, err := ParseRequest(c.Protocol, r)
+		if err != nil {
+			return o, fmt.Errorf("请求 %q：%w", r.ID, err)
+		}
+		for _, p := range r.Properties {
+			if err := validatePoint(c.Protocol, req.Framing, &req, p); err != nil {
+				return o, fmt.Errorf("请求 %q 功能 %q：%w", r.ID, p.ID, err)
+			}
+		}
+	}
+	for _, p := range c.Subscriptions {
+		if err := validatePoint(c.Protocol, o.Framing, nil, p); err != nil {
 			return o, fmt.Errorf("功能 %q：%w", p.ID, err)
 		}
 	}
 	return o, nil
 }
 
-func validatePoint(protocol string, frame Framing, responseFrames map[string]Framing, p Property) error {
+func ParseRequest(protocol string, r CollectionRequest) (RequestOptions, error) {
+	o, err := DecodeOptions[RequestOptions](r.Config)
+	if err != nil {
+		return o, err
+	}
+	o.ID = r.ID
+	o.SamplingInterval = r.SamplingInterval
+	if strings.TrimSpace(r.ID) == "" || r.SamplingInterval == 0 || len(r.Properties) == 0 {
+		return o, fmt.Errorf("需要请求 ID、正数采样间隔和至少一个功能")
+	}
+	switch protocol {
+	case "MODBUS_TCP":
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(r.Config, &fields)
+		if string(fields["slaveId"]) == "" || string(fields["slaveId"]) == "null" || string(fields["startAddress"]) == "" || string(fields["startAddress"]) == "null" || o.SlaveID > 247 || o.FunctionCode < 1 || o.FunctionCode > 4 || o.Quantity == 0 || o.Quantity > 2000 || o.FunctionCode >= 3 && o.Quantity > 125 || int(o.StartAddress)+int(o.Quantity) > 65536 {
+			return o, fmt.Errorf("Modbus 请求参数或读取范围非法")
+		}
+	case "TCP_CLIENT":
+		o.Bytes, err = hex.DecodeString(o.RequestHex)
+		if err != nil || len(o.Bytes) == 0 {
+			return o, fmt.Errorf("请求内容须为完整十六进制字节")
+		}
+		err = o.Framing.validate()
+	}
+	return o, err
+}
+
+func validatePoint(protocol string, frame Framing, req *RequestOptions, p Property) error {
 	o, err := DecodeOptions[PointOptions](p.Config)
 	if err != nil {
 		return err
 	}
-	if p.TransformType != "" && p.TransformType != "float32" && p.TransformType != "float64" ||
-		p.SamplingInterval != nil && *p.SamplingInterval == 0 {
-		return fmt.Errorf("精度或采样周期非法")
+	if p.TransformType != "" && p.TransformType != "float32" && p.TransformType != "float64" {
+		return fmt.Errorf("精度非法")
 	}
 	if r := o.ValidRange; r != nil && (r.Min != nil && !Finite(*r.Min) || r.Max != nil && !Finite(*r.Max) ||
 		r.Min != nil && r.Max != nil && *r.Min > *r.Max) {
 		return fmt.Errorf("有效范围非法")
 	}
-	poll := protocol == "MODBUS_TCP" || protocol == "OPC_UA" && o.Mode == "poll"
-	if poll && p.SamplingInterval == nil {
-		return fmt.Errorf("轮询功能需要采样周期")
-	}
 	switch protocol {
 	case "MODBUS_TCP":
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(p.Config, &fields)
-		if len(fields["slaveId"]) == 0 || len(fields["address"]) == 0 || o.SlaveID > 247 ||
-			o.FunctionCode < 1 || o.FunctionCode > 4 ||
-			(o.FunctionCode <= 2 && o.DataType != "bool") ||
-			(o.FunctionCode >= 3 && (!ValidOrder(Size(o.DataType), o.ByteOrder) || int(o.Address)+Size(o.DataType)/2 > 65536)) {
-			return fmt.Errorf("Modbus 功能码、地址、类型或字节序非法")
+		width := Size(o.DataType) / 2
+		if req.FunctionCode <= 2 {
+			if o.DataType != "bool" {
+				return fmt.Errorf("位读取需要 bool 类型")
+			}
+			width = 1
+		} else if !ValidOrder(width*2, o.ByteOrder) {
+			return fmt.Errorf("Modbus 类型或字节序非法")
+		}
+		if len(fields["offset"]) == 0 || string(fields["offset"]) == "null" || int(o.Offset)+width > int(req.Quantity) {
+			return fmt.Errorf("功能取值超出请求范围或缺少偏移")
 		}
 	case "OPC_UA":
-		if o.NodeID == "" || o.Mode != "poll" && o.Mode != "subscribe" ||
-			o.Mode == "subscribe" && (o.PublishingInterval == 0 || o.SamplingInterval == 0) {
-			return fmt.Errorf("OPC UA 节点或读取方式非法")
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(p.Config, &fields)
+		if o.NodeID == "" || fields["publishingInterval"] != nil && (req != nil || o.PublishingInterval == 0) {
+			return fmt.Errorf("OPC UA 节点或发布间隔非法")
 		}
 	case "MQTT":
 		if o.Topic == "" || o.QOS > 2 {
@@ -248,13 +274,6 @@ func validatePoint(protocol string, frame Framing, responseFrames map[string]Fra
 		}
 		fallthrough
 	case "TCP", "TCP_CLIENT":
-		if protocol == "TCP_CLIENT" {
-			var exists bool
-			frame, exists = responseFrames[o.RequestID]
-			if !exists {
-				return fmt.Errorf("关联的 TCP 请求不存在：%q", o.RequestID)
-			}
-		}
 		if o.ByteFrom == nil || o.ByteTo == nil || *o.ByteFrom >= *o.ByteTo {
 			return fmt.Errorf("字段字节范围非法")
 		}
