@@ -153,9 +153,9 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	receiver := gatewayview.NewReceiver(&sessions.Events, auditing)
 	rpc := grpcapi.New(sessions, queries.GatewayDelta, receiver)
 	configEvents := &domain.ConfigurationEvents{}
-	sessions.SubscribeConfiguration(configEvents)
 	configService := application.New(repo, configEvents, auditing.Publish)
 	defer configService.Close()
+	sessions.SubscribeConfiguration(configEvents, configService.Published)
 	mux := http.NewServeMux()
 	New(configService, sessions, auditing, testAccounts(t)).Register(mux)
 	request := func(method, path, body string, cookie *http.Cookie, want int, data any) *httptest.ResponseRecorder {
@@ -211,10 +211,10 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 		"name":"二号","gatewayId":"g2","reportInterval":1000,"devices":[
 			{"id":"mqtt-a","gatewayId":"g2","communication":[{"id":"client-a","protocol":"MQTT",
 				"config":{"broker":"tcp://Broker.test:1883","clientId":"worker","timeout":1000},
-				"properties":[{"id":"p","config":{"topic":"a","payloadType":"json","valuePath":"$.value"}}]}]},
+				"subscriptions":[{"id":"p","config":{"topic":"a","payloadType":"json","valuePath":"$.value"}}]}]},
 			{"id":"mqtt-b","gatewayId":"g2","communication":[{"id":"client-b","protocol":"MQTT",
 				"config":{"broker":"mqtt://broker.test.:01883","clientId":"other-worker","timeout":1000},
-				"properties":[{"id":"p","config":{"topic":"b","payloadType":"json","valuePath":"$.value"}}]}]}
+				"subscriptions":[{"id":"p","config":{"topic":"b","payloadType":"json","valuePath":"$.value"}}]}]}
 		]}`
 	request("PUT", config2+"/draft", duplicateMQTT, operator, 200, nil)
 	rejectedMQTT := request("POST", config2+"/publish", "", operator, 400, nil)
@@ -264,7 +264,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	}
 	readDraft("GET", "", 0, false)
 	request("POST", config+"/publish", "", operator, 409, nil)
-	draft := `{"name":"一号机组","gatewayId":"g1","reportInterval":500,"devices":[{"id":"d1","gatewayId":"g1","communication":[{"id":"c1","protocol":"TCP","config":{"deviceIp":"127.0.0.1","framing":{"mode":"fixedLength","frameLength":4,"maxFrameLength":5}},"properties":[{"id":"p1","config":{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}}]}]}]}`
+	draft := `{"name":"一号机组","gatewayId":"g1","reportInterval":500,"devices":[{"id":"d1","gatewayId":"g1","communication":[{"id":"c1","protocol":"TCP","config":{"deviceIp":"127.0.0.1","framing":{"mode":"fixedLength","frameLength":4,"maxFrameLength":5}},"subscriptions":[{"id":"p1","config":{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}}]}]}]}`
 	readDraft("PUT", draft, 0, true)
 	request("POST", config+"/publish", "", operator, 200, nil)
 	readDraft("GET", "", 1, false)

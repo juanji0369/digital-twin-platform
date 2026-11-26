@@ -59,7 +59,7 @@ func diffFields(old, next map[string]any, parent string, level int, paths *[]str
 			continue
 		}
 		// 设备、通信配置和功能列表按对象 ID 对比。普通参数对象继续逐字段比较。
-		if level == 0 && k == "devices" || level == 1 && k == "communication" || level == 2 && k == "properties" {
+		if level == 0 && k == "devices" || level == 1 && k == "communication" || level == 2 && (k == "requests" || k == "subscriptions") || level == 3 && k == "properties" {
 			diffObjects(left, right, path, level+1, paths)
 			continue
 		}

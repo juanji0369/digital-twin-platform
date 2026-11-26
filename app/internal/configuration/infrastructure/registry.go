@@ -89,7 +89,6 @@ func (r *Repository) DeleteRegistration(ctx context.Context, id string) error {
 
 	// 按外键依赖顺序删除 App 配置。业务事件和 Gateway 本地数据由各自的存储保留。
 	for _, query := range []string{
-		"DELETE FROM properties WHERE device_id IN (SELECT id FROM devices WHERE gateway_id=?)",
 		"DELETE FROM communications WHERE device_id IN (SELECT id FROM devices WHERE gateway_id=?)",
 		"DELETE FROM devices WHERE gateway_id=?",
 		"DELETE FROM gateway_drafts WHERE gateway_id=?",

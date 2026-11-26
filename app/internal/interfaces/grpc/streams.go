@@ -85,10 +85,11 @@ func (s *Server) WatchConfigVersion(_ *emptypb.Empty, raw grpc.ServerStreamingSe
 	}()
 	return serveStream(st, func() error {
 		for {
-			select {
-			case <-st.Context.Done():
-				return st.Context.Err()
-			case v := <-st.Notifications:
+			versions, err := st.NextVersions()
+			if err != nil {
+				return err
+			}
+			for _, v := range versions {
 				// 推送发布版本号。网关收到后另行调用 GetConfigDelta 拉取配置。
 				s.sessions.Record("gRPC.ConfigVersionNotification", st.Gateway, "", map[string]any{"version": v})
 				if err := raw.Send(&pb.ConfigVersionNotification{Timestamp: model.Now(), Version: v}); err != nil {
@@ -135,20 +136,28 @@ func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionRepor
 				return err
 			}
 			// 把采集成功值和错误码转成同一内部数据结构，保留原批次时间和数值精度。
-			items := make([]model.Sample, 0, len(r.Samples))
-			for _, p := range r.Samples {
-				item := model.Sample{DeviceID: p.GetDeviceId(), PropertyID: p.GetPropertyId(), Timestamp: r.Timestamp}
-				switch v := p.GetResult().(type) {
-				case *pb.ReportSample_Code:
-					item.Code = v.Code
-				case *pb.ReportSample_Value:
-					n := float64(v.Value)
-					item.Value = &n
-				case *pb.ReportSample_ValueFloat64:
-					item.TransformType = "float64"
-					item.Value = &v.ValueFloat64
+			var items []model.Sample
+			seen := map[string]bool{}
+			for _, group := range r.Devices {
+				id := group.GetDeviceId()
+				if id == "" || seen[id] || len(group.GetSamples()) == 0 {
+					return status.Error(codes.InvalidArgument, "设备采集组非法")
 				}
-				items = append(items, item)
+				seen[id] = true
+				for _, p := range group.Samples {
+					item := model.Sample{DeviceID: id, PropertyID: p.GetPropertyId(), Timestamp: r.Timestamp}
+					switch v := p.GetResult().(type) {
+					case *pb.ReportSample_Code:
+						item.Code = v.Code
+					case *pb.ReportSample_Value:
+						n := float64(v.Value)
+						item.Value = &n
+					case *pb.ReportSample_ValueFloat64:
+						item.TransformType = "float64"
+						item.Value = &v.ValueFloat64
+					}
+					items = append(items, item)
+				}
 			}
 			// 整批校验通过才记录上报并推送给大屏，避免同一批只有部分功能被展示。
 			if !domain.ValidBatch(st.Gateway, r.Timestamp, items) {

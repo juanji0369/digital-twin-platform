@@ -126,7 +126,11 @@ func (s *Service) Publish(ctx context.Context, id string) (uint64, error) {
 		view, changed, newVersion, err := s.repo.Publish(ctx, id)
 		// 发布事务成功且内容有变化时，才刷新内存配置并记录发生变化的字段。
 		if err == nil && changed {
-			s.events.Published.Publish(domain.ConfigurationPublished{ID: id, View: view, VersionChanged: newVersion})
+			if newVersion {
+				s.events.Published.Publish(domain.GatewayConfigPublished{GatewayID: id, Version: view.Version})
+			} else {
+				s.events.DisplayChanged.Publish(view)
+			}
 			s.audit("config.publish", id, map[string]any{"version": view.Version, "changedPaths": view.Changes})
 		}
 		return view.Version, err

@@ -74,7 +74,7 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 
 func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	config := func(device, channel string) model.Configuration {
-		return model.Configuration{Devices: []model.Device{{ID: device, Communication: []model.Communication{{ID: channel, Properties: []model.Property{{ID: "p"}}}}}}}
+		return model.Configuration{Devices: []model.Device{{ID: device, Communication: []model.Communication{{ID: channel, Subscriptions: []model.Property{{ID: "p"}}}}}}}
 	}
 	g := New("g", 1, config("d", "c"), &GatewayEvents{})
 	if got := g.Status(); got.Connections != 1 || got.BadConnections != 0 || got.UnknownConnections != 1 || got.Properties != 1 || got.BadProperties != 0 || got.UnknownProperties != 1 {
@@ -143,7 +143,8 @@ func TestSubscriptionCapturesPublishedScale(t *testing.T) {
 	if got := sample(&value, ""); *got.Value != 3 {
 		t.Fatal(got)
 	}
-	subscribe()
+	hub.RefreshSubscriptions("g")
+	hub.runInOrder(func() {})
 	if got := sample(&value, ""); *got.Value != 6 || value != 3 {
 		t.Fatal(got)
 	}
@@ -165,7 +166,7 @@ func TestSubscriptionCapturesPublishedScale(t *testing.T) {
 }
 
 func TestStateDeltaAcrossReports(t *testing.T) {
-	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{{ID: "c", Properties: []model.Property{{ID: "p"}}}}}}}
+	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{{ID: "c", Subscriptions: []model.Property{{ID: "p"}}}}}}}
 	var events []StateDelta
 	bus := &GatewayEvents{}
 	bus.Changes.Subscribe(func(d StateDelta) { events = append(events, d) })
@@ -272,7 +273,7 @@ func TestSlowDashboardDoesNotBlockStatus(t *testing.T) {
 	events.TrackState()
 	hub := NewHub()
 	hub.SubscribeEvents(events)
-	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{{ID: "c", Properties: []model.Property{{ID: "p"}}}}}}}
+	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{{ID: "c", Subscriptions: []model.Property{{ID: "p"}}}}}}}
 	g := New("g", 1, cfg, events)
 	g.Connection("s", "online")
 	g.applyRuntime("s", model.Snapshot{Version: 1, Timestamp: 1, Status: model.Runtime{ConnectionTotal: 1, PropertyTotal: 1}})

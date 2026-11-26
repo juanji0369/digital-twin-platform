@@ -30,60 +30,7 @@ func Open(path string, gateways []string) (*Repository, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	// 在同一事务内识别旧表并暂移旧数据，新表支持按网关区分通信配置 ID。
-	var legacy bool
-	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('communications') WHERE name='id') AND NOT EXISTS(SELECT 1 FROM pragma_table_info('communications') WHERE name='gateway_id')`).Scan(&legacy)
-	if err == nil && legacy {
-		_, err = tx.Exec(`ALTER TABLE properties RENAME TO legacy_properties; ALTER TABLE communications RENAME TO legacy_communications; DROP INDEX IF EXISTS properties_version; DROP INDEX IF EXISTS properties_communication;`)
-	}
-	if err == nil {
-		_, err = tx.Exec(`
-CREATE TABLE IF NOT EXISTS gateways (
- id TEXT PRIMARY KEY NOT NULL, name TEXT, token_digest BLOB, version INTEGER NOT NULL DEFAULT 0 CHECK(version >= 0),
- report_interval INTEGER NOT NULL DEFAULT 1000 CHECK(report_interval > 0));
-
-CREATE TABLE IF NOT EXISTS gateway_drafts (
- gateway_id TEXT PRIMARY KEY NOT NULL REFERENCES gateways(id), config TEXT NOT NULL CHECK(json_valid(config)));
-CREATE TABLE IF NOT EXISTS devices (
- id TEXT PRIMARY KEY NOT NULL, gateway_id TEXT NOT NULL REFERENCES gateways(id),
- version INTEGER NOT NULL CHECK(version >= 0), remark TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS devices_version ON devices(gateway_id,version);
-CREATE UNIQUE INDEX IF NOT EXISTS devices_gateway_id ON devices(gateway_id,id);
-CREATE TABLE IF NOT EXISTS communications (
- gateway_id TEXT NOT NULL, id TEXT NOT NULL, device_id TEXT NOT NULL,
- protocol TEXT NOT NULL, config TEXT NOT NULL CHECK(json_valid(config)), UNIQUE(device_id,id), PRIMARY KEY(gateway_id,id), FOREIGN KEY(gateway_id,device_id) REFERENCES devices(gateway_id,id));
-CREATE TABLE IF NOT EXISTS properties (
- device_id TEXT NOT NULL, id TEXT NOT NULL, communication_id TEXT NOT NULL,
- version INTEGER NOT NULL CHECK(version >= 0), remark TEXT NOT NULL, unit TEXT NOT NULL,
- sampling_interval INTEGER CHECK(sampling_interval > 0), transform_type TEXT NOT NULL CHECK(transform_type IN ('float32','float64')),
- store_history INTEGER NOT NULL DEFAULT 1 CHECK(store_history IN (0,1)), config TEXT NOT NULL CHECK(json_valid(config)),
- PRIMARY KEY(device_id,id), FOREIGN KEY(device_id,communication_id) REFERENCES communications(device_id,id));
-CREATE INDEX IF NOT EXISTS properties_version ON properties(device_id,version);
-CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,communication_id);`)
-	}
-	// 先恢复通信配置，再恢复引用它们的功能，最后删除旧表。
-	if err == nil && legacy {
-		_, err = tx.Exec(`INSERT INTO communications SELECT d.gateway_id,c.id,c.device_id,c.protocol,c.config FROM legacy_communications c JOIN devices d ON c.device_id=d.id; INSERT INTO properties SELECT * FROM legacy_properties; DROP TABLE legacy_properties; DROP TABLE legacy_communications;`)
-	}
-	if err == nil {
-		// 旧库可能把名称和凭据保存在独立登记表里，升级时将它们并入网关表。
-		var upgrade bool
-		err = tx.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('gateways') WHERE name='token_digest')").Scan(&upgrade)
-		if err == nil && upgrade {
-			_, err = tx.Exec(`ALTER TABLE gateways ADD COLUMN name TEXT; ALTER TABLE gateways ADD COLUMN token_digest BLOB`)
-			if err == nil {
-				var registry bool
-				err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='gateway_registry')").Scan(&registry)
-				if err == nil && registry {
-					_, err = tx.Exec(`UPDATE gateways SET (name,token_digest)=(SELECT name,token_digest FROM gateway_registry WHERE gateway_id=gateways.id);
-					DROP TABLE gateway_registry;`)
-				}
-			}
-		}
-	}
-	if err == nil {
-		err = migrateDisplayScale(tx)
-	}
+	_, err = tx.Exec(configurationSchema)
 	for _, id := range gateways {
 		if err != nil {
 			break
@@ -99,24 +46,6 @@ CREATE INDEX IF NOT EXISTS properties_communication ON properties(device_id,comm
 		return nil, err
 	}
 	return &Repository{db: db}, nil
-}
-
-func migrateDisplayScale(tx *sql.Tx) error {
-	const addColumn = "ALTER TABLE properties ADD COLUMN display_scale REAL NOT NULL DEFAULT 1 CHECK(display_scale BETWEEN 0 AND 1.7976931348623157e308)"
-	var hasScale, oldLimit bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('properties') WHERE name='display_scale'),
-		instr(sql,'3.4028234663852886e38') > 0 FROM sqlite_schema WHERE name='properties' AND type='table'`).Scan(&hasScale, &oldLimit)
-	if err != nil {
-		return err
-	}
-	switch {
-	case !hasScale:
-		_, err = tx.Exec(addColumn)
-	case oldLimit:
-		// SQLite 无法直接替换列约束。事务内复制已有乘数，保留原先实际保存的值。
-		_, err = tx.Exec("ALTER TABLE properties RENAME COLUMN display_scale TO old_scale; " + addColumn + "; UPDATE properties SET display_scale=old_scale; ALTER TABLE properties DROP COLUMN old_scale")
-	}
-	return err
 }
 
 func (r *Repository) Close() error { return r.db.Close() }
@@ -161,47 +90,75 @@ func current(ctx context.Context, tx *sql.Tx, id string) (domain.View, domain.Co
 	if err = drows.Err(); err != nil {
 		return view, objectsByID, err
 	}
-	crows, err := tx.QueryContext(ctx, "SELECT c.id,c.device_id,c.protocol,c.config FROM communications c JOIN devices d ON d.id=c.device_id WHERE d.gateway_id=? ORDER BY c.id", id)
+	crows, err := tx.QueryContext(ctx, "SELECT c.id,c.device_id,c.protocol,c.config,c.version FROM communications c JOIN devices d ON d.id=c.device_id WHERE d.gateway_id=? ORDER BY c.id", id)
 	if err != nil {
 		return view, objectsByID, err
 	}
 	defer crows.Close()
 	comms := map[string]int{}
 	for crows.Next() {
-		c := model.Communication{Properties: []model.Property{}}
+		var c model.Communication
+		var version uint64
 		var device, raw string
-		if err = crows.Scan(&c.ID, &device, &c.Protocol, &raw); err != nil {
+		if err = crows.Scan(&c.ID, &device, &c.Protocol, &raw, &version); err != nil {
 			return view, objectsByID, err
 		}
 		c.Config = json.RawMessage(raw)
 		d := &view.Config.Devices[devices[device]]
 		comms[c.ID] = len(d.Communication)
 		d.Communication = append(d.Communication, c)
-		objectsByID.Communications[c.ID] = domain.CommunicationEntry{Config: c, DeviceID: device}
+		objectsByID.Communications[c.ID] = domain.CommunicationEntry{Config: c, DeviceID: device, Version: version}
 	}
 	if err = crows.Err(); err != nil {
 		return view, objectsByID, err
 	}
-	prows, err := tx.QueryContext(ctx, `SELECT p.device_id,p.id,p.communication_id,p.version,p.remark,p.unit,p.display_scale,p.sampling_interval,
- p.transform_type,p.store_history,p.config FROM properties p JOIN devices d ON d.id=p.device_id WHERE d.gateway_id=? ORDER BY p.id`, id)
+	requestRows, err := tx.QueryContext(ctx, `SELECT r.device_id,r.communication_id,r.id,r.version,r.sampling_interval,r.config FROM collection_requests r JOIN devices d ON r.device_id=d.id WHERE d.gateway_id=? ORDER BY r.id`, id)
+	if err != nil {
+		return view, objectsByID, err
+	}
+	defer requestRows.Close()
+	requests := map[domain.RequestKey]int{}
+	for requestRows.Next() {
+		var device, comm, raw string
+		var v uint64
+		var r model.CollectionRequest
+		if err = requestRows.Scan(&device, &comm, &r.ID, &v, &r.SamplingInterval, &raw); err != nil {
+			return view, objectsByID, err
+		}
+		r.Config = json.RawMessage(raw)
+		c := &view.Config.Devices[devices[device]].Communication[comms[comm]]
+		key := domain.RequestKey{CommunicationID: comm, RequestID: r.ID}
+		requests[key] = len(c.Requests)
+		c.Requests = append(c.Requests, r)
+		objectsByID.Requests[key] = domain.RequestEntry{Request: r, Version: v}
+	}
+	if err = requestRows.Err(); err != nil {
+		return view, objectsByID, err
+	}
+	prows, err := tx.QueryContext(ctx, `SELECT p.* FROM (
+ SELECT device_id,id,communication_id,request_id,0 AS version,remark,unit,display_scale,transform_type,store_history,config FROM request_properties
+ UNION ALL SELECT device_id,id,communication_id,'',version,remark,unit,display_scale,transform_type,store_history,config FROM collection_subscriptions
+ ) p JOIN devices d ON p.device_id=d.id WHERE d.gateway_id=? ORDER BY p.id`, id)
 	if err != nil {
 		return view, objectsByID, err
 	}
 	defer prows.Close()
-	// 按设备和通信配置把功能挂回树中，同时保存它的版本，供增量同步使用。
 	for prows.Next() {
 		var p model.Property
-		var device, comm, raw string
-		var version uint64
-		var store bool
-		if err = prows.Scan(&device, &p.ID, &comm, &version, &p.Remark, &p.Unit, &p.DisplayScale, &p.SamplingInterval, &p.TransformType, &store, &raw); err != nil {
+		var device, comm, request, raw string
+		var v uint64
+		if err = prows.Scan(&device, &p.ID, &comm, &request, &v, &p.Remark, &p.Unit, &p.DisplayScale, &p.TransformType, &p.StoreHistory, &raw); err != nil {
 			return view, objectsByID, err
 		}
 		p.Config = json.RawMessage(raw)
-		p.StoreHistory = &store
 		c := &view.Config.Devices[devices[device]].Communication[comms[comm]]
-		c.Properties = append(c.Properties, p)
-		objectsByID.Properties[model.Key{Device: device, Property: p.ID}] = domain.PropertyEntry{Property: p, CommunicationID: comm, Version: version}
+		if request == "" {
+			c.Subscriptions = append(c.Subscriptions, p)
+		} else {
+			r := &c.Requests[requests[domain.RequestKey{CommunicationID: comm, RequestID: request}]]
+			r.Properties = append(r.Properties, p)
+		}
+		objectsByID.Properties[model.Key{Device: device, Property: p.ID}] = domain.PropertyEntry{Property: p, CommunicationID: comm, RequestID: request, Version: v}
 	}
 	return view, objectsByID, prows.Err()
 }
@@ -214,7 +171,7 @@ func (r *Repository) Draft(ctx context.Context, id string) (domain.View, bool, e
 	defer tx.Rollback()
 	var raw string
 	var view domain.View
-	err = tx.QueryRowContext(ctx, "SELECT g.version,COALESCE(g.name,g.id),d.config FROM gateway_drafts d JOIN gateways g ON g.id=d.gateway_id WHERE g.id=?", id).Scan(&view.Version, &view.Config.Name, &raw)
+	err = tx.QueryRowContext(ctx, "SELECT g.version,d.config FROM gateway_drafts d JOIN gateways g ON g.id=d.gateway_id WHERE g.id=?", id).Scan(&view.Version, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		// 找不到草稿时，在同一次读取中取出已发布配置，让编辑器从当前版本开始编辑。
 		view, _, err = current(ctx, tx, id)
@@ -330,8 +287,7 @@ func (r *Repository) Publish(ctx context.Context, id string) (domain.View, bool,
 		}
 		return old, false, false, err
 	}
-	// 早期保存的草稿没有 name 字段，载入时继承当时的登记名。
-	c := model.Configuration{Name: old.Config.Name}
+	var c model.Configuration
 	if err = json.Unmarshal([]byte(raw), &c); err != nil {
 		return old, false, false, err
 	}
@@ -394,36 +350,48 @@ func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, ol
 			return err
 		}
 	}
+	// 先删除变更归属的旧功能，允许同一事务内交换两个功能的请求或采集方式。
+	for key, oldPoint := range previous.Properties {
+		p, ok := next.Properties[key]
+		if ok && p.CommunicationID == oldPoint.CommunicationID && p.RequestID == oldPoint.RequestID && p.Version == oldPoint.Version && model.SameProperty(p.Property, oldPoint.Property) && p.Property.Remark == oldPoint.Property.Remark && p.Property.Unit == oldPoint.Property.Unit && p.Property.Scale() == oldPoint.Property.Scale() {
+			continue
+		}
+		table := "collection_subscriptions"
+		if oldPoint.RequestID != "" {
+			table = "request_properties"
+		}
+		if err := exec("DELETE FROM "+table+" WHERE device_id=? AND id=?", key.Device, key.Property); err != nil {
+			return err
+		}
+		delete(previous.Properties, key)
+	}
 	for id, c := range next.Communications {
-		if p, ok := previous.Communications[id]; ok && model.SameConnection(p.Config, c.Config) {
+		if before, ok := previous.Communications[id]; ok && before.Version == c.Version {
 			continue
 		}
-		if err := exec(`INSERT INTO communications (gateway_id,id,device_id,protocol,config) VALUES(?,?,?,?,?)
- ON CONFLICT(gateway_id,id) DO UPDATE SET protocol=excluded.protocol,config=excluded.config`, next.Devices[c.DeviceID].Device.GatewayID, id, c.DeviceID, c.Config.Protocol, string(c.Config.Config)); err != nil {
+		if err := exec(`INSERT INTO communications(gateway_id,id,device_id,protocol,config,version) VALUES(?,?,?,?,?,?) ON CONFLICT(gateway_id,id) DO UPDATE SET protocol=excluded.protocol,config=excluded.config,version=excluded.version`, next.Devices[c.DeviceID].Device.GatewayID, id, c.DeviceID, c.Config.Protocol, string(c.Config.Config), c.Version); err != nil {
 			return err
 		}
 	}
-	// 有变化才写功能行。保留既有功能的 ID，可以更新采集参数或把同一功能迁移到新连接。
+	for key, r := range next.Requests {
+		if before, ok := previous.Requests[key]; ok && before.Version == r.Version {
+			continue
+		}
+		if err := insertRequest(tx, next.Communications[key.CommunicationID].DeviceID, key.CommunicationID, r.Request, r.Version); err != nil {
+			return err
+		}
+	}
 	for key, p := range next.Properties {
-		v := p.Property
-		if before, ok := previous.Properties[key]; ok && before.Version == p.Version && before.Property.Remark == v.Remark && before.Property.Unit == v.Unit && before.Property.Scale() == v.Scale() {
+		if _, kept := previous.Properties[key]; kept {
 			continue
 		}
-		kind := v.TransformType
-		if kind == "" {
-			kind = "float32"
-		}
-		if err := exec(`INSERT INTO properties (device_id,id,communication_id,version,remark,unit,sampling_interval,transform_type,store_history,config,display_scale) VALUES(?,?,?,?,?,?,?,?,?,?,?)
- ON CONFLICT(device_id,id) DO UPDATE SET communication_id=excluded.communication_id,version=excluded.version,
- display_scale=excluded.display_scale,remark=excluded.remark,unit=excluded.unit,sampling_interval=excluded.sampling_interval,transform_type=excluded.transform_type,
- store_history=excluded.store_history,config=excluded.config`, key.Device, key.Property, p.CommunicationID, p.Version, v.Remark, v.Unit, v.SamplingInterval, kind, v.History(), string(v.Config), v.Scale()); err != nil {
+		if err := insertPoint(tx, key.Device, p.CommunicationID, p.RequestID, p.Property, p.Version); err != nil {
 			return err
 		}
 	}
-	// 先清理被移除的功能，再删关联通信和设备，避免删除仍被引用的对象。
-	for k := range previous.Properties {
-		if _, ok := next.Properties[k]; !ok {
-			if err := exec("DELETE FROM properties WHERE device_id=? AND id=?", k.Device, k.Property); err != nil {
+	for key := range previous.Requests {
+		if _, ok := next.Requests[key]; !ok {
+			if err := exec("DELETE FROM collection_requests WHERE device_id=? AND communication_id=? AND id=?", previous.Communications[key.CommunicationID].DeviceID, key.CommunicationID, key.RequestID); err != nil {
 				return err
 			}
 		}
@@ -446,4 +414,23 @@ func writeChange(ctx context.Context, tx *sql.Tx, id string, interval uint32, ol
 		return exec("UPDATE gateways SET version=?,report_interval=? WHERE id=?", change.Version, interval, id)
 	}
 	return nil
+}
+
+func insertRequest(tx *sql.Tx, device, comm string, r model.CollectionRequest, version uint64) error {
+	_, err := tx.Exec(`INSERT INTO collection_requests(device_id,communication_id,id,version,sampling_interval,config) VALUES(?,?,?,?,?,?) ON CONFLICT(device_id,communication_id,id) DO UPDATE SET version=excluded.version,sampling_interval=excluded.sampling_interval,config=excluded.config`, device, comm, r.ID, version, r.SamplingInterval, string(r.Config))
+	return err
+}
+func insertPoint(tx *sql.Tx, device, comm, request string, p model.Property, v uint64) error {
+	kind := p.TransformType
+	if kind == "" {
+		kind = "float32"
+	}
+	query := "INSERT INTO request_properties(device_id,id,communication_id,request_id,remark,unit,display_scale,transform_type,store_history,config) VALUES(?,?,?,?,?,?,?,?,?,?)"
+	var owner any = request
+	if request == "" {
+		query = "INSERT INTO collection_subscriptions(device_id,id,communication_id,version,remark,unit,display_scale,transform_type,store_history,config) VALUES(?,?,?,?,?,?,?,?,?,?)"
+		owner = v
+	}
+	_, err := tx.Exec(query, device, p.ID, comm, owner, p.Remark, p.Unit, p.Scale(), kind, p.History(), string(p.Config))
+	return err
 }

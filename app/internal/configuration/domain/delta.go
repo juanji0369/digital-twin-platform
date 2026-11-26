@@ -11,10 +11,15 @@ type Delta struct {
 }
 
 type DeviceDelta struct {
-	ID            string
-	GatewayID     string
-	Ignore        []string
-	Communication []model.Communication
+	ID                     string
+	GatewayID              string
+	IgnoreCommunicationIDs []string
+	Communication          []CommunicationDelta
+}
+
+type CommunicationDelta struct {
+	model.Communication
+	IgnoreRequestIDs, IgnoreSubscriptionIDs []string
 }
 
 func PublishedDelta(base uint64, view View, objectsByID ConfigurationObjectsByID) Delta {
@@ -29,20 +34,28 @@ func PublishedDelta(base uint64, view View, objectsByID ConfigurationObjectsByID
 		}
 		update := DeviceDelta{ID: device.ID, GatewayID: device.GatewayID}
 		for _, channel := range device.Communication {
-			changed := channel
-			changed.Properties = nil
-			for _, point := range channel.Properties {
-				if !full && objectsByID.Properties[model.Key{Device: device.ID, Property: point.ID}].Version <= base {
-					// 设备内可以只更新部分功能。这里列出可继续使用本地配置的功能 ID。
-					update.Ignore = append(update.Ignore, point.ID)
+			if !full && objectsByID.Communications[channel.ID].Version <= base {
+				update.IgnoreCommunicationIDs = append(update.IgnoreCommunicationIDs, channel.ID)
+				continue
+			}
+			changed := CommunicationDelta{Communication: channel}
+			changed.Requests = nil
+			changed.Subscriptions = nil
+			for _, r := range channel.Requests {
+				if !full && objectsByID.Requests[RequestKey{channel.ID, r.ID}].Version <= base {
+					changed.IgnoreRequestIDs = append(changed.IgnoreRequestIDs, r.ID)
 				} else {
-					changed.Properties = append(changed.Properties, point)
+					changed.Requests = append(changed.Requests, r)
 				}
 			}
-			// 只有含变更功能的通信配置才发送参数，沿用的功能已记录在 Ignore 中。
-			if len(changed.Properties) > 0 {
-				update.Communication = append(update.Communication, changed)
+			for _, p := range channel.Subscriptions {
+				if !full && objectsByID.Properties[model.Key{Device: device.ID, Property: p.ID}].Version <= base {
+					changed.IgnoreSubscriptionIDs = append(changed.IgnoreSubscriptionIDs, p.ID)
+				} else {
+					changed.Subscriptions = append(changed.Subscriptions, p)
+				}
 			}
+			update.Communication = append(update.Communication, changed)
 		}
 		out.Devices = append(out.Devices, update)
 	}

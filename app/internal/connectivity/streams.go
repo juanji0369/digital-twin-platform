@@ -28,16 +28,17 @@ type streamKey struct {
 }
 
 type Stream struct {
-	ID            string
-	Gateway       string
-	View          *gatewayview.Gateway
-	Context       context.Context
-	cancel        context.CancelFunc
-	key           streamKey
-	Notifications chan uint64
-	Requests      chan ProxyRequest
-	mu            sync.Mutex
-	pending       map[string]*ProxyRequest
+	ID           string
+	Gateway      string
+	View         *gatewayview.Gateway
+	Context      context.Context
+	cancel       context.CancelFunc
+	key          streamKey
+	versionReady chan struct{}
+	versions     []uint64
+	Requests     chan ProxyRequest
+	mu           sync.Mutex
+	pending      map[string]*ProxyRequest
 }
 type ProxyRequest struct {
 	ID      string
@@ -62,7 +63,10 @@ func (s *Service) OpenStream(ctx context.Context, id, token string, method Metho
 		previous.cancel()
 	}
 	child, cancel := context.WithCancel(ctx)
-	st := &Stream{ID: model.ID(), Gateway: id, View: s.views[id], Context: child, cancel: cancel, key: key, Notifications: make(chan uint64, 1), Requests: make(chan ProxyRequest), pending: make(map[string]*ProxyRequest)}
+	st := &Stream{ID: model.ID(), Gateway: id, View: s.views[id], Context: child, cancel: cancel, key: key, Requests: make(chan ProxyRequest), pending: make(map[string]*ProxyRequest)}
+	if method == Versions {
+		st.versionReady = make(chan struct{}, 1)
+	}
 	s.streams[key] = st
 	// 大屏的在线状态由状态流决定，其他业务流可独立重连。
 	if method == Status {
@@ -169,4 +173,27 @@ func (s *Service) Runtime(ctx context.Context, id string) (*pb.StatusResp, error
 		return true, nil
 	})
 	return out, err
+}
+
+// 每次发布都保留版本号。通知流在锁外发送，慢网关不会阻塞下一笔配置事务。
+func (st *Stream) queueVersion(v uint64) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.versions = append(st.versions, v)
+	select {
+	case st.versionReady <- struct{}{}:
+	default:
+	}
+}
+func (st *Stream) NextVersions() ([]uint64, error) {
+	select {
+	case <-st.Context.Done():
+		return nil, st.Context.Err()
+	case <-st.versionReady:
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	versions := st.versions
+	st.versions = nil
+	return versions, nil
 }

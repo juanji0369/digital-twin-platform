@@ -15,16 +15,16 @@ type TokenRotated struct {
 	ID     string
 	Digest [sha256.Size]byte
 }
-type ConfigurationPublished struct {
-	ID             string
-	View           View
-	VersionChanged bool
+type GatewayConfigPublished struct {
+	GatewayID string
+	Version   uint64
 }
 
 // 写库提交后才发布，登记和凭据变更在订阅者完成内存更新后返回给管理端。
 type ConfigurationEvents struct {
-	Registered messaging.Topic[GatewayRegistered]
-	Rotated    messaging.Topic[TokenRotated]
-	Deleted    messaging.Topic[string]
-	Published  messaging.Topic[ConfigurationPublished]
+	Registered     messaging.Topic[GatewayRegistered]
+	Rotated        messaging.Topic[TokenRotated]
+	Deleted        messaging.Topic[string]
+	DisplayChanged messaging.Topic[View]
+	Published      messaging.Topic[GatewayConfigPublished]
 }

@@ -3,12 +3,12 @@ package infrastructure
 import (
 	"encoding/json"
 	"errors"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"math"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
@@ -44,7 +44,7 @@ func TestPublishRollsBackWhenDraftDeletionFails(t *testing.T) {
 	}
 }
 
-func TestDisplayScaleMigrationAndPublish(t *testing.T) {
+func TestDisplayScalePublishAndReopen(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "config.sqlite")
 	repo, err := Open(path, []string{"g"})
@@ -52,7 +52,7 @@ func TestDisplayScaleMigrationAndPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	var config model.Configuration
-	err = json.Unmarshal([]byte(`{"name":"G","gatewayId":"g","devices":[{"id":"d","communication":[{"protocol":"MQTT","config":{"broker":"tcp://broker.test:1883","clientId":"worker","timeout":1000},"properties":[{"id":"p","config":{"topic":"a","payloadType":"json","valuePath":"$.value"}}]}]}]}`), &config)
+	err = json.Unmarshal([]byte(`{"name":"G","gatewayId":"g","devices":[{"id":"d","communication":[{"protocol":"MQTT","config":{"broker":"tcp://broker.test:1883","clientId":"worker","timeout":1000},"subscriptions":[{"id":"p","config":{"topic":"a","payloadType":"json","valuePath":"$.value"}}]}]}]}`), &config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,9 +68,6 @@ func TestDisplayScaleMigrationAndPublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.db.Exec("ALTER TABLE properties DROP COLUMN display_scale"); err != nil {
-		t.Fatal(err)
-	}
 	if err := repo.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -80,14 +77,14 @@ func TestDisplayScaleMigrationAndPublish(t *testing.T) {
 	}
 	defer repo.Close()
 	view, _, err := repo.Current(ctx, "g")
-	if err != nil || view.Config.Devices[0].Communication[0].Properties[0].Scale() != 1 {
-		t.Fatalf("migration: %v, %v", view, err)
+	if err != nil || view.Config.Devices[0].Communication[0].Subscriptions[0].Scale() != 1 {
+		t.Fatalf("reopen: %v, %v", view, err)
 	}
-	point := &config.Devices[0].Communication[0].Properties[0]
+	point := &config.Devices[0].Communication[0].Subscriptions[0]
 	for _, scale := range []float64{0, 0.001, math.MaxFloat64} {
 		point.DisplayScale = &scale
 		v, err := publish()
-		if err != nil || v.Version != original.Version || *v.Config.Devices[0].Communication[0].Properties[0].DisplayScale != scale || len(v.Changes) != 1 || !strings.HasSuffix(v.Changes[0], ".displayScale") {
+		if err != nil || v.Version != original.Version || *v.Config.Devices[0].Communication[0].Subscriptions[0].DisplayScale != scale || len(v.Changes) != 1 || !strings.HasSuffix(v.Changes[0], ".displayScale") {
 			t.Fatalf("scale %g: %+v, %v", scale, v, err)
 		}
 	}
@@ -95,36 +92,5 @@ func TestDisplayScaleMigrationAndPublish(t *testing.T) {
 	point.DisplayScale = &scale
 	if _, err := publish(); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("invalid scale %g: %v", scale, err)
-	}
-}
-
-func TestUpgradeFloat32ScaleConstraint(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.sqlite")
-	repo, err := Open(path, []string{"g"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = repo.db.Exec(`ALTER TABLE properties DROP COLUMN display_scale;
- ALTER TABLE properties ADD COLUMN display_scale REAL NOT NULL DEFAULT 1 CHECK(display_scale BETWEEN 0 AND 3.4028234663852886e38);
- INSERT INTO devices VALUES('d','g',1,'');
- INSERT INTO communications VALUES('g','c','d','MQTT','{}');
- INSERT INTO properties VALUES('d','p','c',1,'','',NULL,'float32',1,'{}',0.0010000000474974513)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = repo.Close(); err != nil {
-		t.Fatal(err)
-	}
-	repo, err = Open(path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer repo.Close()
-	var scale float64
-	if err = repo.db.QueryRow("SELECT display_scale FROM properties").Scan(&scale); err != nil || scale != float64(float32(0.001)) {
-		t.Fatalf("旧乘数 %g, %v", scale, err)
-	}
-	if _, err = repo.db.Exec("UPDATE properties SET display_scale=?", math.MaxFloat64); err != nil {
-		t.Fatal(err)
 	}
 }

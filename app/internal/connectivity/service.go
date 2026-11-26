@@ -47,11 +47,26 @@ func New(timeout time.Duration, publish PublishEvent, onDelta func(gatewayview.S
 	return service
 }
 
-func (s *Service) SubscribeConfiguration(events *domain.ConfigurationEvents) {
+func (s *Service) SubscribeConfiguration(events *domain.ConfigurationEvents, published func(context.Context, string) (domain.View, error)) {
 	events.Registered.Subscribe(func(r domain.GatewayRegistered) { s.Register(r.ID, r.View, r.Digest) })
 	events.Rotated.Subscribe(func(r domain.TokenRotated) { s.Rotate(r.ID, r.Digest) })
 	events.Deleted.Subscribe(s.Remove)
-	events.Published.Subscribe(func(p domain.ConfigurationPublished) { s.ApplyConfiguration(p.ID, p.View, p.VersionChanged) })
+	applyView := func(p domain.View) {
+		if view := s.View(p.Config.GatewayID); view != nil {
+			view.SetConfig(p.Version, p.Config)
+		}
+	}
+	events.DisplayChanged.Subscribe(applyView)
+	events.Published.Subscribe(func(p domain.GatewayConfigPublished) {
+		// 发布事务已经提交；配置写请求串行，读取到的是这次通知对应的已发布视图。
+		view, err := published(context.Background(), p.GatewayID)
+		if err != nil {
+			return
+		}
+		applyView(view)
+		s.Dashboard.RefreshSubscriptions(p.GatewayID)
+	})
+	events.Published.Subscribe(s.notifyVersion)
 }
 
 func (s *Service) View(id string) *gatewayview.Gateway {
@@ -68,17 +83,12 @@ func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte
 	s.tokens[id] = digest
 }
 
-func (s *Service) ApplyConfiguration(id string, view domain.View, newVersion bool) {
+func (s *Service) notifyVersion(p domain.GatewayConfigPublished) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.views[id].SetConfig(view.Version, view.Config)
-	// 网关只需知道最新版本。若上一次通知还没发出，用新版本替换它。
-	if st := s.streams[streamKey{id, Versions}]; newVersion && st != nil {
-		select {
-		case <-st.Notifications:
-		default:
-		}
-		st.Notifications <- view.Version
+	st := s.streams[streamKey{p.GatewayID, Versions}]
+	s.mu.Unlock()
+	if st != nil {
+		st.queueVersion(p.Version)
 	}
 }
 

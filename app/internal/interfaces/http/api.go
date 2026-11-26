@@ -362,7 +362,7 @@ func (a *API) properties(w http.ResponseWriter, r *http.Request) {
 			row.Name = d.ID
 		}
 		for _, c := range d.Communication {
-			for _, p := range c.Properties {
+			for p := range c.AllProperties() {
 				name := p.Remark
 				if name == "" {
 					name = p.ID

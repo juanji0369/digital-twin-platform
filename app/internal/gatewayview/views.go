@@ -49,7 +49,7 @@ func (g *Gateway) refreshViewFromPublishedConfig(version uint64, config model.Co
 		for _, c := range d.Communication {
 			ch := connectionKey{d.ID, c.ID}
 			g.channels[ch] = struct{}{}
-			for _, p := range c.Properties {
+			for p := range c.AllProperties() {
 				key := model.Key{Device: d.ID, Property: p.ID}
 				g.configPoints[key] = ch
 				g.displayScales[key] = p.Scale()

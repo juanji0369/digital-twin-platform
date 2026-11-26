@@ -24,16 +24,24 @@ type DeviceEntry struct {
 	Version uint64
 }
 type CommunicationEntry struct {
+	Version  uint64
 	Config   model.Communication
 	DeviceID string
 }
 type PropertyEntry struct {
+	RequestID       string
 	Property        model.Property
 	CommunicationID string
 	Version         uint64
 }
 
+type RequestKey struct{ CommunicationID, RequestID string }
+type RequestEntry struct {
+	Request model.CollectionRequest
+	Version uint64
+}
 type ConfigurationObjectsByID struct {
+	Requests       map[RequestKey]RequestEntry
 	Devices        map[string]DeviceEntry
 	Communications map[string]CommunicationEntry
 	Properties     map[model.Key]PropertyEntry
@@ -41,6 +49,7 @@ type ConfigurationObjectsByID struct {
 
 func NewConfigurationObjectsByID() ConfigurationObjectsByID {
 	return ConfigurationObjectsByID{
+		Requests:       make(map[RequestKey]RequestEntry),
 		Devices:        make(map[string]DeviceEntry),
 		Communications: make(map[string]CommunicationEntry),
 		Properties:     make(map[model.Key]PropertyEntry),
@@ -53,8 +62,14 @@ func CollectConfigurationObjectsByID(c model.Configuration) ConfigurationObjects
 	for _, d := range c.Devices {
 		objects.Devices[d.ID] = DeviceEntry{Device: d}
 		for _, comm := range d.Communication {
-			objects.Communications[comm.ID] = CommunicationEntry{comm, d.ID}
-			for _, p := range comm.Properties {
+			objects.Communications[comm.ID] = CommunicationEntry{Config: comm, DeviceID: d.ID}
+			for _, r := range comm.Requests {
+				objects.Requests[RequestKey{comm.ID, r.ID}] = RequestEntry{Request: r}
+				for _, p := range r.Properties {
+					objects.Properties[model.Key{Device: d.ID, Property: p.ID}] = PropertyEntry{Property: p, CommunicationID: comm.ID, RequestID: r.ID}
+				}
+			}
+			for _, p := range comm.Subscriptions {
 				objects.Properties[model.Key{Device: d.ID, Property: p.ID}] = PropertyEntry{Property: p, CommunicationID: comm.ID}
 			}
 		}
@@ -108,21 +123,41 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 				return fmt.Errorf("通信标识缺失或重复")
 			}
 			comms[comm.ID] = true
-			if comm.Properties == nil {
-				comm.Properties = []model.Property{}
-			}
 			if comm.Config == nil {
 				comm.Config = json.RawMessage("{}")
 			}
-			for k := range comm.Properties {
-				p := &comm.Properties[k]
-				if strings.TrimSpace(p.ID) == "" || points[p.ID] {
-					return fmt.Errorf("功能标识缺失或重复")
+			checkPoints := func(properties []model.Property) error {
+				for k := range properties {
+					p := &properties[k]
+					if strings.TrimSpace(p.ID) == "" || points[p.ID] {
+						return fmt.Errorf("功能标识缺失或重复")
+					}
+					points[p.ID] = true
+					if p.Config == nil {
+						p.Config = json.RawMessage("{}")
+					}
 				}
-				points[p.ID] = true
-				if p.Config == nil {
-					p.Config = json.RawMessage("{}")
+				return nil
+			}
+			requests := map[string]bool{}
+			for k := range comm.Requests {
+				r := &comm.Requests[k]
+				if r.ID == "" && assignIDs {
+					r.ID = model.ID()
 				}
+				if strings.TrimSpace(r.ID) == "" || requests[r.ID] {
+					return fmt.Errorf("请求标识缺失或重复")
+				}
+				requests[r.ID] = true
+				if len(r.Config) == 0 {
+					r.Config = json.RawMessage("{}")
+				}
+				if err := checkPoints(r.Properties); err != nil {
+					return err
+				}
+			}
+			if err := checkPoints(comm.Subscriptions); err != nil {
+				return err
 			}
 		}
 	}
@@ -170,7 +205,7 @@ func Validate(c model.Configuration) error {
 			return fmt.Errorf("设备 %q 至少需要一个通信配置", d.ID)
 		}
 		for _, comm := range d.Communication {
-			for _, p := range comm.Properties {
+			for p := range comm.AllProperties() {
 				if s := p.DisplayScale; s != nil && !(*s >= 0 && *s <= math.MaxFloat64) {
 					return fmt.Errorf("功能 %q 的展示乘数超出范围", p.ID)
 				}
@@ -233,43 +268,62 @@ func Compare(old View, previous ConfigurationObjectsByID, next model.Configurati
 	candidate := old.Version + 1
 	affected := map[string]bool{}
 	collecting := old.Version == 0 || old.Config.ReportInterval != next.ReportInterval
-	changedComm := map[string]bool{}
-	// 先找出变化的通信配置，后面会据此更新其所属设备和关联功能的版本。
-	for id, c := range result.Objects.Communications {
-		before, ok := previous.Communications[id]
-		if !ok || !model.SameConnection(c.Config, before.Config) {
-			changedComm[id] = true
-			affected[c.DeviceID] = true
-			collecting = true
-		}
-	}
-	for id, c := range previous.Communications {
-		if _, ok := result.Objects.Communications[id]; !ok {
-			affected[c.DeviceID] = true
-			collecting = true
+	changedRequests := map[RequestKey]bool{}
+	changedComms := map[string]bool{}
+	markParent := func(p PropertyEntry) {
+		changedComms[p.CommunicationID] = true
+		if p.RequestID != "" {
+			changedRequests[RequestKey{p.CommunicationID, p.RequestID}] = true
 		}
 	}
 	for key, p := range result.Objects.Properties {
 		before, ok := previous.Properties[key]
-		// 先沿用功能版本。更换连接或改变采集参数时，才标记此功能和所属设备需要同步。
 		p.Version = before.Version
-		fieldsChanged := before.Property.Remark != p.Property.Remark || before.Property.Unit != p.Property.Unit || before.Property.Scale() != p.Property.Scale()
-		if !ok || before.CommunicationID != p.CommunicationID || changedComm[p.CommunicationID] || !model.SameProperty(p.Property, before.Property) {
-			p.Version = candidate
-			affected[key.Device] = true
-			collecting = true
+		if !ok || p.CommunicationID != before.CommunicationID || p.RequestID != before.RequestID || !model.SameProperty(p.Property, before.Property) {
+			markParent(p)
+			if ok {
+				markParent(before)
+			}
+			if p.RequestID == "" {
+				p.Version = candidate
+			}
 		}
-		// 乘数、单位和备注用于平台展示。仅修改这些字段也要保存，可以沿用原来的采集版本。
-		if fieldsChanged {
+		if p.Property.Remark != before.Property.Remark || p.Property.Unit != before.Property.Unit || p.Property.Scale() != before.Property.Scale() {
 			result.Changed = true
 		}
 		result.Objects.Properties[key] = p
 	}
-	// 删除功能也要推进所属设备版本，使增量响应能反映删除后的功能清单。
-	for key := range previous.Properties {
-		if _, ok := result.Objects.Properties[key]; !ok {
-			affected[key.Device] = true
-			collecting = true
+	for k, p := range previous.Properties {
+		if _, ok := result.Objects.Properties[k]; !ok {
+			markParent(p)
+		}
+	}
+	for key, r := range result.Objects.Requests {
+		old, ok := previous.Requests[key]
+		r.Version = old.Version
+		if !ok || changedRequests[key] || old.Request.SamplingInterval != r.Request.SamplingInterval || !model.JSONEqual(old.Request.Config, r.Request.Config) {
+			r.Version = candidate
+			changedComms[key.CommunicationID] = true
+		}
+		result.Objects.Requests[key] = r
+	}
+	for key := range previous.Requests {
+		if _, ok := result.Objects.Requests[key]; !ok {
+			changedComms[key.CommunicationID] = true
+		}
+	}
+	for id, c := range result.Objects.Communications {
+		before, ok := previous.Communications[id]
+		c.Version = before.Version
+		if !ok || changedComms[id] || !model.SameConnection(c.Config, before.Config) {
+			c.Version = candidate
+			affected[c.DeviceID] = true
+		}
+		result.Objects.Communications[id] = c
+	}
+	for id, c := range previous.Communications {
+		if _, ok := result.Objects.Communications[id]; !ok {
+			affected[c.DeviceID] = true
 		}
 	}
 	for id, d := range result.Objects.Devices {

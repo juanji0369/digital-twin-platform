@@ -3,7 +3,10 @@ package grpcapi
 import (
 	"encoding/json"
 	"errors"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
@@ -28,7 +31,7 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 			config["devicePort"] = port
 		}
 		raw, _ := json.Marshal(config)
-		return model.Communication{ID: id, Protocol: "TCP", Config: raw, Properties: []model.Property{
+		return model.Communication{ID: id, Protocol: "TCP", Config: raw, Subscriptions: []model.Property{
 			{ID: point, Config: json.RawMessage(`{"byteFrom":0,"byteTo":4,"dataType":"text","encoding":"utf-8"}`)},
 		}}
 	}
@@ -75,8 +78,8 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 
 	// 移迁同一个功能并移除空通信组，设备内另一功能通过 ignore 保留。
 	device := &template.Devices[0]
-	device.Communication[1].Properties = append(device.Communication[1].Properties, device.Communication[0].Properties[0])
-	device.Communication[0].Properties = nil
+	device.Communication[1].Subscriptions = append(device.Communication[1].Subscriptions, device.Communication[0].Subscriptions[0])
+	device.Communication[0].Subscriptions = nil
 	if _, err = repo.SaveDraft(ctx, "g", template); err != nil {
 		t.Fatal(err)
 	}
@@ -97,12 +100,12 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	}
 	delta := configResponse(update)
 	if len(delta.Devices) != 1 || len(delta.Ignore) != 1 || delta.Ignore[0] != "ignored" ||
-		len(delta.Devices[0].Ignore) != 1 || delta.Devices[0].Ignore[0] != "same" {
+		len(delta.Devices[0].Communication[0].IgnoreSubscriptionIds) != 1 || delta.Devices[0].Communication[0].IgnoreSubscriptionIds[0] != "same" {
 		t.Fatalf("unexpected delta: %v", delta)
 	}
 	merged, err := wire.ApplyConfig(gateway, 1, delta)
-	if err != nil || len(merged.Devices[0].Communication) != 1 || len(merged.Devices[0].Communication[0].Properties) != 2 ||
-		merged.Devices[0].Communication[0].ID != "TCP:127.0.0.1:9102" || merged.Devices[0].Communication[0].Properties[0].ID != "point" {
+	if err != nil || len(merged.Devices[0].Communication) != 1 || len(merged.Devices[0].Communication[0].Subscriptions) != 2 ||
+		merged.Devices[0].Communication[0].ID != "TCP:127.0.0.1:9102" || merged.Devices[0].Communication[0].Subscriptions[0].ID != "point" {
 		t.Fatalf("migrated configuration %+v: %v", merged, err)
 	}
 	same, err := queries.GatewayDelta(ctx, "g", 2)
@@ -143,7 +146,7 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	channels := updated.Devices[0].Communication
-	if len(channels) != 1 || channels[0].ID != "TCP:127.0.0.1:9500" || len(channels[0].Properties) != 2 || channels[0].Properties[0].ID != "point" || channels[0].Properties[1].ID != "same" {
+	if len(channels) != 1 || channels[0].ID != "TCP:127.0.0.1:9500" || len(channels[0].Subscriptions) != 2 || channels[0].Subscriptions[0].ID != "point" || channels[0].Subscriptions[1].ID != "same" {
 		t.Fatalf("unexpected replacement: %+v", channels)
 	}
 	other, _, err := repo.Current(ctx, "other")
@@ -161,14 +164,14 @@ func TestTCPClientPublishedRequestDelta(t *testing.T) {
 	}
 	defer repo.Close()
 	queries := application.NewQueries(repo)
-	comm := model.Communication{Protocol: "TCP_CLIENT", Properties: []model.Property{
-		{ID: "p", Config: json.RawMessage(`{"requestId":"read","byteFrom":0,"byteTo":2,"dataType":"text"}`)},
-	}}
+	comm := model.Communication{Protocol: "TCP_CLIENT", Requests: []model.CollectionRequest{{ID: "read", SamplingInterval: 250, Properties: []model.Property{{ID: "p", Config: json.RawMessage(`{"byteFrom":0,"byteTo":2,"dataType":"text"}`)}}}}}
 	draft := model.Configuration{Name: "测试网关", GatewayID: "g", ReportInterval: 1000, Devices: []model.Device{{ID: "d", GatewayID: "g", Communication: []model.Communication{comm}}}}
 	local := model.Configuration{GatewayID: "g"}
 	for base, command := range []string{"01", "02"} {
-		raw := json.RawMessage(`{"host":"2001:db8::1","port":5000,"timeout":1000,"requests":[{"id":"read","requestHex":"` + command + `","samplingInterval":250,"framing":{"mode":"fixedLength","frameLength":2,"maxFrameLength":2}}]}`)
+		raw := json.RawMessage(`{"host":"2001:db8::1","port":5000,"timeout":1000}`)
+		req := json.RawMessage(`{"requestHex":"` + command + `","framing":{"mode":"fixedLength","frameLength":2,"maxFrameLength":2}}`)
 		draft.Devices[0].Communication[0].Config = raw
+		draft.Devices[0].Communication[0].Requests[0].Config = req
 		if _, err = repo.SaveDraft(ctx, "g", draft); err != nil {
 			t.Fatal(err)
 		}
@@ -185,8 +188,81 @@ func TestTCPClientPublishedRequestDelta(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := local.Devices[0].Communication[0]
-		if got.ID != "TCP_CLIENT:[2001:db8::1]:5000" || got.Protocol != "TCP_CLIENT" || len(got.Properties) != 1 || got.Properties[0].SamplingInterval != nil || !model.JSONEqual(got.Config, raw) {
+		if got.ID != "TCP_CLIENT:[2001:db8::1]:5000" || got.Protocol != "TCP_CLIENT" || len(got.Requests) != 1 || len(got.Requests[0].Properties) != 1 || !model.JSONEqual(got.Requests[0].Config, req) || !model.JSONEqual(got.Config, raw) {
 			t.Fatalf("unexpected v%d communication: %+v", published.Version, got)
 		}
+	}
+}
+
+func TestMixedOPCDeltaMovesPropertyBetweenRequestAndSubscription(t *testing.T) {
+	ctx := t.Context()
+	repo, err := cfg.Open(filepath.Join(t.TempDir(), "config.sqlite"), []string{"g"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	queries := application.NewQueries(repo)
+	point := func(id string) model.Property {
+		return model.Property{ID: id, Config: json.RawMessage(`{"nodeId":"ns=1;s=` + id + `"}`)}
+	}
+	request := func(id string, points ...model.Property) model.CollectionRequest {
+		return model.CollectionRequest{ID: id, SamplingInterval: 1000, Config: json.RawMessage("{}"), Properties: points}
+	}
+	config := model.Configuration{Name: "测试", GatewayID: "g", Devices: []model.Device{{ID: "d", Communication: []model.Communication{{
+		Protocol: "OPC_UA", Config: json.RawMessage(`{"endpoint":"opc.tcp://device:4840","timeout":1000,"sessionTimeout":30000}`),
+		Requests: []model.CollectionRequest{request("a", point("move"), point("keep")), request("b", point("other"))}, Subscriptions: []model.Property{point("sample")}}}}}}
+	publish := func() {
+		t.Helper()
+		if _, e := repo.SaveDraft(ctx, "g", config); e != nil {
+			t.Fatal(e)
+		}
+		if _, _, _, e := repo.Publish(ctx, "g"); e != nil {
+			t.Fatal(e)
+		}
+	}
+	delta := func(v uint64) *pb.ConfigResp {
+		t.Helper()
+		d, e := queries.GatewayDelta(ctx, "g", v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return configResponse(d)
+	}
+	publish()
+	local, err := wire.ApplyConfig(model.Configuration{GatewayID: "g"}, 0, delta(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	comm := &config.Devices[0].Communication[0]
+	comm.Requests[0].Properties = comm.Requests[0].Properties[1:]
+	comm.Subscriptions = append(comm.Subscriptions, point("move"))
+	publish()
+	update := delta(1)
+	u := update.Devices[0].Communication[0]
+	if len(u.Requests) != 1 || u.Requests[0].Id != "a" || len(u.Requests[0].Properties) != 1 || u.Requests[0].Properties[0].Id != "keep" ||
+		!slices.Equal(u.IgnoreRequestIds, []string{"b"}) || !slices.Equal(u.IgnoreSubscriptionIds, []string{"sample"}) || len(u.Subscriptions) != 1 || u.Subscriptions[0].Id != "move" {
+		t.Fatalf("unexpected move: %v", u)
+	}
+	merged, err := wire.ApplyConfig(local, 1, update)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comm.Requests = comm.Requests[:1]
+	comm.Subscriptions = comm.Subscriptions[1:]
+	publish()
+	fromV1, err := wire.ApplyConfig(local, 1, delta(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromV2, err := wire.ApplyConfig(merged, 2, delta(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := wire.ApplyConfig(model.Configuration{GatewayID: "g"}, 0, delta(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fromV1, full) || !reflect.DeepEqual(fromV2, full) {
+		t.Fatalf("跨版本删除后与全量不同: %+v / %+v / %+v", fromV1, fromV2, full)
 	}
 }

@@ -105,11 +105,8 @@ func (h *Hub) subscribe(b *Browser, groups []SubscriptionGroup) bool {
 				if p == "" {
 					return false
 				}
-				scale, ok := h.scales[g.Gateway][model.Key{Device: d.Device, Property: p}]
-				if !ok {
-					scale = 1
-				}
-				subs[[3]string{g.Gateway, d.Device, p}] = sampleProcessor(scale)
+				key := [3]string{g.Gateway, d.Device, p}
+				subs[key] = h.subscriptionProcessor(key)
 			}
 		}
 	}
@@ -170,7 +167,27 @@ type SampleReport struct {
 	Samples   []liveSample `json:"samples"`
 }
 
-// 每次设置订阅时固定乘数，之后发布配置不会改变这份订阅的刻度。
+func (h *Hub) subscriptionProcessor(key [3]string) func(model.Sample) liveSample {
+	scale, ok := h.scales[key[0]][model.Key{Device: key[1], Property: key[2]}]
+	if !ok {
+		scale = 1
+	}
+	return sampleProcessor(scale)
+}
+
+// 与浏览器的全量订阅命令共用队列，使旧订阅的刷新不会覆盖用户刚修改的选择。
+func (h *Hub) RefreshSubscriptions(id string) {
+	h.enqueue(func() {
+		for b := range h.clients {
+			for key := range b.subs {
+				if key[0] == id {
+					b.subs[key] = h.subscriptionProcessor(key)
+				}
+			}
+		}
+	})
+}
+
 func sampleProcessor(scale float64) func(model.Sample) liveSample {
 	return func(r model.Sample) liveSample {
 		s := liveSample{r.DeviceID, r.PropertyID, nil, r.Code, r.TransformType}
