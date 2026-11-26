@@ -4,21 +4,13 @@ import type { DialogHandle } from '@/components/ui'
 import { protocolName } from '@/lib/format'
 import type { Channel, Configuration, ConfigView, Fields } from '@/types/api'
 import { Icon } from '@/components/common/icons'
-import {
-  connections,
-  points,
-  read,
-  tcpRequests,
-  tcpRequestFields,
-  visible,
-} from './protocol'
+import { connections, points, read, requestFields, visible } from './protocol'
 import type { Field } from './protocol'
 
 const number = new Intl.NumberFormat('zh-CN')
 const commonPointFields: Field[] = [
   { key: 'displayScale', label: '展示乘数' },
   { key: 'transformType', label: '输出精度' },
-  { key: 'samplingInterval', label: '轮询采样间隔 (ms)' },
   { key: 'storeHistory', label: '保存采集历史' },
 ]
 
@@ -117,29 +109,33 @@ function ChannelDetails({ channel }: { channel: Channel }) {
             fields={connections[channel.protocol]}
           />
         </div>
-        {channel.protocol === 'TCP_CLIENT' &&
-          tcpRequests(channel.config).map((request) => (
-            <section key={request.id} className="mt-4">
-              <h3 className="mb-2 font-semibold">采集请求 {request.id}</h3>
-              <Values
-                values={request}
-                fields={tcpRequestFields.filter((field) =>
-                  visible(field, request),
-                )}
-              />
-            </section>
-          ))}
       </section>
-      <section className="border-t border-(--line) px-6 py-5">
-        <h2 className="mb-3 flex items-baseline gap-3 text-base font-semibold">
-          采集功能
-          <span className="text-xs font-normal text-(--muted)">
-            {number.format(channel.properties.length)} 项
-          </span>
-        </h2>
-        {channel.properties.length ? (
+      {[
+        ...(channel.requests ?? []).map((request) => ({
+          request,
+          items: request.properties,
+        })),
+        ...(channel.subscriptions?.length
+          ? [{ request: undefined, items: channel.subscriptions }]
+          : []),
+      ].map(({ request, items }) => (
+        <section
+          key={request ? 'r:' + request.id : 'subs'}
+          className="border-t border-(--line) px-6 py-5"
+        >
+          <h2 className="mb-3 font-semibold">
+            {request ? '轮询请求 ' + request.id : '订阅功能'}
+          </h2>
+          {request && (
+            <Values
+              values={request}
+              fields={requestFields(channel.protocol).filter((f) =>
+                visible(f, request),
+              )}
+            />
+          )}
           <div className="divide-y divide-(--line) rounded-lg border border-(--line)">
-            {channel.properties.map((point, index) => (
+            {items.map((point, index) => (
               <details
                 key={point.id}
                 name={pointGroup}
@@ -177,7 +173,6 @@ function ChannelDetails({ channel }: { channel: Channel }) {
                       ...point.config,
                       displayScale: point.displayScale ?? 1,
                       transformType: point.transformType ?? 'float32',
-                      samplingInterval: point.samplingInterval,
                       storeHistory: point.storeHistory ?? true,
                     }}
                     fields={[...points[channel.protocol], ...commonPointFields]}
@@ -186,10 +181,8 @@ function ChannelDetails({ channel }: { channel: Channel }) {
               </details>
             ))}
           </div>
-        ) : (
-          <p className="text-sm text-(--muted)">该通信配置暂无采集功能。</p>
-        )}
-      </section>
+        </section>
+      ))}
     </div>
   )
 }

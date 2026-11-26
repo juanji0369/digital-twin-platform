@@ -1,5 +1,4 @@
 import {
-  Button,
   Checkbox,
   FieldGrid,
   FieldLabel,
@@ -8,16 +7,7 @@ import {
   Select,
 } from '@/components/ui'
 import type { Channel, Fields, Point } from '@/types/api'
-import {
-  display,
-  points,
-  read,
-  tcpRequests,
-  newTCPRequest,
-  tcpRequestFields,
-  visible,
-  write,
-} from './protocol'
+import { display, points, read, visible, write } from './protocol'
 import type { Field } from './protocol'
 
 export function ProtocolFields({
@@ -92,21 +82,22 @@ export function ProtocolFields({
 export function PointEditor({
   point,
   channel,
+  polling,
   onChange,
 }: {
   point: Point
   channel: Channel
+  polling: boolean
   onChange: (p: Point) => void
 }) {
   const changeOptional = (
-    key: 'remark' | 'unit' | 'displayScale' | 'samplingInterval',
+    key: 'remark' | 'unit' | 'displayScale',
     value: string,
   ) => {
     const next = { ...point }
     // 保存的配置会省略空字段，编辑时沿用相同的表示。
     if (value === '') delete next[key]
-    else if (key === 'samplingInterval' || key === 'displayScale')
-      next[key] = Number(value)
+    else if (key === 'displayScale') next[key] = Number(value)
     else next[key] = value
     onChange(next)
   }
@@ -155,21 +146,6 @@ export function PointEditor({
             <option>float64</option>
           </Select>
         </Label>
-        {(channel.protocol === 'MODBUS_TCP' ||
-          (channel.protocol === 'OPC_UA' && point.config.mode === 'poll')) && (
-          <Label>
-            <FieldLabel required>轮询采样间隔 (ms)</FieldLabel>
-            <Input
-              type="number"
-              min="1"
-              required
-              value={point.samplingInterval ?? ''}
-              onChange={(e) =>
-                changeOptional('samplingInterval', e.target.value)
-              }
-            />
-          </Label>
-        )}
         <label className="flex items-center gap-2 text-sm">
           <Checkbox
             checked={point.storeHistory ?? true}
@@ -182,79 +158,11 @@ export function PointEditor({
       </FieldGrid>
       <ProtocolFields
         values={point.config}
-        fields={points[channel.protocol].map((field) =>
-          field.key === 'requestId'
-            ? {
-                ...field,
-                choices: tcpRequests(channel.config).map(
-                  (request) => request.id,
-                ),
-              }
-            : field,
+        fields={points[channel.protocol].filter(
+          (field) => !polling || field.key !== 'publishingInterval',
         )}
         change={(config) => onChange({ ...point, config })}
       />
     </>
-  )
-}
-
-export function TCPRequestEditor({
-  channel,
-  onChange,
-}: {
-  channel: Channel
-  onChange: (channel: Channel) => void
-}) {
-  const requests = tcpRequests(channel.config)
-  const update = (next: Fields[], properties = channel.properties) =>
-    onChange({
-      ...channel,
-      properties,
-      config: { ...channel.config, requests: next },
-    })
-
-  function addRequest() {
-    let n = requests.length + 1
-    while (requests.some((item) => item.id === `req-${n}`)) n++
-    update([...requests, newTCPRequest(`req-${n}`)])
-  }
-
-  function removeRequest(id: string) {
-    // 保留功能及其解析参数，让用户重新选择请求，避免复用同名请求时自动关联旧功能。
-    update(
-      requests.filter((item) => item.id !== id),
-      channel.properties.map((point) =>
-        point.config.requestId === id
-          ? { ...point, config: write(point.config, 'requestId', undefined) }
-          : point,
-      ),
-    )
-  }
-
-  return (
-    <section className="space-y-3">
-      <h3 className="font-semibold">采集请求</h3>
-      {requests.map((request) => (
-        <fieldset
-          className="space-y-2 rounded border border-(--line) p-3"
-          key={request.id}
-        >
-          <legend>{request.id}</legend>
-          <ProtocolFields
-            values={request}
-            fields={tcpRequestFields}
-            change={(value) =>
-              update(
-                requests.map((item) => (item.id === request.id ? value : item)),
-              )
-            }
-          />
-          <Button variant="danger" onClick={() => removeRequest(request.id)}>
-            删除请求
-          </Button>
-        </fieldset>
-      ))}
-      <Button onClick={addRequest}>添加请求</Button>
-    </section>
   )
 }

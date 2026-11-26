@@ -8,14 +8,19 @@ export interface Point {
   displayScale?: number
   storeHistory?: boolean
   transformType?: 'float32' | 'float64'
-  samplingInterval?: number
   config: Fields
+}
+export interface CollectionRequest extends Fields {
+  id: string
+  samplingInterval?: number
+  properties: Point[]
 }
 export interface Channel {
   id?: string
   protocol: Protocol
   config: Fields
-  properties: Point[]
+  requests?: CollectionRequest[]
+  subscriptions?: Point[]
 }
 export interface Device {
   id?: string
@@ -55,7 +60,11 @@ export interface StatusRecord {
     deviceTotal: number
     connectionTotal: number
     propertyTotal: number
-    connectionIssues: { deviceId: string; communicationId: string; status: string }[]
+    connectionIssues: {
+      deviceId: string
+      communicationId: string
+      status: string
+    }[]
     storage: Record<string, string>
   }
 }

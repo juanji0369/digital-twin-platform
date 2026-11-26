@@ -90,7 +90,10 @@ export function RecordQuery({
   const properties =
     devices
       .find((item) => item.id === selectedDevice)
-      ?.communication.flatMap((channel) => channel.properties) ?? []
+      ?.communication.flatMap((channel) => [
+        ...(channel.requests ?? []).flatMap((r) => r.properties),
+        ...(channel.subscriptions ?? []),
+      ]) ?? []
   const run = async (
     targetPage: number,
     filters?: typeof initialFilters,

@@ -6,7 +6,12 @@ import { Icon } from '@/components/common/icons'
 const itemStyle =
   'flex w-full items-center gap-2 rounded-md p-2 text-left text-sm wrap-anywhere hover:bg-(--canvas) aria-pressed:bg-(--accent-soft) aria-pressed:text-(--accent)'
 
-export type Selection = { device: number; channel?: number; point?: number }
+export type Selection = {
+  device: number
+  channel?: number
+  request?: number
+  point?: number
+}
 
 export function ConfigurationTree({
   devices,
@@ -45,29 +50,69 @@ export function ConfigurationTree({
                 aria-pressed={
                   selected?.device === di &&
                   selected.channel === ci &&
+                  selected.request === undefined &&
                   selected.point === undefined
                 }
                 onClick={() => select({ device: di, channel: ci })}
               >
                 <Icon name="link" size={14} />
                 {protocolName[channel.protocol]}
-                <small className="ml-auto text-(--muted)">
-                  {channel.properties.length}
-                </small>
               </button>
-              {channel.properties.map((point, pi) => (
+              {channel.requests?.map((req, ri) => (
+                <div key={req.id} className="ml-3">
+                  <button
+                    className={itemStyle}
+                    aria-pressed={
+                      selected?.device === di &&
+                      selected.channel === ci &&
+                      selected.request === ri &&
+                      selected.point === undefined
+                    }
+                    onClick={() =>
+                      select({ device: di, channel: ci, request: ri })
+                    }
+                  >
+                    轮询请求 {req.id}
+                  </button>
+                  {req.properties.map((point, pi) => (
+                    <button
+                      key={point.id}
+                      className={itemStyle + ' pl-5'}
+                      aria-pressed={
+                        selected?.device === di &&
+                        selected.channel === ci &&
+                        selected.request === ri &&
+                        selected.point === pi
+                      }
+                      onClick={() =>
+                        select({
+                          device: di,
+                          channel: ci,
+                          request: ri,
+                          point: pi,
+                        })
+                      }
+                    >
+                      <Icon name="activity" size={13} />
+                      {point.remark || point.id}
+                    </button>
+                  ))}
+                </div>
+              ))}
+              {channel.subscriptions?.map((point, pi) => (
                 <button
                   key={point.id}
-                  className={`${itemStyle} pl-5`}
+                  className={itemStyle + ' pl-5'}
                   aria-pressed={
                     selected?.device === di &&
                     selected.channel === ci &&
+                    selected.request === undefined &&
                     selected.point === pi
                   }
                   onClick={() => select({ device: di, channel: ci, point: pi })}
                 >
                   <Icon name="activity" size={13} />
-                  {point.remark || point.id}
+                  订阅 · {point.remark || point.id}
                 </button>
               ))}
             </div>

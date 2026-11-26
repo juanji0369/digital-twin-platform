@@ -1,6 +1,7 @@
 import type {
   Channel,
   Configuration,
+  CollectionRequest,
   Fields,
   Point,
   Protocol,
@@ -87,28 +88,72 @@ const framingFields: Field[] = [
   },
 ]
 
-export const tcpRequestFields: Field[] = [
-  { key: 'requestHex', label: '请求字节（十六进制）', required: true },
-  {
+export function requestFields(protocol: Protocol): Field[] {
+  const interval: Field = {
     key: 'samplingInterval',
     label: '请求采样间隔 (ms)',
     kind: 'number',
     required: true,
-  },
-  ...framingFields,
-]
-
-export type TCPRequestDraft = Fields & { id: string }
-export function tcpRequests(config: Fields): TCPRequestDraft[] {
-  return Array.isArray(config.requests) ? config.requests : []
+  }
+  if (protocol === 'TCP_CLIENT')
+    return [
+      interval,
+      { key: 'requestHex', label: '请求字节（十六进制）', required: true },
+      ...framingFields,
+    ]
+  if (protocol === 'MODBUS_TCP')
+    return [
+      interval,
+      ...[
+        ['slaveId', '从站地址'],
+        ['functionCode', '功能码'],
+        ['startAddress', '起始地址'],
+        ['quantity', '读取数量'],
+      ].map(([key, label]): Field => ({
+        key,
+        label,
+        kind: 'number',
+        required: true,
+      })),
+    ]
+  return [interval]
 }
-
-export function newTCPRequest(id: string): TCPRequestDraft {
-  return {
+export function canPoll(protocol: Protocol) {
+  return (
+    protocol === 'MODBUS_TCP' ||
+    protocol === 'TCP_CLIENT' ||
+    protocol === 'OPC_UA'
+  )
+}
+export function canSubscribe(protocol: Protocol) {
+  return protocol === 'TCP' || protocol === 'MQTT' || protocol === 'OPC_UA'
+}
+export function newRequest(protocol: Protocol, id: string): CollectionRequest {
+  const request: CollectionRequest = {
     id,
     samplingInterval: 1000,
-    framing: { mode: 'delimiter', delimiter: '\n', maxFrameLength: 128 },
+    properties: [],
   }
+  if (protocol === 'MODBUS_TCP')
+    return {
+      ...request,
+      slaveId: 1,
+      functionCode: 3,
+      startAddress: 0,
+      quantity: 1,
+    }
+  if (protocol === 'TCP_CLIENT')
+    return {
+      ...request,
+      framing: { mode: 'delimiter', delimiter: '\n', maxFrameLength: 128 },
+    }
+  return request
+}
+export function allPoints(channel: Channel) {
+  return [
+    ...(channel.requests ?? []).flatMap((r) => r.properties),
+    ...(channel.subscriptions ?? []),
+  ]
 }
 
 export const connections: Record<Protocol, Field[]> = {
@@ -197,16 +242,18 @@ const tcpPointFields: Field[] = [
 
 export const points: Record<Protocol, Field[]> = {
   TCP: tcpPointFields,
-  TCP_CLIENT: [
-    { key: 'requestId', label: '关联请求', required: true },
-    ...tcpPointFields,
-  ],
+  TCP_CLIENT: tcpPointFields,
   MODBUS_TCP: [
-    { key: 'slaveId', label: '从站地址', kind: 'number', required: true },
-    { key: 'functionCode', label: '功能码', kind: 'number', required: true },
-    { key: 'address', label: '读取地址', kind: 'number', required: true },
-    { ...typed, choices: [...typed.choices, 'bool'] },
-    { ...order, required: (values) => Number(values.functionCode) >= 3 },
+    { key: 'offset', label: '请求内偏移', kind: 'number', required: true },
+    {
+      ...typed,
+      choices: [...typed.choices.filter((t) => t !== 'text'), 'bool'],
+    },
+    {
+      ...order,
+      required: (v) => v.dataType !== 'bool',
+      showWhen: (v) => v.dataType !== 'bool',
+    },
     ...rangeFields,
   ],
   MQTT: [
@@ -224,25 +271,7 @@ export const points: Record<Protocol, Field[]> = {
   ],
   OPC_UA: [
     { key: 'nodeId', label: '节点 ID', required: true },
-    {
-      key: 'mode',
-      label: '读取模式',
-      choices: ['poll', 'subscribe'],
-      required: true,
-    },
-    {
-      key: 'publishingInterval',
-      label: '订阅发布间隔 (ms)',
-      kind: 'number',
-      required: true,
-    },
-    {
-      key: 'samplingInterval',
-      label: '订阅采样间隔 (ms)',
-      showWhen: (values) => values.mode === 'subscribe',
-      kind: 'number',
-      required: true,
-    },
+    { key: 'publishingInterval', label: '订阅发布间隔 (ms)', kind: 'number' },
     ...rangeFields,
   ],
 }
@@ -286,7 +315,6 @@ export function defaultConnection(protocol: Protocol): Fields {
       return {
         host: '127.0.0.1',
         timeout: 2000,
-        requests: [newTCPRequest('req-1')],
       }
     case 'MODBUS_TCP':
       return { host: '127.0.0.1', port: 1502, timeout: 2000 }
@@ -311,11 +339,10 @@ export function defaultConnection(protocol: Protocol): Fields {
 export function defaultPoint(
   protocol: Protocol,
   id: string = crypto.randomUUID(),
-  requestId?: string,
+  functionCode?: unknown,
 ): Point {
   const config: Record<Protocol, Fields> = {
     TCP_CLIENT: {
-      requestId,
       byteFrom: 0,
       byteTo: 1,
       dataType: 'text',
@@ -323,11 +350,10 @@ export function defaultPoint(
     },
     TCP: { byteFrom: 0, byteTo: 1, dataType: 'text', encoding: 'utf-8' },
     MODBUS_TCP: {
-      slaveId: 1,
-      functionCode: 3,
-      address: 0,
-      dataType: 'uint16',
-      byteOrder: 'AB',
+      offset: 0,
+      ...(functionCode === 1 || functionCode === 2
+        ? { dataType: 'bool' }
+        : { dataType: 'uint16', byteOrder: 'AB' }),
     },
     MQTT: {
       topic: 'devices/metrics',
@@ -335,12 +361,10 @@ export function defaultPoint(
       payloadType: 'json',
       valuePath: '$.value',
     },
-    OPC_UA: { nodeId: 'ns=2;s=Value', mode: 'poll' },
+    OPC_UA: { nodeId: 'ns=2;s=Value' },
   }
   return {
     id,
-    samplingInterval:
-      protocol === 'MODBUS_TCP' || protocol === 'OPC_UA' ? 1000 : undefined,
     transformType: 'float32',
     storeHistory: true,
     config: config[protocol],
@@ -391,6 +415,10 @@ export function editableConfig(config: Configuration): Configuration {
     return next
   }
 
+  const cleanPoint = (point: Point) => ({
+    ...point,
+    config: withoutEmptyGroups(point.config, ['validRange']),
+  })
   // 较早保存的草稿可能含有清空字段后残留的空对象。
   return {
     ...config,
@@ -399,9 +427,10 @@ export function editableConfig(config: Configuration): Configuration {
       communication: device.communication.map((channel) => ({
         ...channel,
         config: withoutEmptyGroups(channel.config, ['tls', 'auth', 'framing']),
-        properties: channel.properties.map((point) => ({
-          ...point,
-          config: withoutEmptyGroups(point.config, ['validRange']),
+        subscriptions: channel.subscriptions?.map(cleanPoint),
+        requests: channel.requests?.map((r) => ({
+          ...r,
+          properties: r.properties.map(cleanPoint),
         })),
       })),
     })),
@@ -422,7 +451,6 @@ export function visible(field: Field, values: Fields) {
   if (field.key === 'framing.frameLength')
     return read(values, 'framing.mode') === 'fixedLength'
   if (field.showWhen) return field.showWhen(values)
-  if (field.key === 'publishingInterval') return values.mode === 'subscribe'
   if (field.key === 'valuePath') return values.payloadType === 'json'
   if (values.payloadType === 'json' && bytes.includes(field)) return false
   return true
