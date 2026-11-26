@@ -10,8 +10,6 @@ App 管理网关、配置发布和审计。Gateway 独立运行，通过 TCP、M
 | Gateway | Go 1.27.3，启用 CGO，C 编译器，读写数据目录的权限，可访问 App gRPC 及设备网络 |
 | Frontend | Bun 1.3.14 |
 
-macOS 可用 Xcode Command Line Tools 提供编译器。以下命令从仓库根目录运行，示例使用 `127.0.0.1`。
-
 ## 准备 TLS 证书
 
 App 的 HTTPS 和 gRPC 使用同一套服务端证书。证书的 SAN 需包含浏览器和 Gateway 实际连接的域名或 IP。
@@ -30,9 +28,8 @@ App 使用 `data/tls/app/app.pem` 和 `data/tls/app/app.key`。将 `data/tls/ca/
 
 服务器域名或 IP 变化时，用同一个 CA 为新 SAN 签发证书。脚本要求新的输出目录，便于验证新证书后切换 App 的证书路径。私有 CA 有效期为十年，脚本签发的服务端证书有效期为一年。
 
-### 企业 CA 或公共 CA
+### 公共 CA
 
-- **企业 CA**：运行 `./scripts/generate-tls.sh csr data/tls/request DNS:monitor.example.com`。将生成的 `app.csr` 提交给企业 PKI，索取服务器证书、所需中间证书及可信根证书。App 使用服务器证书在前、中间证书在后的 PEM 链，以及生成的 `app.key`。通过企业信任库部署可信根，或把根证书 PEM 提供给 Gateway 的 `APP_CA_CERT`。
 - **公共 CA**：使用具备域名控制权的证书服务，例如用 Certbot 通过 ACME 申请 Let's Encrypt 证书。App 使用签发结果的完整证书链和对应私钥。Gateway 和浏览器信任该 CA 的证书链时使用系统信任库即可。 [Let's Encrypt 申请指南](https://letsencrypt.org/getting-started/)
 
 ## 1. 构建 Frontend
@@ -45,7 +42,7 @@ App 使用 `data/tls/app/app.pem` 和 `data/tls/app/app.key`。将 `data/tls/ca/
 
 ## 2. 启动 App
 
-启动前在部署配置中提供固定管理员的账号、密码哈希和 JWT 签名密钥。登录成功后，App 将 JWT 写入 `HttpOnly` Cookie。 [管理端认证设计](docs/app.md#管理端认证)
+启动前在部署配置中提供固定管理员的账号、密码哈希和 JWT 签名密钥。
 
 首次部署时，可在启动 App 的同一个终端运行以下命令。
 
