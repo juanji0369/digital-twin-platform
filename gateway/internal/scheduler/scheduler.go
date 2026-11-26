@@ -33,7 +33,7 @@ func (q queue) Swap(i, j int) {
 	q[i].index = i
 	q[j].index = j
 }
-func (q *queue) Push(item any)     { t := item.(*entry); t.index = len(*q); *q = append(*q, t) }
+func (q *queue) Push(item any) { t := item.(*entry); t.index = len(*q); *q = append(*q, t) }
 func (q *queue) Pop() any {
 	old := *q
 	i := len(old) - 1
@@ -107,7 +107,12 @@ func (s *Scheduler) UpdateRun(id string, run func(context.Context)) {
 	}
 }
 
-func (s *Scheduler) Remove(id string) <-chan struct{} {
+func (s *Scheduler) Remove(id string) <-chan struct{} { return s.remove(id, true) }
+
+// FinishLastRun 注销后续轮询，已发出的读取仍可消费完整响应并释放连接。
+func (s *Scheduler) FinishLastRun(id string) { s.remove(id, false) }
+
+func (s *Scheduler) remove(id string, cancelRunning bool) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.tasks[id]
@@ -121,7 +126,7 @@ func (s *Scheduler) Remove(id string) <-chan struct{} {
 		heap.Remove(&s.q, e.index)
 	}
 	// 取消在途执行，并把完成通道交给需要等待退出的调用方。
-	if e.cancel != nil {
+	if cancelRunning && e.cancel != nil {
 		e.cancel()
 	}
 	s.signal()

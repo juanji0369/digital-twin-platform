@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
@@ -20,6 +21,8 @@ type mqttDevice struct {
 	cancel     context.CancelFunc
 	cb         Callbacks
 	client     mqtt.Client
+	options    *mqtt.ClientOptions
+	timeout    atomic.Uint32
 	wake       chan struct{}
 	connection chan struct{}
 	wg         sync.WaitGroup
@@ -57,7 +60,9 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 			notify()
 		}).
 		SetDefaultPublishHandler(d.consume)
-	d.client = mqtt.NewClient(opts)
+	d.UpdateConnection(o)
+	opts.SetReconnectingHandler(func(_ mqtt.Client, opts *mqtt.ClientOptions) { opts.SetConnectTimeout(ms(d.timeout.Load())) })
+	d.options = opts
 	d.wg.Go(d.run)
 	return d, nil
 }
@@ -77,13 +82,19 @@ func (d *mqttDevice) Update(points []Point) {
 func (d *mqttDevice) Close() {
 	// 通知重试和订阅循环退出，再断开 MQTT 会话并等待驱动协程结束。
 	d.cancel()
-	d.client.Disconnect(250)
 	d.wg.Wait()
 }
 
 func (d *mqttDevice) run() {
+	defer func() {
+		if d.client != nil {
+			d.client.Disconnect(250)
+		}
+	}()
 	// 首次连接失败由网关按秒重试。等待连接结果时也监听驱动关闭。
 	for d.ctx.Err() == nil {
+		d.options.SetConnectTimeout(ms(d.timeout.Load()))
+		d.client = mqtt.NewClient(d.options)
 		token := d.client.Connect()
 		select {
 		case <-d.ctx.Done():
@@ -280,3 +291,5 @@ func matchTopic(filter, topic string) bool {
 	}
 	return len(target) == len(pattern)
 }
+
+func (d *mqttDevice) UpdateConnection(o model.ConnectionOptions) { d.timeout.Store(o.Timeout) }

@@ -22,8 +22,16 @@ type TCP struct {
 	devices  map[netip.AddrPort]*tcpDevice
 }
 
-func NewTCP(address string) *TCP {
-	return &TCP{address: address, devices: make(map[netip.AddrPort]*tcpDevice)}
+func NewTCP(ctx context.Context, address string) *TCP {
+	t := &TCP{address: address, devices: make(map[netip.AddrPort]*tcpDevice)}
+	context.AfterFunc(ctx, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.listener != nil {
+			t.listener.Close()
+		}
+	})
+	return t
 }
 
 type tcpDevice struct {
@@ -101,11 +109,6 @@ func (d *tcpDevice) Close() {
 	t := d.mgr
 	t.mu.Lock()
 	delete(t.devices, d.peer)
-	// 最后一个设备注销时才结束共享监听。
-	if len(t.devices) == 0 {
-		_ = t.listener.Close()
-		t.listener = nil
-	}
 	if d.conn != nil {
 		_ = d.conn.Close()
 		d.conn = nil
@@ -213,4 +216,22 @@ func tcpFrameResults(points []Point, payload []byte, exchangeCode string) []Resu
 		batch = append(batch, point.Result(at, value, code))
 	}
 	return batch
+}
+
+func (d *tcpDevice) UpdateConnection(o model.ConnectionOptions) {
+	d.mgr.mu.Lock()
+	defer d.mgr.mu.Unlock()
+	if d.options.KeepaliveTimeMs == o.KeepaliveTimeMs {
+		return
+	}
+	d.options.KeepaliveTimeMs = o.KeepaliveTimeMs
+	if c, ok := d.conn.(*net.TCPConn); ok {
+		idle := ms(o.KeepaliveTimeMs)
+		if idle == 0 {
+			idle = 10 * time.Second
+		}
+		if err := c.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: idle}); err != nil {
+			slog.Warn("更新设备保活失败", "peer", d.peer, "error", err)
+		}
+	}
 }

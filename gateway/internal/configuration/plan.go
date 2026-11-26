@@ -8,9 +8,15 @@ import (
 )
 
 type Plan struct {
-	Config  model.Communication
-	Device  string
-	Options model.ConnectionOptions
+	Config        model.Communication
+	Device        string
+	Options       model.ConnectionOptions
+	Subscriptions []drivers.Point
+	Requests      map[string]RequestPlan
+}
+
+type RequestPlan struct {
+	Options model.RequestOptions
 	Points  []drivers.Point
 }
 
@@ -35,17 +41,39 @@ func Prepare(c model.Configuration) (map[string]Plan, error) {
 			if err != nil {
 				return nil, err
 			}
-			p := Plan{Config: comm, Device: device.ID, Options: o}
-			for _, property := range comm.Properties {
-				if property.ID == "" || points[property.ID] {
-					return nil, fmt.Errorf("功能标识重复或缺失: %q", property.ID)
+			p := Plan{Config: comm, Device: device.ID, Options: o, Requests: map[string]RequestPlan{}}
+			parsePoints := func(properties []model.Property) ([]drivers.Point, error) {
+				var parsed []drivers.Point
+				for _, property := range properties {
+					if property.ID == "" || points[property.ID] {
+						return nil, fmt.Errorf("功能标识重复或缺失: %q", property.ID)
+					}
+					points[property.ID] = true
+					options, err := model.DecodeOptions[model.PointOptions](property.Config)
+					if err != nil {
+						return nil, err
+					}
+					parsed = append(parsed, drivers.Point{Device: device.ID, Property: property, Options: options})
 				}
-				points[property.ID] = true
-				point, err := model.DecodeOptions[model.PointOptions](property.Config)
+				return parsed, nil
+			}
+			p.Subscriptions, err = parsePoints(comm.Subscriptions)
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range comm.Requests {
+				if _, exists := p.Requests[r.ID]; exists {
+					return nil, fmt.Errorf("重复请求 %q", r.ID)
+				}
+				options, err := model.ParseRequest(comm.Protocol, r)
 				if err != nil {
 					return nil, err
 				}
-				p.Points = append(p.Points, drivers.Point{Device: device.ID, Property: property, Options: point})
+				items, err := parsePoints(r.Properties)
+				if err != nil {
+					return nil, err
+				}
+				p.Requests[r.ID] = RequestPlan{options, items}
 			}
 			plans[comm.ID] = p
 		}

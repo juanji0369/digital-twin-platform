@@ -57,37 +57,61 @@ func (d *opcDevice) Close() {
 	d.wg.Wait()
 }
 
-func (d *opcDevice) Poll(ctx context.Context, p Point) (float64, string) {
-	// 轮询任务与连接管理协程并行。通过原子指针读取当前已发布的客户端。
+func (d *opcDevice) PollRequest(ctx context.Context, _ model.RequestOptions, points []Point) {
+	nodes := make([]*ua.ReadValueID, 0, len(points))
+	positions := make([]int, 0, len(points))
+	codes := make([]string, len(points))
+	values := make([]float64, len(points))
+	for i, p := range points {
+		id, err := ua.ParseNodeID(p.Options.NodeID)
+		if err != nil {
+			codes[i] = "DECODE_ERROR"
+			continue
+		}
+		nodes = append(nodes, &ua.ReadValueID{NodeID: id, AttributeID: ua.AttributeIDValue})
+		positions = append(positions, i)
+	}
+	if len(nodes) > 0 {
+		results, code := d.readNodes(ctx, nodes)
+		for j, i := range positions {
+			codes[i] = code
+			if code == "" {
+				values[i], codes[i] = opcValue(points[i].Options.NodeID, results[j])
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	at := model.Now()
+	batch := make([]Result, len(points))
+	for i, p := range points {
+		batch[i] = p.Result(at, values[i], codes[i])
+	}
+	d.cb.Batch(ctx, batch)
+}
+func (d *opcDevice) readNodes(ctx context.Context, nodes []*ua.ReadValueID) ([]*ua.DataValue, string) {
 	c := d.client.Load()
 	if c == nil || c.State() != opcua.Connected {
-		return 0, "CONNECTION_ERROR"
-	}
-	id, err := ua.ParseNodeID(p.Options.NodeID)
-	if err != nil {
-		return 0, "DECODE_ERROR"
+		return nil, "CONNECTION_ERROR"
 	}
 	ctx, cancel := context.WithTimeout(ctx, ms(d.options.Timeout))
 	defer cancel()
-	// 主动读取目标节点的 Value 属性，再把协议返回值转换为统一的采集结果。
-	resp, err := c.Read(ctx, &ua.ReadRequest{TimestampsToReturn: ua.TimestampsToReturnBoth,
-		NodesToRead: []*ua.ReadValueID{{NodeID: id, AttributeID: ua.AttributeIDValue}}})
-	if err != nil && !errors.Is(err, context.Canceled) {
-		slog.Warn("OPC UA 读取失败", "endpoint", d.options.Endpoint, "node", p.Options.NodeID, "error", err)
-	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ua.StatusBadTimeout) {
-		return 0, "TIMEOUT"
-	}
+	resp, err := c.Read(ctx, &ua.ReadRequest{TimestampsToReturn: ua.TimestampsToReturnBoth, NodesToRead: nodes})
 	if err != nil {
-		if c.State() != opcua.Connected {
-			return 0, "CONNECTION_ERROR"
+		slog.Warn("OPC UA 读取失败", "endpoint", d.options.Endpoint, "error", err)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ua.StatusBadTimeout) {
+			return nil, "TIMEOUT"
 		}
-		return 0, "PROTOCOL_ERROR"
+		if c.State() != opcua.Connected {
+			return nil, "CONNECTION_ERROR"
+		}
+		return nil, "PROTOCOL_ERROR"
 	}
-	if len(resp.Results) != 1 {
-		return 0, "PROTOCOL_ERROR"
+	if resp == nil || len(resp.Results) != len(nodes) {
+		return nil, "PROTOCOL_ERROR"
 	}
-	return opcValue(p.Options.NodeID, resp.Results[0])
+	return resp.Results, ""
 }
 
 func opcValue(node string, value *ua.DataValue) (float64, string) {
@@ -270,7 +294,14 @@ type opcSubscription struct {
 }
 
 func sameMonitor(a, b model.PointOptions) bool {
-	return a.NodeID == b.NodeID && a.PublishingInterval == b.PublishingInterval && a.SamplingInterval == b.SamplingInterval
+	return a.NodeID == b.NodeID && publishingInterval(a) == publishingInterval(b)
+}
+
+func publishingInterval(p model.PointOptions) time.Duration {
+	if p.PublishingInterval == 0 {
+		return opcua.DefaultSubscriptionInterval
+	}
+	return ms(p.PublishingInterval)
 }
 
 func (d *opcDevice) run() {
@@ -313,9 +344,7 @@ func (d *opcDevice) reconcile(client *opcua.Client) {
 		// 用最新配置生成目标订阅清单，主动轮询的采集项由调度器处理。
 		target := map[string]Point{}
 		for _, p := range d.load() {
-			if p.Options.Mode == "subscribe" {
-				target[p.Property.ID] = p
-			}
+			target[p.Property.ID] = p
 		}
 		for id, s := range live {
 			p, ok := target[id]
@@ -365,7 +394,7 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 	// 创建订阅和监控节点共享建立超时，后续收包由订阅上下文控制。
 	setup, cancel := context.WithTimeout(ctx, ms(d.options.Timeout))
 	defer cancel()
-	sub, err := c.Subscribe(setup, &opcua.SubscriptionParameters{Interval: ms(o.PublishingInterval)}, notify)
+	sub, err := c.Subscribe(setup, &opcua.SubscriptionParameters{Interval: publishingInterval(o)}, notify)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("OPC UA 创建订阅失败", "node", o.NodeID, "error", err)
@@ -379,9 +408,9 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 		defer done()
 		_ = sub.Cancel(stop)
 	}()
-	// 发布间隔控制服务端发送通知的节奏，节点采样间隔单独配置。
+	// 发布间隔控制服务端发送通知的节奏，节点采样间隔继承订阅发布间隔。
 	request := opcua.NewMonitoredItemCreateRequestWithDefaults(id, ua.AttributeIDValue, 1)
-	request.RequestedParameters.SamplingInterval = float64(o.SamplingInterval)
+	request.RequestedParameters.SamplingInterval = -1
 	resp, err := sub.Monitor(setup, ua.TimestampsToReturnBoth, request)
 	if err == nil {
 		switch {
@@ -422,7 +451,7 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 			at := model.Now()
 			// 监控参数兼容时复用订阅，收到数据后按最新采集项配置生成采样。
 			for _, latest := range d.load() {
-				if latest.Property.ID != p.Property.ID || latest.Options.Mode != "subscribe" || !sameMonitor(o, latest.Options) {
+				if latest.Property.ID != p.Property.ID || !sameMonitor(o, latest.Options) {
 					continue
 				}
 				batch := make([]Result, 0, len(message.MonitoredItems))

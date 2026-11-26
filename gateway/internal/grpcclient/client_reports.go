@@ -44,18 +44,22 @@ func (g *Client) reportSamples(ctx context.Context, c pb.GatewayServiceClient) e
 
 func sampleReport(batch collection.Batch) *pb.CollectionReportReq {
 	r := &pb.CollectionReportReq{Timestamp: batch.Timestamp, Version: batch.Version}
-	for _, s := range batch.Samples {
-		p := &pb.ReportSample{DeviceId: s.DeviceID, PropertyId: s.PropertyID}
-		// 按采样结果选择错误码或数值字段，按配置保留 float32 或 float64 精度。
-		switch {
-		case s.Code != "":
-			p.Result = &pb.ReportSample_Code{Code: s.Code}
-		case s.TransformType == "float64":
-			p.Result = &pb.ReportSample_ValueFloat64{ValueFloat64: *s.Value}
-		default:
-			p.Result = &pb.ReportSample_Value{Value: float32(*s.Value)}
+	for id, points := range batch.Samples {
+		group := &pb.DeviceSamples{DeviceId: id}
+		for _, s := range points {
+			p := &pb.ReportSample{PropertyId: s.PropertyID}
+			// 按采样结果选择错误码或数值字段，按配置保留 float32 或 float64 精度。
+			switch {
+			case s.Code != "":
+				p.Result = &pb.ReportSample_Code{Code: s.Code}
+			case s.TransformType == "float64":
+				p.Result = &pb.ReportSample_ValueFloat64{ValueFloat64: *s.Value}
+			default:
+				p.Result = &pb.ReportSample_Value{Value: float32(*s.Value)}
+			}
+			group.Samples = append(group.Samples, p)
 		}
-		r.Samples = append(r.Samples, p)
+		r.Devices = append(r.Devices, group)
 	}
 	return r
 }

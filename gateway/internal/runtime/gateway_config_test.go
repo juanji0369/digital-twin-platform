@@ -17,11 +17,13 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
-type constantDriver struct{}
+type constantDriver struct{ cb drivers.Callbacks }
 
-func (constantDriver) Poll(context.Context, drivers.Point) (float64, string) { return 17, "" }
-func (constantDriver) Update([]drivers.Point)                                {}
-func (constantDriver) Close()                                                {}
+func (d constantDriver) PollRequest(ctx context.Context, _ model.RequestOptions, points []drivers.Point) {
+	d.cb.Batch(ctx, []drivers.Result{points[0].Result(model.Now(), 17, "")})
+}
+func (constantDriver) Update([]drivers.Point) {}
+func (constantDriver) Close()                 {}
 
 func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
@@ -35,8 +37,8 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 		ConfigDir: dir, Timeout: time.Second, Retry: 10 * time.Millisecond,
 		DebounceDelay: time.Hour, SampleCapacity: 10,
 	}, tasks, map[string]drivers.Constructor{
-		"MODBUS_TCP": func(context.Context, model.ConnectionOptions, drivers.Callbacks) (drivers.Driver, error) {
-			return constantDriver{}, nil
+		"MODBUS_TCP": func(_ context.Context, _ model.ConnectionOptions, cb drivers.Callbacks) (drivers.Driver, error) {
+			return constantDriver{cb}, nil
 		},
 	})
 	reports := make(chan collection.Batch, 1)
@@ -45,7 +47,7 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	store := false
 	c := configuration.Empty("g")
 	c.ReportInterval = 10
-	c.Devices = []model.Device{{ID: "d", GatewayID: "g", Communication: []model.Communication{{ID: "MODBUS_TCP:localhost:502", Protocol: "MODBUS_TCP", Config: json.RawMessage(`{"host":"localhost","port":502,"timeout":1000}`), Properties: []model.Property{{ID: "p", SamplingInterval: &interval, StoreHistory: &store, Config: json.RawMessage(`{"slaveId":1,"functionCode":3,"address":0,"dataType":"int16","byteOrder":"AB"}`)}}}}}}
+	c.Devices = []model.Device{{ID: "d", GatewayID: "g", Communication: []model.Communication{{ID: "MODBUS_TCP:localhost:502", Protocol: "MODBUS_TCP", Config: json.RawMessage(`{"host":"localhost","port":502,"timeout":1000}`), Requests: []model.CollectionRequest{{ID: "read", SamplingInterval: interval, Config: json.RawMessage(`{"slaveId":1,"functionCode":3,"startAddress":0,"quantity":1}`), Properties: []model.Property{{ID: "p", StoreHistory: &store, Config: json.RawMessage(`{"offset":0,"dataType":"int16","byteOrder":"AB"}`)}}}}}}}}
 	if err := g.ApplyConfig(ctx, c, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +59,7 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	defer timeout.Stop()
 	select {
 	case report := <-reports:
-		sample := report.Samples[model.Key{Device: "d", Property: "p"}]
+		sample := report.Samples["d"]["p"]
 		if report.Version != 2 || sample.Value == nil || *sample.Value != 17 {
 			t.Fatalf("unexpected poll report: %+v", report)
 		}

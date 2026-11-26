@@ -32,7 +32,8 @@ func Run(ctx context.Context) error {
 	}
 	defer listener.Close()
 	// 退出信号触发分阶段停机，平台连接要等运行时交付最后一批上报再关闭。
-	life := context.WithoutCancel(ctx)
+	life, stopLife := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopLife()
 	platformCtx, stopPlatform := context.WithCancel(life)
 	defer stopPlatform()
 	tasks := scheduler.New(life, int(c.concurrency))

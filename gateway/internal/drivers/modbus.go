@@ -39,58 +39,77 @@ func Modbus(_ context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 	return &modbusDevice{TCPClientHandler: modbus.NewTCPClientHandler(addr), cb: cb, address: addr, timeout: ms(o.Timeout), idle: idle}, nil
 }
 
-func (d *modbusDevice) Poll(ctx context.Context, p Point) (float64, string) {
-	o := p.Options
+func (d *modbusDevice) PollRequest(ctx context.Context, o model.RequestOptions, points []Point) {
+	data, code := d.readRequest(ctx, o)
+	if ctx.Err() != nil {
+		return
+	}
+	at := model.Now()
+	batch := make([]Result, 0, len(points))
+	for _, p := range points {
+		var value float64
+		quality := code
+		if quality == "" {
+			offset := int(p.Options.Offset)
+			if o.FunctionCode <= 2 {
+				value = float64((data[offset/8] >> uint(offset%8)) & 1)
+			} else {
+				start := offset * 2
+				value, quality = decode(data[start:start+model.Size(p.Options.DataType)], p.Options.DataType, p.Options.ByteOrder)
+			}
+		}
+		batch = append(batch, p.Result(at, value, quality))
+	}
+	d.cb.Batch(ctx, batch)
+}
+
+func (d *modbusDevice) readRequest(ctx context.Context, o model.RequestOptions) ([]byte, string) {
 	// 同连接的轮询由调度器串行执行，每次请求可以切换站号。
 	d.SlaveId = o.SlaveID
 	d.request = ctx
 	client := modbus.NewClient2(d, d)
 	var b []byte
 	var err error
-	// 每个 Modbus 寄存器占两个字节。线圈和离散输入按单个位读取，寄存器按数据类型所需数量读取。
-	size := uint16(model.Size(o.DataType) / 2)
+	// 一次读取整个请求范围，下属功能从同一响应取位或寄存器。
 	switch o.FunctionCode {
 	case 1:
-		b, err = client.ReadCoils(o.Address, 1)
+		b, err = client.ReadCoils(o.StartAddress, o.Quantity)
 	case 2:
-		b, err = client.ReadDiscreteInputs(o.Address, 1)
+		b, err = client.ReadDiscreteInputs(o.StartAddress, o.Quantity)
 	case 3:
-		b, err = client.ReadHoldingRegisters(o.Address, size)
+		b, err = client.ReadHoldingRegisters(o.StartAddress, o.Quantity)
 	case 4:
-		b, err = client.ReadInputRegisters(o.Address, size)
+		b, err = client.ReadInputRegisters(o.StartAddress, o.Quantity)
 	}
 	if err != nil {
 		// 按取消、超时、连接故障和协议错误分类。取消的请求直接结束，不把停机当作设备故障。
 		if ctx.Err() != nil {
-			return 0, "CONNECTION_ERROR"
+			return nil, "CONNECTION_ERROR"
 		}
-		slog.Warn("Modbus 读取失败", "address", d.address, "slave", o.SlaveID, "register", o.Address, "error", err)
+		slog.Warn("Modbus 读取失败", "address", d.address, "slave", o.SlaveID, "register", o.StartAddress, "error", err)
 		var network net.Error
 		switch {
 		case errors.As(err, &network) && network.Timeout():
 			d.cb.State("TIMEOUT")
-			return 0, "TIMEOUT"
+			return nil, "TIMEOUT"
 		case errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
 			d.cb.State("CONNECTION_ERROR")
-			return 0, "CONNECTION_ERROR"
+			return nil, "CONNECTION_ERROR"
 		default:
 			// 设备仍可通信时，错误体现在采集结果上，连接状态保持正常。
 			d.cb.State("OK")
-			return 0, "PROTOCOL_ERROR"
+			return nil, "PROTOCOL_ERROR"
 		}
 	}
 	d.cb.State("OK")
+	expected := int(o.Quantity) * 2
 	if o.FunctionCode <= 2 {
-		if len(b) != 1 {
-			return 0, "PROTOCOL_ERROR"
-		}
-		// 线圈读取返回一个按位打包的字节，第一个状态在最低位。
-		return float64(b[0] & 1), ""
+		expected = (int(o.Quantity) + 7) / 8
 	}
-	if len(b) != int(size)*2 {
-		return 0, "PROTOCOL_ERROR"
+	if len(b) != expected {
+		return nil, "PROTOCOL_ERROR"
 	}
-	return decode(b, o.DataType, o.ByteOrder)
+	return b, ""
 }
 
 func (d *modbusDevice) Send(req []byte) ([]byte, error) {
@@ -123,14 +142,7 @@ func (d *modbusDevice) Send(req []byte) ([]byte, error) {
 		return raw, err
 	}
 	// 用请求代次区分空闲定时器，避免旧定时器关闭正在复用的连接。
-	generation := d.generation
-	d.timer = time.AfterFunc(d.idle, func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		if d.generation == generation {
-			d.close()
-		}
-	})
+	d.armIdleTimer()
 	return raw, err
 }
 
@@ -166,3 +178,31 @@ func (d *modbusDevice) close() {
 }
 
 func (d *modbusDevice) Close() { d.mu.Lock(); defer d.mu.Unlock(); d.close() }
+
+func (d *modbusDevice) armIdleTimer() {
+	generation := d.generation
+	d.timer = time.AfterFunc(d.idle, func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.generation == generation {
+			d.close()
+		}
+	})
+}
+func (d *modbusDevice) UpdateConnection(o model.ConnectionOptions) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.timeout = ms(o.Timeout)
+	idle := ms(o.IdleTimeout)
+	if idle == 0 {
+		idle = 30 * time.Second
+	}
+	if idle != d.idle {
+		d.idle = idle
+		if d.conn != nil {
+			d.generation++
+			d.timer.Stop()
+			d.armIdleTimer()
+		}
+	}
+}

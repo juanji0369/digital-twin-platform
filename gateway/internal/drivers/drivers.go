@@ -12,12 +12,10 @@ type Driver interface {
 	Close()
 }
 
-type PointPoller interface {
-	Poll(context.Context, Point) (float64, string)
-}
+type ConnectionUpdater interface{ UpdateConnection(model.ConnectionOptions) }
 
 type RequestPoller interface {
-	PollRequest(context.Context, model.TCPRequest, []Point)
+	PollRequest(context.Context, model.RequestOptions, []Point)
 }
 
 type PointSubscriber interface {

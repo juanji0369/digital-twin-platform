@@ -69,7 +69,7 @@ func TestTCPClientRequestBatchesAndReconnects(t *testing.T) {
 			framing.Mode = "delimiter"
 			framing.Delimiter = "\r\n"
 		}
-		client.PollRequest(t.Context(), model.TCPRequest{ID: string(command), Bytes: []byte{command}, Framing: framing}, points)
+		client.PollRequest(t.Context(), model.RequestOptions{ID: string(command), Bytes: []byte{command}, Framing: framing}, points)
 		if len(batch) != 2 || batch[0].Sample.Timestamp != batch[1].Sample.Timestamp || batch[0].Version != 7 {
 			t.Fatalf("request %c: %+v", command, batch)
 		}

@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
@@ -14,7 +15,7 @@ import (
 
 type tcpClient struct {
 	address string
-	timeout time.Duration
+	timeout atomic.Uint32
 	cb      Callbacks
 	mu      sync.Mutex
 	conn    net.Conn
@@ -22,7 +23,9 @@ type tcpClient struct {
 }
 
 func OpenTCPClient(_ context.Context, options model.ConnectionOptions, cb Callbacks) (Driver, error) {
-	return &tcpClient{address: net.JoinHostPort(options.Host, strconv.Itoa(int(options.Port))), timeout: ms(options.Timeout), cb: cb}, nil
+	client := &tcpClient{address: net.JoinHostPort(options.Host, strconv.Itoa(int(options.Port))), cb: cb}
+	client.UpdateConnection(options)
+	return client, nil
 }
 
 func (d *tcpClient) Close() {
@@ -35,7 +38,7 @@ func (d *tcpClient) Close() {
 	}
 }
 
-func (d *tcpClient) PollRequest(ctx context.Context, request model.TCPRequest, points []Point) {
+func (d *tcpClient) PollRequest(ctx context.Context, request model.RequestOptions, points []Point) {
 	payload, err := d.exchange(ctx, request)
 	if ctx.Err() != nil {
 		return
@@ -57,11 +60,12 @@ func (d *tcpClient) PollRequest(ctx context.Context, request model.TCPRequest, p
 	d.cb.Batch(ctx, tcpFrameResults(points, payload, code))
 }
 
-func (d *tcpClient) exchange(ctx context.Context, request model.TCPRequest) (payload []byte, err error) {
+func (d *tcpClient) exchange(ctx context.Context, request model.RequestOptions) (payload []byte, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	timeout := ms(d.timeout.Load())
 	if d.conn == nil {
-		dialer := net.Dialer{Timeout: d.timeout}
+		dialer := net.Dialer{Timeout: timeout}
 		d.conn, err = dialer.DialContext(ctx, "tcp", d.address)
 		if err != nil {
 			return nil, err
@@ -78,7 +82,7 @@ func (d *tcpClient) exchange(ctx context.Context, request model.TCPRequest) (pay
 			d.reader = nil
 		}
 	}()
-	if err = conn.SetDeadline(time.Now().Add(d.timeout)); err != nil {
+	if err = conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return nil, err
 	}
 	if _, err = conn.Write(request.Bytes); err != nil {
@@ -86,4 +90,8 @@ func (d *tcpClient) exchange(ctx context.Context, request model.TCPRequest) (pay
 	}
 
 	return d.reader.readFrame(request.Framing)
+}
+
+func (d *tcpClient) UpdateConnection(o model.ConnectionOptions) {
+	d.timeout.Store(o.Timeout)
 }

@@ -24,7 +24,7 @@ func TestLatePollAfterConfigurationChange(t *testing.T) {
 	p.Version = 2
 	current := p.Result(11, 2, "")
 	g.accept(t.Context(), []drivers.Result{current, old})
-	if sample := g.samples.Take()[current.Sample.Key()]; sample.Value == nil || *sample.Value != 2 {
+	if sample := g.samples.Take()["d"]["p"]; sample.Value == nil || *sample.Value != 2 {
 		t.Fatalf("late old-version result replaced the current sample: %+v", sample)
 	}
 	store, err := records.Open(filepath.Join(t.TempDir(), "history.duckdb"), map[records.Table]records.Policy{records.History: {}})
