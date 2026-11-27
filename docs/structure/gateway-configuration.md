@@ -6,7 +6,7 @@
 
 - `gatewayId`（`string`，必填）。网关 ID。
 - `name`（`string`，必填）。网关名称，去除首尾空白后为 1–100 字符。
-- `reportInterval`（`integer`，可选）。上报间隔，单位为毫秒，默认 1000。
+- `reportInterval`（`integer`，可选）。普通采集上报间隔，单位为毫秒，默认 1000。
 - `devices`（`Device[]`，必填）。完整设备列表，可以为空。
 
 ## 设备
@@ -45,7 +45,7 @@
 - `displayScale`（`float64`，可选，默认 `1`）。展示乘数，使用有限非负的 JSON 数字。App 仅在通过 WebSocket 推送 `samplesReported` 时，将网关提供的 `value` 乘以此值。[展示值处理](../app.md#展示值处理)
 - `transformType`（`string`，可选）。`float32` 或 `float64`，默认 `float32`。
 - `storeHistory`（`boolean`，可选）。App 是否按当前发布配置保存收到的样点，默认 `true`。
-- `reportAllSamples`（`boolean`，可选）。网关是否上报周期内各个时间戳的样点，默认 `false`，即每个功能只保留最新样点。
+- `reportAllSamples`（`boolean`，可选）。网关是否上报每轮累积的各个时间戳的样点。默认 `false`，即每个功能每轮只保留最新样点。
 - `priorityReport`（`boolean`，可选）。是否经重点采集流上报，默认 `false`。
 - `config`（`object`，必填）。字段由所属通信配置的协议决定。
 

@@ -71,6 +71,7 @@ APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tls/app/app.key"
 | `APP_ADMIN_PASSWORD_HASH` | 必填，bcrypt 密码哈希 |
 | `APP_JWT_SECRET` | 必填，至少 32 字节的签名密钥 |
 | `APP_DATABASE_URL` | 必填，由部署环境注入 PostgreSQL 连接串 |
+| `APP_REQUEST_TIMEOUT_MS` | `3000` 毫秒，用于网关代理请求、数据库网络读写及后台批量写入 |
 | `APP_EVENT_RETENTION_DAYS`、`APP_EVENT_RECORD_LIMIT` | `7` 天、`1000000` 条 |
 | `APP_WEB_PATH` | `./frontend/dist` |
 | `APP_HTTP_ADDR` | `127.0.0.1:8443` |

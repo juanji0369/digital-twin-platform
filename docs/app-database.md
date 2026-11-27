@@ -6,6 +6,8 @@ App 使用一个启用 TimescaleDB 扩展的 PostgreSQL 数据库。网关登记
 
 App 启动时从部署环境注入的必填变量 `APP_DATABASE_URL` 读取 PostgreSQL 连接串，通过同一个连接池访问配置、平台事件及历史表。初始化表前查询目标库的 `pg_extension`，确认 `timescaledb` 已启用。缺少扩展时终止启动，并提示使用有权限的账号在目标库执行 `CREATE EXTENSION IF NOT EXISTS timescaledb;`。
 
+连接池的建连和每次网络读写使用 `APP_REQUEST_TIMEOUT_MS`，默认 3000 毫秒。
+
 ## 配置库
 
 `gateway_drafts` 按网关保存一份完整配置草稿，每次保存覆盖该网关的草稿。同一网关的草稿写入和发布在各自事务内锁定网关记录，使发布读取的草稿与后续写入、版本推进和草稿删除使用同一事务。
@@ -16,7 +18,7 @@ App 启动时从部署环境注入的必填变量 `APP_DATABASE_URL` 读取 Post
 | --- | --- | --- | --- | --- | --- |
 | 类型 | TEXT | TEXT | BYTEA | BIGINT | BIGINT |
 | 约束 | 非空，主键 | | | | 正数，默认 1000 |
-| 说明 | 网关 ID | 网关名称 | 接入凭据的 SHA-256 摘要 | 配置版本，未发布为 0，首次发布为 1，后续单调递增 | 上报间隔，单位为毫秒 |
+| 说明 | 网关 ID | 网关名称 | 接入凭据的 SHA-256 摘要 | 配置版本，未发布为 0，首次发布为 1，后续单调递增 | 普通采集上报间隔，单位为毫秒 |
 
 ### gateway_drafts
 

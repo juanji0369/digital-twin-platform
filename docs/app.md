@@ -99,8 +99,9 @@ HTTP 入口在 Cookie 中的 JWT 通过签名和有效期校验后分发受保�
 - `gatewayId`（非空 `string`）。发布配置所属的网关 ID。
 - `version`（`uint64`）。提交后的网关配置版本。
 - `versionAdvanced`（`boolean`）。本次发布是否推进了网关配置版本。
+- `config`（完整配置）。发布事务返回的已提交配置。
 
-`versionAdvanced` 为 `true` 时，gRPC 模块向目标网关发送携带事件 `version` 的 [`ConfigVersionNotification`](gRPC.md#通知最新发布版本)。网关按[配置应用流程](gateway.md#配置应用)主动拉取配置。gRPC 从同一份已提交的配置视图读取网关及对象版本，按[版本规则](gRPC.md#拉取增量配置)返回全量或增量运行配置。网关的生效版本由随后收到的运行快照确认。
+状态模块和历史存储直接使用事件中的 `config` 更新对应网关的运行视图和 `storeHistory` 映射。内存配置更新后安排刷新大屏订阅。`versionAdvanced` 为 `true` 时，gRPC 模块向目标网关发送携带事件 `version` 的 [`ConfigVersionNotification`](gRPC.md#通知最新发布版本)。网关按[配置应用流程](gateway.md#配置应用)主动拉取配置。[增量配置规则](gRPC.md#拉取增量配置)决定返回全量或增量运行配置。网关的生效版本由随后收到的运行快照确认。
 
 ### 大屏功能目录
 
@@ -116,6 +117,8 @@ App 连接一个启用 TimescaleDB 的 PostgreSQL 数据库。配置存储提供
 
 App 在内存中按 `(gatewayId, deviceId, propertyId)` 维护当前已发布的 `storeHistory` 映射。启动时从已发布配置加载，发布事务提交后更新对应网关的映射，配置删除时移除对应条目。历史写入处理每批普通、重点和补传样点时使用同一份当前映射，只有映射值为 `true` 的样点才入库。补传批次的 `version` 随样点入库。
 
+采集历史、状态快照历史和平台事件分别由独立协程批量写入存储。每个写入协程使用各自的接收切片与写入切片。交换切片后批量写入，期间新数据继续追加到接收切片。写入调用结束后清空并复用写入切片。接收切片随积压增长。每次批量写入受 `APP_REQUEST_TIMEOUT_MS` 限制，默认 3000 毫秒。写入失败时记录错误并丢弃该批数据。
+
 ## gRPC 封装
 
 每次调用开始时验证凭据并绑定网关身份。消息中的网关 ID 须与认证身份一致。当前流以网关 ID 和 RPC 方法为键登记，新流替换旧流。旧流的消息丢弃，断开回调只清理本流资源。代理请求按当前流和 `request_id` 关联响应，请求取消、等待超时或流结束时清理在途请求。消息格式和状态码见 [gRPC 接口](gRPC.md)。
@@ -125,7 +128,7 @@ App 在内存中按 `(gatewayId, deviceId, propertyId)` 维护当前已发布的
 | `WatchConfigVersion` | 登记版本通知流。收到 `versionAdvanced` 为 `true` 的 `GatewayConfigPublished` 时，向目标网关发送 `ConfigVersionNotification`。 |
 | `GetConfigDelta` | 按请求版本返回全量或增量运行配置。 |
 | `ReportSamples` | 校验普通采集批次，交给实时处理和历史存储。 |
-| `ReportPrioritySamples` | 校验重点采集批次后立即回执，后续处理同 `ReportSamples`。 |
+| `ReportPrioritySamples` | 校验批次格式，确认该流仍为当前流，将批次分发给实时处理和历史存储订阅者，再在流登记锁外发送回执。回执仅确认 App 已接收该批次。 |
 | `ReportHistoricalSamples` | 校验并写入待处理的历史采集样本。 |
 | `ReportStatusSnapshots` | 校验后分发实时快照，更新运行视图并写入历史和快照审计。 |
 | `ReportHistoricalStatusSnapshots` | 校验后分发补传快照，写入状态历史和快照审计。 |
@@ -157,7 +160,7 @@ App 在内存中按 `(gatewayId, deviceId, propertyId)` 维护当前已发布的
 | 发布内容 | 发布方 | 订阅方及处理 |
 | --- | --- | --- |
 | 网关登记、删除和名称变化 | 网关管理与配置发布 | 状态模块建立或移除运行视图，处理网关名称变化。WebSocket 在视图更新后推送对应消息。 |
-| `GatewayConfigPublished` | 配置发布 | `versionAdvanced` 为 `true` 时，状态模块更新运行视图，gRPC 通知目标网关。WebSocket 每次都按 `gatewayId` [刷新现有订阅的展示乘数](#展示值处理)。 |
+| `GatewayConfigPublished` | 配置发布 | 状态模块和历史存储直接使用 `config` 分别更新运行视图和 `storeHistory` 映射。WebSocket 模块按 `gatewayId` [刷新现有订阅的展示乘数](#展示值处理)。仅在 `versionAdvanced` 为 `true` 时，gRPC 模块通知目标网关。 |
 | 网关上线或离线 | gRPC 封装 | 状态模块更新摘要的 `connection`。 |
 | 网关完整快照 | gRPC 封装 | 状态模块解析并更新摘要和状态索引。历史存储和平台事件模块各自写入完整快照。 |
 | 普通及重点采集批次 | gRPC 封装 | 状态模块更新功能状态，WebSocket 模块按订阅筛选样本，历史存储写入启用历史的样本。 |
@@ -263,4 +266,4 @@ App 处理 `setSampleSubscriptions` 时，按订阅键从当前已发布配置�
 
 启动时加载管理员认证配置，连接 PostgreSQL 并[检测 TimescaleDB 扩展](app-database.md#数据库接入)。检测通过后初始化配置普通表，以及平台事件、采集历史和状态快照历史的超表。读取网关登记与已发布配置并建立初始摘要。启动清理任务，注册进程内订阅后开放 HTTP、WebSocket 和 gRPC。在线状态由网关流更新，运行数据和生效配置索引由后续快照初始化。
 
-停止时关闭新请求入口，结束网关流及浏览器连接，取消在途代理请求，等待已接收的事件与历史写入结束。停止清理任务后关闭 PostgreSQL 连接。
+App 停止清理任务并关闭 gRPC 和 HTTP 服务后，先并行排空采集历史和状态快照历史，再排空平台事件。每个写入流程的排空等待上限为 `APP_REQUEST_TIMEOUT_MS`。超时后取消在途写入，丢弃剩余待写数据。最后关闭 PostgreSQL 连接池。

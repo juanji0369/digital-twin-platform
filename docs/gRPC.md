@@ -94,7 +94,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 - `timestamp`（`uint64`）。响应生成时间。
 - `base_version`（`uint64`）。请求中的本地版本。
 - `version`（`uint64`）。App 当前发布版本，未发布时为 `0`。
-- `report_interval`（`uint32`）。采集上报间隔。
+- `report_interval`（`uint32`）。普通采集上报间隔。
 - `ignore`（`string[]`）。保留完整本地配置的设备 ID。
 - `devices`（`DeviceConfig[]`）。全量或待更新的设备。
   - `id`（`string`）。设备 ID。
@@ -117,7 +117,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 
 - `id`（`string`）。功能 ID。
 - `transform_type`（`TransformType`）。`FLOAT32` 或 `FLOAT64`，默认 `FLOAT32`。
-- `report_all_samples`（`bool`，可选）。为 `true` 时上报周期内各个时间戳的样点，默认 `false`，即每个功能只上报最新样点。
+- `report_all_samples`（`bool`，可选）。为 `true` 时，上报每轮累积的各个时间戳的样点。默认 `false`，即每个功能每轮只上报最新样点。
 - `priority_report`（`bool`，可选）。是否经重点流上报，默认 `false`。
 - `config_json`（`string`）。对应协议的功能参数，编码为 JSON 字符串。
 
@@ -221,7 +221,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 
 ### 上报重点采集批次
 
-`ReportPrioritySamples` 使用双向流。网关发送重点缓存的全部待发条目，按配置版本组织批次。
+`ReportPrioritySamples` 使用双向流。网关按配置版本组织重点采集批次，当前轮次确认完成后立即发送已积压的下一轮数据。App 校验批次并确认该流仍有效，完成批次分发后发送回执。回执仅确认 App 已接收该批次。采集历史异步写入。
 
 **请求 `PrioritySampleReport`**
 
@@ -230,7 +230,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 
 **响应 `PrioritySampleReceipt`**
 
-- `batch_id`（非空 `string`）。回显已接收并通过格式校验的批次标识。App 完成校验后立即回执，采集历史由异步写入流程处理。
+- `batch_id`（非空 `string`）。回显 App 已接收的批次标识。
 
 ### 补传历史采集批次
 
