@@ -1,6 +1,6 @@
 # 工业设备监控平台
 
-App 管理网关、配置发布和审计。Gateway 独立运行，通过 TCP、Modbus TCP、MQTT 和 OPC UA 采集数据并在本地保存历史。Gateway 通过 TLS 连接 App，在同一个 gRPC channel 上发起 unary 调用并建立各功能所需的流。Frontend 提供独立的监控大屏和管理端。
+App 管理网关、配置发布和审计。Gateway 独立运行，通过 TCP、Modbus TCP、MQTT 和 OPC UA 采集数据。Gateway 通过 TLS 连接 App，在同一个 gRPC channel 上发起 unary 调用并建立各功能所需的流。Frontend 提供独立的监控大屏和管理端。
 
 ## 环境
 
@@ -59,6 +59,7 @@ export APP_JWT_SECRET="$(openssl rand -hex 32)"
 完成配置后启动 App。
 
 ```sh
+APP_DATABASE_URL='postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/postgres' \
 CGO_ENABLED=1 APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tls/app/app.key" \
   go run ./app/cmd/app
 ```
@@ -69,6 +70,7 @@ CGO_ENABLED=1 APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tl
 | `APP_ADMIN_USERNAME` | 必填，管理员账号 |
 | `APP_ADMIN_PASSWORD_HASH` | 必填，bcrypt 密码哈希 |
 | `APP_JWT_SECRET` | 必填，至少 32 字节的签名密钥 |
+| `APP_DATABASE_URL` | 接入 PostgreSQL 后必填，由部署环境注入连接串 |
 | `APP_DATA_PATH` | `./data/app` |
 | `APP_WEB_PATH` | `./frontend/dist` |
 | `APP_HTTP_ADDR` | `127.0.0.1:8443` |
@@ -89,8 +91,6 @@ CGO_ENABLED=1 APP_GRPC_ADDR=127.0.0.1:9443 APP_CA_CERT="$PWD/data/tls/ca/ca.pem"
 ```
 
 `read` 等待输入网关 Token，输入后按回车。多个 Gateway 实例需要使用独立的本地数据目录、本机状态端口和 TCP 设备监听端口。
-
-在管理端删除网关会清除该网关在 App 中的配置和接入凭据。重新登记相同 ID 后，使用新 Token 和空的 `GATEWAY_CONFIG_DIR` 启动 Gateway，使其从版本 0 拉取配置。 [网关本地存储](docs/gateway-database.md#配置文件)
 
 | 环境变量 | 默认值 |
 | --- | --- |

@@ -28,11 +28,7 @@
       "connectionTotal": 2,
       "propertyTotal": 2,
       "connectionIssues": [],
-      "storage": {
-        "configDatabase": "OK",
-        "collectionDatabase": "OK",
-        "logFile": "OK"
-      }
+      "collectionDatabase": "OK"
     }
   }
 }

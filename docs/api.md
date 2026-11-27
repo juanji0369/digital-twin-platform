@@ -6,7 +6,7 @@ HTTP 业务消息和 WebSocket 消息使用 JSON。时间戳使用 Unix 毫秒�
 
 ### 媒体类型与响应
 
-HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响应使用文件流。
+HTTP JSON 消息的媒体类型为 `application/json`。
 
 成功响应包含 `code` 和 `data`。以下为删除网关成功的响应示例。
 
@@ -257,7 +257,7 @@ HTTP JSON 消息的媒体类型为 `application/json`。下载接口的成功响
 
 ### 网关查询
 
-App 通过 `SyncStatus` 双向流代理运行状态查询，通过 `QueryHistory` 双向流代理两类历史查询。 [gRPC 接口](gRPC.md#rpc-一览)
+App 通过 `SyncStatus` 代理当前运行状态查询。采集历史和状态快照历史直接查询 App 历史库。 [gRPC 接口](gRPC.md#rpc-一览)
 
 App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照转换为 camelCase JSON。
 
@@ -279,14 +279,14 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 
 #### 查询状态变动历史
 
-`GET /api/gateway/{gatewayId}/status-history`。通过 `StatusHistoryReq` 查询网关本地保存的历史快照。
+`GET /api/gateway/{gatewayId}/status-history`。查询 App 已接收并保存的网关状态快照，按快照生成时间和记录标识排序。
 
 **请求**
 
 - Cookie `admin_token`（必填）。管理员登录凭据。
 - 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
-- 查询参数 `from`（`integer`，必填）。状态变更时间起点，包含。
-- 查询参数 `to`（`integer`，必填）。状态变更时间终点，排除。须大于 `from`。
+- 查询参数 `from`（`integer`，必填）。快照生成时间起点，包含。
+- 查询参数 `to`（`integer`，必填）。快照生成时间终点，排除。须大于 `from`。
 - 查询参数 `page`（`integer`，可选）。页码，从 1 开始，默认 1。
 - 查询参数 `pageSize`（`integer`，必填）。每页记录数，范围为 1–1000。
 
@@ -294,12 +294,11 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 
 **错误响应**
 
-- `503` 网关离线或暂不可用。
-- `504` 等待网关超时。
+- `500` 历史查询失败。
 
 #### 查询采集历史
 
-`GET /api/gateway/{gatewayId}/history`。通过 `HistoryReq` 按设备查询网关本地采集记录，结果按采集时间和功能 ID 排序。同一功能在同一毫秒内只返回最后收到的采集结果。
+`GET /api/gateway/{gatewayId}/history`。按设备查询 App 保存的采集记录，结果按采集时间和功能 ID 排序。同一功能在同一毫秒内只返回最后收到的采集结果。
 
 **请求**
 
@@ -320,60 +319,19 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 
 **错误响应**
 
-- `503` 网关离线或暂不可用。
-- `504` 等待网关超时。
-
-#### 列出网关日志文件
-
-`GET /api/gateway/{gatewayId}/logs/files`。返回当前日志文件和现存轮转文件。当前文件排在首位，轮转文件按轮转时间从新到旧排列。 [gRPC 日志文件列表](gRPC.md#列出日志文件)
-
-**请求**
-
-- Cookie `admin_token`（必填）。管理员登录凭据。
-- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
-
-**响应 `200 OK`**。`data.list` 返回所有可下载文件，没有文件时为 `[]`。每项包含 `fileName`（`string`）和 `size`（`integer`，字节数）。
-
-```json
-{
-  "code": 200,
-  "data": {
-    "list": [
-      { "fileName": "gateway.jsonl", "size": 2048 },
-      { "fileName": "gateway-2026-11-20T00-00-00.000-time.jsonl", "size": 5120 }
-    ]
-  }
-}
-```
-
-**错误响应**
-
-- `404` 网关不存在。
-- `500` 读取日志文件列表失败。
-- `503` 网关离线或日志文件流不可用。
-- `504` 等待网关超时。
-
-#### 下载网关日志
-
-`GET /api/gateway/{gatewayId}/logs`。通过 [AccessLogFiles](gRPC.md#下载日志文件)下载一份网关日志文件。
-
-**请求**
-
-- Cookie `admin_token`（必填）。管理员登录凭据。
-- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
-- 查询参数 `fileName`（`string`，可选）。指定[日志文件列表](#列出网关日志文件)中的文件名，省略时下载当前的 `gateway.jsonl`。
-
-**响应 `200 OK`**。`Content-Type` 为 `application/octet-stream`，`Content-Disposition` 声明下载文件名，`Content-Length` 为文件字节数。响应体为文件原始内容。传输中途失败时中断响应。
-
-**错误响应**
-
-- `400` 文件名不合法。
-- `404` 网关或日志文件不存在。
-- `500` 读取日志失败。
-- `503` 网关离线或下载流不可用。
-- `504` 等待网关超时。
+- `500` 历史查询失败。
 
 ### App 业务事件
+
+#### 列出事件类型
+
+`GET /api/events/types`。一次返回 [App 事件结构](structure/app-event.md#事件类型)定义的全部类型，按类型名称升序排列。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+
+**响应 `200 OK`**。`data.list` 为 `string[]`。
 
 #### 查询业务事件
 
@@ -382,7 +340,7 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 **请求**
 
 - Cookie `admin_token`（必填）。管理员登录凭据。
-- 查询参数 `type`（`string`，可选）。按事件类型筛选。
+- 查询参数 `type`（`string`，可选）。按完整的[事件类型](#列出事件类型)筛选。
 - 查询参数 `from`（`integer`，必填）。事件发生时间起点，包含。
 - 查询参数 `to`（`integer`，必填）。事件发生时间终点，排除。须大于 `from`。
 - 查询参数 `page`（`integer`，可选）。页码，从 1 开始，默认 1。
@@ -484,7 +442,7 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
 
 #### 采集上报（samplesReported）
 
-`data` 包含网关上报批次的 `timestamp` 和当前连接订阅的 `samples` 数组。每条推送样本包含所属设备的 `deviceId`、功能的 `propertyId` 和[上报结果字段](structure/gateway-sample.md#采集数据上报结构)。其中 `value` 为 App 使用当前订阅的展示乘数计算的[展示值](app.md#展示值处理)。无匹配样本时跳过推送。
+`data` 包含网关上报批次的 `timestamp` 和当前连接订阅的 `samples` 数组。每条推送样本包含所属设备的 `deviceId`、功能的 `propertyId`、App 解析后的样点 `timestamp` 和[上报结果字段](structure/gateway-sample.md#采集数据上报结构)。其中 `value` 为 App 使用当前订阅的展示乘数计算的[展示值](app.md#展示值处理)。无匹配样本时跳过推送。
 
 ```json
 {
@@ -496,7 +454,14 @@ App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照�
       {
         "deviceId": "device_001",
         "propertyId": "property_001",
+        "timestamp": 1794355200010,
         "value": 0
+      },
+      {
+        "deviceId": "device_001",
+        "propertyId": "property_002",
+        "timestamp": 1794355200100,
+        "code": "OUT_OF_RANGE"
       }
     ]
   }

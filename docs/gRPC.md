@@ -25,17 +25,26 @@ service GatewayService {
   // 网关携带本地生效版本拉取全量或增量配置。
   rpc GetConfigDelta(ConfigReq) returns (ConfigResp);
 
-  // 网关按上报周期向 App 发送采集批次。
+  // 网关按上报周期发送普通采集批次。
   rpc ReportSamples(stream CollectionReportReq) returns (google.protobuf.Empty);
 
-  // 网关上报运行快照，App 可主动查询当前运行快照。
+  // 网关发送重点采集批次，App 逐批返回接收回执。
+  rpc ReportPrioritySamples(stream PrioritySampleReport) returns (stream PrioritySampleReceipt);
+
+  // 网关发送 本地补传缓存中的待补传普通采集批次。
+  rpc ReportHistoricalSamples(stream CollectionReportReq) returns (google.protobuf.Empty);
+
+  // 网关发送当前及变化后的完整状态快照。
+  rpc ReportStatusSnapshots(stream StatusReportReq) returns (google.protobuf.Empty);
+
+  // 网关补传 本地补传缓存中的待发状态快照。
+  rpc ReportHistoricalStatusSnapshots(stream StatusReportReq) returns (google.protobuf.Empty);
+
+  // 网关实时发送诊断日志。
+  rpc ReportDiagnosticLogs(stream DiagnosticLog) returns (google.protobuf.Empty);
+
+  // App 主动查询网关当前运行快照。
   rpc SyncStatus(stream GatewayStatusMessage) returns (stream AppStatusMessage);
-
-  // App 分页查询网关本地的采集历史和状态变动历史。
-  rpc QueryHistory(stream GatewayHistoryMessage) returns (stream AppHistoryMessage);
-
-  // App 列出或下载网关本地日志文件。
-  rpc AccessLogFiles(stream GatewayLogMessage) returns (stream AppLogMessage);
 }
 ```
 
@@ -43,29 +52,19 @@ service GatewayService {
 
 ### 响应与状态码
 
-unary 直接返回业务响应。服务端流连续返回版本通知。客户端流逐批接收采集数据，网关结束发送后返回一次 RPC 结果。调用或流结束的结果使用 gRPC 状态。
+unary 直接返回业务响应。服务端流连续返回版本通知。客户端流在网关结束发送后返回一次 RPC 结果，成功响应为 `google.protobuf.Empty`。调用或流结束的结果使用 gRPC 状态。
 
-双向流内的业务响应使用以下字段。
+运行状态查询的响应使用以下字段。
 
 - `request_id`（非空 `string`）。请求标识，响应回显对应请求的值。
 - `code`（`uint32`）。响应状态，使用 gRPC 状态码数值。
 
-双向流使用 `oneof` 区分需要承载多种业务消息的消息体。失败响应只携带 `request_id` 和 `code`。
+失败响应只携带 `request_id` 和 `code`。
 
 - `0 OK` 处理成功。
 - `13 INTERNAL` 内部处理失败。
 
 以下 gRPC 示例使用 ProtoJSON，字段名为 camelCase，`uint64` 使用十进制字符串。
-
-### 分页响应
-
-`HistoryResp` 和 `StatusHistoryResp` 共用分页字段。
-
-- `timestamp`（`uint64`）。响应生成时间。
-- `list`（数组）。当前页的记录。无匹配记录或页码超出范围时为空列表。
-- `page`（`uint32`）。请求页码，从 1 开始。
-- `page_size`（`uint32`）。每页最多返回的记录数。
-- `total`（非负整数）。符合筛选条件的记录总数。
 
 ## 配置同步
 
@@ -118,7 +117,8 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 
 - `id`（`string`）。功能 ID。
 - `transform_type`（`TransformType`）。`FLOAT32` 或 `FLOAT64`，默认 `FLOAT32`。
-- `store_history`（`bool`，可选）。是否保存采集历史，默认 `true`。
+- `report_all_samples`（`bool`，可选）。为 `true` 时上报周期内各个时间戳的样点，默认 `false`，即每个功能只上报最新样点。
+- `priority_report`（`bool`，可选）。是否经重点流上报，默认 `false`。
 - `config_json`（`string`）。对应协议的功能参数，编码为 JSON 字符串。
 
 **版本规则**
@@ -158,6 +158,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
               "properties": [
                 {
                   "id": "property_001",
+                  "reportAllSamples": true,
                   "configJson": "{\"offset\":1,\"dataType\":\"float32\",\"byteOrder\":\"ABCD\",\"validRange\":{\"min\":-40,\"max\":125}}"
                 },
                 {
@@ -214,30 +215,40 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 
 ## 采集上报
 
-### 上报采集批次
+### 上报普通采集批次
 
-`ReportSamples` 使用独立的客户端流。上报周期到期时，网关将待上报样本按设备分组，发送一条 `CollectionReportReq`。空批次跳过。
+`ReportSamples` 使用客户端流。上报周期到期时，网关将普通样本按设备分组，发送非空的 [`CollectionReportReq`](structure/gateway-sample.md#采集数据上报结构)。网关以 `Send()` 成功作为发送完成的依据。App 在流结束时返回 RPC 结果。
 
-**请求 `CollectionReportReq`**。消息体见[采集数据上报结构](structure/gateway-sample.md#采集数据上报结构)。
+### 上报重点采集批次
 
-**响应**。网关结束发送后，App 返回一次 RPC 结果。成功响应为 `google.protobuf.Empty`。
+`ReportPrioritySamples` 使用双向流。网关发送重点缓存的全部待发条目，按配置版本组织批次。
 
-## 状态消息
+**请求 `PrioritySampleReport`**
 
-`SyncStatus` 是上报运行快照和查询当前运行状态共用的双向流。
+- `batch_id`（非空 `string`）。由网关生成的批次标识，同一批次用同一标识匹配回执。
+- `report`（`CollectionReportReq`）。[采集批次](structure/gateway-sample.md#采集数据上报结构)。
 
-- 网关发送 `GatewayStatusMessage`，其 `oneof` 按消息选用 `StatusReportReq` 或 `StatusResp`。
-- App 通过 `AppStatusMessage` 发送 `StatusReq`。
+**响应 `PrioritySampleReceipt`**
 
-### 上报运行快照
+- `batch_id`（非空 `string`）。回显已接收并通过格式校验的批次标识。App 完成校验后立即回执，采集历史由异步写入流程处理。
 
-网关向 App 上报当前运行状态，`timestamp` 为所发送快照的生成时间。
+### 补传历史采集批次
 
-**请求 `StatusReportReq`**。消息体为完整[网关快照](structure/gateway-snapshot.md)。
+`ReportHistoricalSamples` 使用客户端流。网关逐批发送 本地补传缓存中的 [`CollectionReportReq`](structure/gateway-sample.md#采集数据上报结构)，保留原采集时间及配置版本。网关以 `Send()` 成功作为删除对应缓存条目的依据。App 在流结束时返回 RPC 结果。
 
-### 查询运行状态
+## 状态快照上报
 
-App 通过目标网关的流读取当前运行状态。
+`ReportStatusSnapshots` 使用客户端流。网关在流就绪时发送当前快照，并在状态变化节流后发送快照。App 在流结束时返回 RPC 结果。
+
+**请求 `StatusReportReq`**。完整[网关状态快照](structure/gateway-snapshot.md)，时间戳为快照生成时间。
+
+### 补传历史状态快照
+
+`ReportHistoricalStatusSnapshots` 使用客户端流。网关按入队顺序逐份发送 本地补传缓存中的 `StatusReportReq`，保留原快照时间和配置版本，以 `Send()` 成功作为删除对应缓存条目的依据。App 将补传快照写入状态历史和快照审计，在流结束时返回 RPC 结果。
+
+## 运行状态查询
+
+`SyncStatus` 是查询网关当前运行状态的双向流。App 发送包含 `StatusReq` 的 `AppStatusMessage`，网关返回包含 `StatusResp` 的 `GatewayStatusMessage`。
 
 **请求 `StatusReq`**
 
@@ -245,77 +256,11 @@ App 通过目标网关的流读取当前运行状态。
 
 **响应 `StatusResp`（`OK`）**。消息体为完整[网关快照](structure/gateway-snapshot.md)，`timestamp` 为状态读取时间。
 
-## 历史查询
+## 诊断日志上报
 
-`QueryHistory` 是采集历史和状态变动历史共用的双向流。
+`ReportDiagnosticLogs` 使用客户端流，网关逐条实时发送日志，App 在流结束时返回 RPC 结果。
 
-- App 发送 `AppHistoryMessage`，其 `oneof` 按查询类型选用 `HistoryReq` 或 `StatusHistoryReq`。
-- 网关发送 `GatewayHistoryMessage`，其 `oneof` 按查询类型选用 `HistoryResp` 或 `StatusHistoryResp`。
-- 两类查询使用同一流上的 `request_id` 配对。请求 ID 在该流的未完成请求中唯一。
+**请求 `DiagnosticLog`**
 
-### 查询采集历史
-
-App 按设备查询网关本地已提交的采集记录。结果按采集时间和功能 ID 排序，同一功能在同一毫秒只保留最后接收的结果。
-
-**请求 `HistoryReq`**
-
-- `device_id`（`string`，必填）。设备 ID。
-- `property_ids`（`string[]`，可选）。功能 ID 列表。为空时查询该设备的全部功能。
-- `from`（`uint64`，必填）。采集时间起点，包含。
-- `to`（`uint64`，必填）。采集时间终点，排除，须大于 `from`。
-- `page`（`uint32`，必填）。页码，从 1 开始。
-- `page_size`（`uint32`，必填）。每页记录数，范围为 1–1000。
-- `timestamp`（`uint64`，必填）。请求生成时间。
-
-**响应 `HistoryResp`（`OK`）**。回显 `request_id`，响应体采用[分页响应](#分页响应)，`list` 为 [`Sample[]`](structure/gateway-sample.md#采集数据结构)，保留每条结果原有的采集时间。
-
-### 查询状态变动历史
-
-App 查询网关本地已提交的历史快照。结果按状态变更触发时间和本地记录 ID 排序。
-
-**请求 `StatusHistoryReq`**
-
-- `from`（`uint64`，必填）。状态变更时间起点，包含。
-- `to`（`uint64`，必填）。状态变更时间终点，排除，须大于 `from`。
-- `page`（`uint32`，必填）。页码，从 1 开始。
-- `page_size`（`uint32`，必填）。每页记录数，范围为 1–1000。
-- `timestamp`（`uint64`，必填）。请求生成时间。
-
-**响应 `StatusHistoryResp`（`OK`）**。回显 `request_id`，响应体采用[分页响应](#分页响应)，`list` 为[网关快照](structure/gateway-snapshot.md)列表，每份快照的 `timestamp` 为状态变更触发时间。
-
-## 日志文件
-
-网关建立 `AccessLogFiles` 双向流。App 通过 `AppLogMessage` 发送 `ListLogFilesReq` 或 `LogFileReq`，网关通过 `GatewayLogMessage` 返回 `ListLogFilesResp` 或 `LogFileResp`。请求 ID 在当前流的未完成请求中唯一，响应回显对应的 ID。
-
-### 列出日志文件
-
-返回当前日志和现存轮转文件。当前日志排在首位，轮转文件按轮转时间从新到旧排列。
-
-**请求 `ListLogFilesReq`**。业务消息体为空。
-
-**响应 `ListLogFilesResp`（`OK`）**。
-
-- `list`（`LogFileInfo[]`）。每项包含 `file_name`（`string`）和 `size`（`uint64`，字节数）。没有文件时为空列表。
-
-**错误响应**
-
-- `13 INTERNAL` 读取日志文件列表失败。
-
-### 下载日志文件
-
-网关按文件顺序分块返回指定文件。
-
-**请求 `LogFileReq`**
-
-- `file_name`（`string`，可选）。日志文件名。省略时下载 `gateway.jsonl`。
-
-**响应 `LogFileResp`（`OK`）**。每条响应回显 `request_id`，通过 `oneof` 依次发送文件信息和内容块。
-
-- `file`（`LogFileInfo`）。首条响应，大小以打开文件时为准。
-- `chunk`（`bytes`）。后续响应每条最多 64 KiB。累计字节数达到 `size` 即完成，空文件只返回文件信息。
-
-**错误响应**
-
-- `3 INVALID_ARGUMENT` 文件名不合法。
-- `5 NOT_FOUND` 日志文件不存在或已被清理。
-- `13 INTERNAL` 文件打开或读取失败。
+- `timestamp`（`uint64`，必填）。日志生成时间。
+- `json_line`（非空 `string`）。单条 JSON Lines 日志正文。

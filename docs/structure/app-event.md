@@ -7,7 +7,7 @@
 - `gatewayId`（`string | null`）。关联的网关 ID，无关联时为 `null`。
 - `deviceId`（`string | null`）。关联的设备 ID，无关联时为 `null`。
 - `propertyId`（`string | null`）。关联的功能 ID，无关联时为 `null`。
-- `occurredAt`（`integer`）。事件发生时间。网关状态事件取快照生成时间。
+- `occurredAt`（`integer`）。事件发生时间。网关状态事件取快照生成时间，网关诊断日志取日志生成时间。
 - `receivedAt`（`integer`）。App 接收消息或生成事件的时间。
 - `details`（`object`）。字段由 `type` 决定。各事件小节中的 JSON 为该类型的 details 示例。
 
@@ -38,7 +38,7 @@
 
 ### gRPC
 
-双向流业务事件的 requestId 对应 [gRPC 消息](../gRPC.md#响应与状态码)中的 request_id。响应事件的 code 使用 gRPC 状态码名称，失败时记录 code 及该交互携带的 requestId。状态上报使用 camelCase 的[网关运行状态](gateway-snapshot.md#runtimestatus)。采集历史查询的目标设备见事件外层 deviceId。
+网关查询事件的 requestId 对应 [gRPC 消息](../gRPC.md#响应与状态码)中的 request_id。响应事件的 code 使用 gRPC 状态码名称，失败时记录 code 及该交互携带的 requestId。状态上报使用 camelCase 的[网关运行状态](gateway-snapshot.md#runtimestatus)。
 
 #### gRPC.Connect
 
@@ -97,12 +97,18 @@
     "connectionTotal": 1,
     "propertyTotal": 1,
     "connectionIssues": [],
-    "storage": {
-      "configDatabase": "OK",
-      "collectionDatabase": "OK",
-      "logFile": "OK"
-    }
+    "collectionDatabase": "OK"
   }
+}
+```
+
+#### gRPC.DiagnosticLog
+
+`gatewayId` 取流的认证身份，`occurredAt` 取日志生成时间。
+
+```json
+{
+  "jsonLine": "{\"level\":\"WARN\",\"msg\":\"设备响应超时\"}"
 }
 ```
 
@@ -129,99 +135,6 @@
   "requestId": "req_005",
   "code": "OK",
   "version": 4
-}
-```
-
-#### gRPC.HistoryReq
-
-```json
-{
-  "requestId": "req_006",
-  "propertyIds": [
-    "property_001"
-  ],
-  "from": 1794355200000,
-  "to": 1794358800000,
-  "page": 1,
-  "pageSize": 20
-}
-```
-
-#### gRPC.HistoryResp
-
-```json
-{
-  "requestId": "req_006",
-  "code": "OK",
-  "page": 1,
-  "pageSize": 20,
-  "recordCount": 8,
-  "total": 8
-}
-```
-
-#### gRPC.StatusHistoryReq
-
-```json
-{
-  "requestId": "req_007",
-  "from": 1794355200000,
-  "to": 1794358800000,
-  "page": 1,
-  "pageSize": 20
-}
-```
-
-#### gRPC.StatusHistoryResp
-
-```json
-{
-  "requestId": "req_007",
-  "code": "OK",
-  "page": 1,
-  "pageSize": 20,
-  "recordCount": 2,
-  "total": 2
-}
-```
-
-#### gRPC.ListLogFilesReq
-
-```json
-{
-  "requestId": "req_011"
-}
-```
-
-#### gRPC.ListLogFilesResp
-
-```json
-{
-  "requestId": "req_011",
-  "code": "OK",
-  "fileCount": 2
-}
-```
-
-#### gRPC.LogFileReq
-
-```json
-{
-  "requestId": "req_010",
-  "fileName": "gateway.jsonl"
-}
-```
-
-#### gRPC.LogFileResp
-
-每次下载结束时记录一次结果。字段 `size` 为已传输字节数。
-
-```json
-{
-  "requestId": "req_010",
-  "code": "OK",
-  "fileName": "gateway.jsonl",
-  "size": 2048
 }
 ```
 
@@ -370,7 +283,7 @@ timestamp 沿用采集批次生成时间。sampleCount 为该连接实际推送�
 ```json
 {
   "requestId": "req_009",
-  "messageType": "HistoryReq",
+  "messageType": "StatusReq",
   "timeoutMs": 3000
 }
 ```
@@ -379,7 +292,7 @@ timestamp 沿用采集批次生成时间。sampleCount 为该连接实际推送�
 
 ```json
 {
-  "database": "configuration.sqlite",
+  "database": "postgresql",
   "operation": "write",
   "message": "配置写入失败"
 }
@@ -414,11 +327,7 @@ timestamp 沿用采集批次生成时间。sampleCount 为该连接实际推送�
       "connectionTotal": 1,
       "propertyTotal": 1,
       "connectionIssues": [],
-      "storage": {
-        "configDatabase": "OK",
-        "collectionDatabase": "OK",
-        "logFile": "OK"
-      }
+      "collectionDatabase": "OK"
     }
   }
 }

@@ -24,14 +24,15 @@
 
 ## 采集数据上报结构
 
-网关通过 `CollectionReportReq` 按设备分组上报同一配置版本的采集结果。同一设备组可以包含不同采集时刻的结果。
+普通上报、重点上报与历史补传均使用 `CollectionReportReq` 按设备分组传递同一配置版本的采集结果。同一设备组可以包含不同采集时刻的结果。
 
 - `timestamp`（`integer`）。网关生成上报批次的时间。
 - `version`（`uint64`）。批次中样本使用的网关生效配置版本。
 - `devices`（非空数组）。每个设备最多一组。
   - `deviceId`（非空 `string`）。设备 ID。
-  - `samples`（非空数组）。该设备在本批次中的功能样本，每个功能最多一条。
+  - `samples`（非空数组）。该设备在本批次中的功能样本。同一功能可以携带多个不同时间戳的样点，同一功能和时间戳只保留最后收到的一条。
     - `propertyId`（非空 `string`）。功能 ID。
+    - `timestamp`（`integer`，可选）。该条采集结果到达网关的时间。省略时使用顶层 `timestamp`。App 优先使用样点时间，缺省时取批次顶层时间。
     - `value`（`number`，条件必填）。采集正常时的有限数值。
     - `code`（非空 `string`，条件必填）。采集异常时的错误码。
     - `transformType`（`string`，条件必填）。`float64` 数值须显式提供，默认的 `float32` 可省略。
@@ -48,7 +49,13 @@
       "samples": [
         {
           "propertyId": "property_001",
+          "timestamp": 1794355200010,
           "value": 23.5
+        },
+        {
+          "propertyId": "property_001",
+          "timestamp": 1794355200030,
+          "value": 23.7
         },
         {
           "propertyId": "property_002",
