@@ -6,7 +6,7 @@ App 管理网关、配置发布和审计。Gateway 独立运行，通过 TCP、M
 
 | 项目 | 开发环境 |
 | --- | --- |
-| App | Go 1.27.3，启用 CGO，C 编译器，读写数据目录的权限，TLS 证书和私钥 |
+| App | Go 1.27.3，已启用 TimescaleDB 的 PostgreSQL 数据库，TLS 证书和私钥 |
 | Gateway | Go 1.27.3，启用 CGO，C 编译器，读写数据目录的权限，可访问 App gRPC 及设备网络 |
 | Frontend | Bun 1.3.14 |
 
@@ -56,11 +56,11 @@ export APP_JWT_SECRET="$(openssl rand -hex 32)"
 
 将生成的哈希和密钥保存到部署配置，重启时复用。更换签名密钥会使已有登录失效。若将 bcrypt 哈希直接写入 Shell 脚本，用单引号包住完整哈希，避免其中的 `$` 被展开。
 
-完成配置后启动 App。
+以下示例连接本机回环地址上未开启 SSL 的 PostgreSQL。请将占位密码替换为部署密码，并在目标数据库中启用 TimescaleDB 扩展。
 
 ```sh
-APP_DATABASE_URL='postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/postgres' \
-CGO_ENABLED=1 APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tls/app/app.key" \
+APP_DATABASE_URL='postgresql://postgres:YOUR_PASSWORD@127.0.0.1:5432/postgres?sslmode=disable' \
+APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tls/app/app.key" \
   go run ./app/cmd/app
 ```
 
@@ -70,8 +70,8 @@ CGO_ENABLED=1 APP_TLS_CERT="$PWD/data/tls/app/app.pem" APP_TLS_KEY="$PWD/data/tl
 | `APP_ADMIN_USERNAME` | 必填，管理员账号 |
 | `APP_ADMIN_PASSWORD_HASH` | 必填，bcrypt 密码哈希 |
 | `APP_JWT_SECRET` | 必填，至少 32 字节的签名密钥 |
-| `APP_DATABASE_URL` | 接入 PostgreSQL 后必填，由部署环境注入连接串 |
-| `APP_DATA_PATH` | `./data/app` |
+| `APP_DATABASE_URL` | 必填，由部署环境注入 PostgreSQL 连接串 |
+| `APP_EVENT_RETENTION_DAYS`、`APP_EVENT_RECORD_LIMIT` | `7` 天、`1000000` 条 |
 | `APP_WEB_PATH` | `./frontend/dist` |
 | `APP_HTTP_ADDR` | `127.0.0.1:8443` |
 | `APP_GRPC_ADDR` | `127.0.0.1:9443` |

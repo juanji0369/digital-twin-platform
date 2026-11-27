@@ -16,8 +16,13 @@ type SampleBatch struct {
 type SnapshotReport struct {
 	Context  context.Context
 	Gateway  *Gateway
-	Session  string
 	Snapshot model.Snapshot
+}
+
+type DiagnosticLog struct {
+	Gateway   string
+	Timestamp uint64
+	Line      string
 }
 
 type SessionChange struct {
@@ -32,18 +37,21 @@ type PublishedScales struct {
 
 // GatewayEvents 在接入时按顺序分发；浏览器筛选、发送及审计写库由各自订阅者异步执行。
 type GatewayEvents struct {
-	Samples   messaging.Topic[SampleBatch]
-	Snapshots messaging.Topic[SnapshotReport]
-	Sessions  messaging.Topic[SessionChange]
-	Summaries messaging.Topic[SummaryRow]
-	Scales    messaging.Topic[PublishedScales]
-	Removed   messaging.Topic[string]
-	Changes   messaging.Topic[StateDelta]
+	HistoricalSamples   messaging.Topic[SampleBatch]
+	HistoricalSnapshots messaging.Topic[SnapshotReport]
+	Diagnostics         messaging.Topic[DiagnosticLog]
+	Samples             messaging.Topic[SampleBatch]
+	Snapshots           messaging.Topic[SnapshotReport]
+	Sessions            messaging.Topic[SessionChange]
+	Summaries           messaging.Topic[SummaryRow]
+	Scales              messaging.Topic[PublishedScales]
+	Removed             messaging.Topic[string]
+	Changes             messaging.Topic[StateDelta]
 }
 
 func (e *GatewayEvents) TrackState() {
 	e.Samples.Subscribe(func(b SampleBatch) { b.Gateway.applySamples(b.Version, b.Timestamp, b.Samples) })
-	e.Snapshots.Subscribe(func(r SnapshotReport) { r.Gateway.applyRuntime(r.Session, r.Snapshot) })
+	e.Snapshots.Subscribe(func(r SnapshotReport) { r.Gateway.applyRuntime(r.Snapshot) })
 	e.Sessions.Subscribe(func(c SessionChange) { c.Gateway.Connection(c.Session, c.State) })
 }
 

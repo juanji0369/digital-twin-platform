@@ -288,7 +288,7 @@ func Compare(old View, previous ConfigurationObjectsByID, next model.Configurati
 				p.Version = candidate
 			}
 		}
-		if p.Property.Remark != before.Property.Remark || p.Property.Unit != before.Property.Unit || p.Property.Scale() != before.Property.Scale() {
+		if p.Property.History() != before.Property.History() || p.Property.Remark != before.Property.Remark || p.Property.Unit != before.Property.Unit || p.Property.Scale() != before.Property.Scale() {
 			result.Changed = true
 		}
 		result.Objects.Properties[key] = p

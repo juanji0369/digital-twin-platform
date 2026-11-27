@@ -1,11 +1,12 @@
 package gatewayview
 
 import (
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"math"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
 type Summary struct {
@@ -17,9 +18,7 @@ type Summary struct {
 	Properties         uint32 `json:"property_total"`
 	UnknownProperties  uint32 `json:"property_unknown"`
 	BadProperties      uint32 `json:"property_issues"`
-	Config             string `json:"config_database"`
 	Collection         string `json:"collection_database"`
-	Log                string `json:"log_file"`
 }
 type SummaryRow struct {
 	ID     string  `json:"gatewayId"`
@@ -155,6 +154,7 @@ func (h *Hub) remove(id string) {
 }
 
 type liveSample struct {
+	Timestamp uint64   `json:"timestamp"`
 	Device    string   `json:"deviceId"`
 	Property  string   `json:"propertyId"`
 	Value     *float64 `json:"value,omitempty"`
@@ -190,7 +190,7 @@ func (h *Hub) RefreshSubscriptions(id string) {
 
 func sampleProcessor(scale float64) func(model.Sample) liveSample {
 	return func(r model.Sample) liveSample {
-		s := liveSample{r.DeviceID, r.PropertyID, nil, r.Code, r.TransformType}
+		s := liveSample{r.Timestamp, r.DeviceID, r.PropertyID, nil, r.Code, r.TransformType}
 		if r.Value != nil {
 			value := *r.Value * scale
 			if math.IsInf(value, 0) {

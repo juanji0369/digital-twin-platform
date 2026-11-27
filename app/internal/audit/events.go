@@ -124,3 +124,42 @@ func (s *Service) Close() {
 func (s *Service) Events(ctx context.Context, filter records.Filter) (records.Page[records.Event], error) {
 	return s.store.Events(ctx, filter)
 }
+
+func (s *Service) Diagnostic(id string, at uint64, line string) {
+	details, _ := json.Marshal(map[string]string{"jsonLine": line})
+	s.enqueue(records.Event{ID: model.ID(), GatewayID: &id, Type: "gRPC.DiagnosticLog", OccurredAt: at, ReceivedAt: model.Now(), Details: details})
+}
+
+// 接口返回与审计写入共用的事件契约，按名称排序供管理端筛选。
+func EventTypes() []string {
+	return []string{
+		"api.req",
+		"api.resp",
+		"config.publish",
+		"gRPC.CollectionReportReq",
+		"gRPC.ConfigReq",
+		"gRPC.ConfigResp",
+		"gRPC.ConfigVersionNotification",
+		"gRPC.Connect",
+		"gRPC.DiagnosticLog",
+		"gRPC.Disconnect",
+		"gRPC.StatusReportReq",
+		"gRPC.StatusReq",
+		"gRPC.StatusResp",
+		"gateway.create",
+		"gateway.delete",
+		"gateway.rotateToken",
+		"runtime.gatewaySendError",
+		"runtime.gatewayTimeout",
+		"runtime.internalError",
+		"runtime.storageError",
+		"ws.connect",
+		"ws.disconnect",
+		"ws.error",
+		"ws.gatewayCreated",
+		"ws.gatewayDeleted",
+		"ws.samplesReported",
+		"ws.setSampleSubscriptions",
+		"ws.snapshot",
+	}
+}

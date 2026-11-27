@@ -15,11 +15,14 @@ import (
 type Method string
 
 const (
-	Status   Method = "SyncStatus"
-	Samples  Method = "ReportSamples"
-	History  Method = "QueryHistory"
-	Logs     Method = "AccessLogFiles"
-	Versions Method = "WatchConfigVersion"
+	Status              Method = "SyncStatus"
+	Samples             Method = "ReportSamples"
+	HistoricalSamples   Method = "ReportHistoricalSamples"
+	PrioritySamples     Method = "ReportPrioritySamples"
+	Snapshots           Method = "ReportStatusSnapshots"
+	HistoricalSnapshots Method = "ReportHistoricalStatusSnapshots"
+	Diagnostics         Method = "ReportDiagnosticLogs"
+	Versions            Method = "WatchConfigVersion"
 )
 
 type streamKey struct {
@@ -42,12 +45,12 @@ type Stream struct {
 }
 type ProxyRequest struct {
 	ID      string
-	Body    any
+	Body    *pb.StatusReq
 	Context context.Context
 	replies chan Reply
 }
 type Reply struct {
-	Body any
+	Body *pb.StatusResp
 	Code uint32
 }
 
@@ -58,7 +61,7 @@ func (s *Service) OpenStream(ctx context.Context, id, token string, method Metho
 		return nil, ErrInvalidCredentials
 	}
 	key := streamKey{id, method}
-	// 按网关和业务类型替换旧流。采集流重连时，历史查询流仍可继续处理请求。
+	// 按网关和业务类型替换旧流。采集流重连时，状态查询仍可继续处理请求。
 	if previous := s.streams[key]; previous != nil {
 		previous.cancel()
 	}
@@ -87,63 +90,52 @@ func (s *Service) CloseStream(st *Stream) {
 		s.Events.Sessions.Publish(gatewayview.SessionChange{Gateway: st.View, Session: st.ID, State: "offline"})
 	}
 }
-func (s *Service) Proxy(ctx context.Context, id string, method Method, body any, consume func(any) (bool, error)) (err error) {
+func (s *Service) Runtime(ctx context.Context, id string) (out *pb.StatusResp, err error) {
 	s.mu.Lock()
-	st := s.streams[streamKey{id, method}]
+	st := s.streams[streamKey{id, Status}]
 	s.mu.Unlock()
 	if st == nil {
-		return ErrGatewayOffline
+		return nil, ErrGatewayOffline
 	}
-	// 发送请求和等待全部回复共用一个超时期限。
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	req := ProxyRequest{ID: model.ID(), Body: body, Context: ctx, replies: make(chan Reply)}
-	trace := traceRequest(req)
-	s.Record("gRPC."+trace.message+"Req", id, trace.device, trace.request)
-	// 请求结束时记录一次最终响应。下载写入累计字节数，超时另外记录网关超时事件。
+	req := ProxyRequest{ID: model.ID(), Context: ctx, Body: &pb.StatusReq{Timestamp: model.Now()}, replies: make(chan Reply)}
+	s.Record("gRPC.StatusReq", id, "", map[string]any{"requestId": req.ID})
 	defer func() {
 		code := ErrorCode(err)
-		trace.result["code"] = code.String()
-		if trace.message == "LogFile" {
-			trace.result["size"] = trace.bytes
-			trace.result["fileName"] = trace.file
+		details := map[string]any{"requestId": req.ID, "code": code.String()}
+		if out != nil {
+			details["version"] = out.Version
 		}
-		s.Record("gRPC."+trace.message+"Resp", id, trace.device, trace.result)
+		s.Record("gRPC.StatusResp", id, "", details)
 		if code == codes.DeadlineExceeded {
-			s.Record("runtime.gatewayTimeout", id, trace.device, map[string]any{"requestId": req.ID, "messageType": trace.message + "Req", "timeoutMs": s.timeout.Milliseconds()})
+			s.Record("runtime.gatewayTimeout", id, "", map[string]any{"requestId": req.ID, "messageType": "StatusReq", "timeoutMs": s.timeout.Milliseconds()})
 		}
 	}()
-
 	st.mu.Lock()
-	// 先用请求 ID 登记回复通道。即使网关立即返回，也能找到正在等待的请求。
 	st.pending[req.ID] = &req
 	st.mu.Unlock()
-	// 成功、取消或超时都会清理等待表，避免迟来的回复再占用资源。
 	defer func() { st.mu.Lock(); delete(st.pending, req.ID); st.mu.Unlock() }()
 	select {
 	case <-st.Context.Done():
-		return ErrGatewayOffline
+		return nil, ErrGatewayOffline
 	case <-ctx.Done():
-		return status.FromContextError(ctx.Err()).Err()
+		return nil, status.FromContextError(ctx.Err()).Err()
 	case st.Requests <- req:
 	}
-	for {
-		select {
-		case <-st.Context.Done():
-			return ErrGatewayOffline
-		case <-ctx.Done():
-			return status.FromContextError(ctx.Err()).Err()
-		case r := <-req.replies:
-			if r.Code != 0 {
-				return status.Error(codes.Code(r.Code), "网关查询失败")
-			}
-			trace.received(r.Body)
-			// 历史查询收到一页就结束，日志下载需要继续接收数据块，由调用方判断何时收完。
-			done, err := consume(r.Body)
-			if err != nil || done {
-				return err
-			}
+	select {
+	case <-st.Context.Done():
+		return nil, ErrGatewayOffline
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	case r := <-req.replies:
+		if r.Code != 0 {
+			return nil, status.Error(codes.Code(r.Code), "网关查询失败")
 		}
+		if r.Body == nil || r.Body.GatewayId != id {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return r.Body, nil
 	}
 }
 func (st *Stream) Reply(id string, r Reply) {
@@ -159,20 +151,6 @@ func (st *Stream) Reply(id string, r Reply) {
 	case <-st.Context.Done():
 	case req.replies <- r:
 	}
-}
-
-func (s *Service) Runtime(ctx context.Context, id string) (*pb.StatusResp, error) {
-	var out *pb.StatusResp
-	err := s.Proxy(ctx, id, Status, &pb.StatusReq{Timestamp: model.Now()}, func(body any) (bool, error) {
-		// 平台查询的是目标网关当前的完整状态，回复类型和网关身份都必须匹配。
-		resp, ok := body.(*pb.StatusResp)
-		if !ok || resp == nil || resp.GatewayId != id {
-			return true, io.ErrUnexpectedEOF
-		}
-		out = resp
-		return true, nil
-	})
-	return out, err
 }
 
 // 每次发布都保留版本号。通知流在锁外发送，慢网关不会阻塞下一笔配置事务。

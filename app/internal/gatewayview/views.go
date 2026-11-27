@@ -17,12 +17,13 @@ type Gateway struct {
 	summary             Summary
 	track               gatewayStateTracking
 	channels            map[connectionKey]struct{}
+	historyEnabled      map[model.Key]bool
 	displayScales       map[model.Key]float64
 	configPoints        map[model.Key]connectionKey
 }
 
 func New(id string, version uint64, config model.Configuration, events *GatewayEvents) *Gateway {
-	g := &Gateway{id: id, events: events, summary: Summary{Connection: "unknown", Config: "unknown", Collection: "unknown", Log: "unknown"}}
+	g := &Gateway{id: id, events: events, summary: Summary{Connection: "unknown", Collection: "unknown"}}
 	g.refreshViewFromPublishedConfig(version, config)
 	g.events.Scales.Publish(PublishedScales{g.id, g.displayScales})
 	g.publishSummary()
@@ -44,6 +45,7 @@ func (g *Gateway) refreshViewFromPublishedConfig(version uint64, config model.Co
 	g.name = config.Name
 	g.channels = make(map[connectionKey]struct{})
 	g.displayScales = make(map[model.Key]float64)
+	g.historyEnabled = make(map[model.Key]bool)
 	g.configPoints = make(map[model.Key]connectionKey)
 	for _, d := range config.Devices {
 		for _, c := range d.Communication {
@@ -53,6 +55,7 @@ func (g *Gateway) refreshViewFromPublishedConfig(version uint64, config model.Co
 				key := model.Key{Device: d.ID, Property: p.ID}
 				g.configPoints[key] = ch
 				g.displayScales[key] = p.Scale()
+				g.historyEnabled[key] = p.History()
 			}
 		}
 	}
@@ -117,22 +120,20 @@ func storageStatus(code string) string {
 		return code
 	}
 }
-func (g *Gateway) applyRuntime(session string, s model.Snapshot) {
+func (g *Gateway) applyRuntime(s model.Snapshot) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	// 只接受当前状态流的快照，并丢弃时间更早的上报，避免大屏状态倒退。
-	if g.session == "" || session != g.session || s.Timestamp < g.snapshotAt {
+	// 流身份已在接收入口核对。旧快照只进入审计和历史。
+	if g.removed || s.Timestamp < g.snapshotAt {
 		return
 	}
 	g.snapshotAt = s.Timestamp
 	status := s.Status
 	v := &g.summary
 	var delta StateDelta
-	config, collection, log := storageStatus(status.Storage.Config.Status), storageStatus(status.Storage.Collection.Status), storageStatus(status.Storage.Log.Status)
-	delta.add("storage", "", "config_database", v.Config, config, s.Timestamp)
+	collection := storageStatus(status.CollectionDatabase)
 	delta.add("storage", "", "collection_database", v.Collection, collection, s.Timestamp)
-	delta.add("storage", "", "log_file", v.Log, log, s.Timestamp)
-	v.Config, v.Collection, v.Log = config, collection, log
+	v.Collection = collection
 
 	// 版本无法对应时保留整份连接和功能状态，下一次匹配后再比较变化。
 	if s.Version == g.version {
@@ -166,11 +167,18 @@ func (g *Gateway) applySamples(version, at uint64, items []model.Sample) {
 	}
 	var delta StateDelta
 	old := g.summary
+	// 每个功能只用本批最新样点计算一次状态变化。
+	latest := make(map[model.Key]model.Sample, len(items))
 	for _, r := range items {
+		if r.Timestamp >= latest[r.Key()].Timestamp {
+			latest[r.Key()] = r
+		}
+	}
+	for _, r := range latest {
 		key := r.Key()
 		p, ok := t.points[key]
 		// 连接恢复前的采样不能解除未知状态。同一功能已有较新结果时，也跳过迟到的旧批次。
-		if !ok || t.connections.state(p.channel) != "ok" || at <= t.recovered[p.channel] || at < p.at {
+		if !ok || t.connections.state(p.channel) != "ok" || at <= t.recovered[p.channel] || r.Timestamp <= t.recovered[p.channel] || r.Timestamp < p.at {
 			continue
 		}
 		// 先扣除该功能原先占用的计数，再按本次结果归类，连续上报同一故障也只算一个异常功能。
@@ -182,17 +190,29 @@ func (g *Gateway) applySamples(version, at uint64, items []model.Sample) {
 			g.summary.BadProperties--
 		}
 		before := p.state
-		p.at = at
+		p.at = r.Timestamp
 		p.state = "ok"
 		if r.Code != "" {
 			p.state = r.Code
 			g.summary.BadProperties++
 		}
-		delta.add("property", key.Device, key.Property, before, p.state, at)
+		delta.add("property", key.Device, key.Property, before, p.state, r.Timestamp)
 		t.points[key] = p
 	}
 	g.publishDelta(delta)
 	if old != g.summary {
 		g.publishSummary()
 	}
+}
+
+func (g *Gateway) historySamples(items []model.Sample) (string, []model.Sample) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var selected []model.Sample
+	for _, p := range items {
+		if g.historyEnabled[p.Key()] {
+			selected = append(selected, p)
+		}
+	}
+	return g.id, selected
 }

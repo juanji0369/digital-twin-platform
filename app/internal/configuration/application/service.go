@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-
 	"errors"
 	"fmt"
 
@@ -87,7 +86,7 @@ func (s *Service) recordStorageError(id, operation string, err error) {
 		errors.Is(err, domain.ErrGatewayNotFound) || errors.Is(err, domain.ErrNoDraft) {
 		return
 	}
-	s.audit("runtime.storageError", id, map[string]string{"database": "configuration.sqlite", "operation": operation, "message": err.Error()})
+	s.audit("runtime.storageError", id, map[string]string{"database": "postgresql", "operation": operation, "message": err.Error()})
 }
 
 func (s *Service) Published(ctx context.Context, id string) (domain.View, error) {
@@ -126,11 +125,7 @@ func (s *Service) Publish(ctx context.Context, id string) (uint64, error) {
 		view, changed, newVersion, err := s.repo.Publish(ctx, id)
 		// 发布事务成功且内容有变化时，才刷新内存配置并记录发生变化的字段。
 		if err == nil && changed {
-			if newVersion {
-				s.events.Published.Publish(domain.GatewayConfigPublished{GatewayID: id, Version: view.Version})
-			} else {
-				s.events.DisplayChanged.Publish(view)
-			}
+			s.events.Published.Publish(domain.GatewayConfigPublished{GatewayID: id, Version: view.Version, VersionAdvanced: newVersion})
 			s.audit("config.publish", id, map[string]any{"version": view.Version, "changedPaths": view.Changes})
 		}
 		return view.Version, err

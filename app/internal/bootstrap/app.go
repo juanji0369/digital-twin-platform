@@ -24,7 +24,7 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	grpcapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/grpc"
 	httpapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/http"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/storage"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -32,13 +32,6 @@ import (
 )
 
 func Run(ctx context.Context) error {
-	data, err := filepath.Abs(settings.Env("APP_DATA_PATH", "./data/app"))
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(data, 0700); err != nil {
-		return err
-	}
 	certPath, keyPath := os.Getenv("APP_TLS_CERT"), os.Getenv("APP_TLS_KEY")
 	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
@@ -54,11 +47,7 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	archiveAge, err := settings.Millis("APP_ARCHIVE_AGE_MS", 3600000)
-	if err != nil {
-		return err
-	}
-	archiveEvery, err := settings.Millis("APP_ARCHIVE_INTERVAL_MS", 60000)
+	cleanupEvery, err := settings.Millis("APP_ARCHIVE_INTERVAL_MS", 60000)
 	if err != nil {
 		return err
 	}
@@ -74,17 +63,15 @@ func Run(ctx context.Context) error {
 	if _, err = os.Stat(filepath.Join(static, "index.html")); err != nil {
 		return fmt.Errorf("读取 Web 构建：%w", err)
 	}
-	// 先打开存放网关登记和配置的 SQLite 库，再打开按保留策略归档的事件库。
-	repo, err := conf.Open(filepath.Join(data, "configuration.sqlite"), nil)
+	events, err := storage.Open(ctx, os.Getenv("APP_DATABASE_URL"), days, limit)
 	if err != nil {
 		return err
 	}
-	defer repo.Close()
-	events, err := records.Open(filepath.Join(data, "events.duckdb"), map[records.Table]records.Policy{records.Events: {Retention: time.Duration(days) * 24 * time.Hour, Limit: limit}})
+	defer events.DB.Close()
+	repo, err := conf.New(events.DB)
 	if err != nil {
 		return err
 	}
-	defer events.Close()
 	users, err := accounts.New(os.Getenv("APP_ADMIN_USERNAME"), os.Getenv("APP_ADMIN_PASSWORD_HASH"), os.Getenv("APP_JWT_SECRET"))
 	if err != nil {
 		return err
@@ -100,6 +87,9 @@ func Run(ctx context.Context) error {
 	logger := exceptions.NewLogger()
 	defer logger.Close()
 	sessions := connectivity.New(timeout, auditing.PublishDevice, logger.Publish)
+	writes := gatewayview.SubscribeHistory(&sessions.Events, events)
+	defer writes()
+	sessions.Events.Diagnostics.Subscribe(func(l gatewayview.DiagnosticLog) { auditing.Diagnostic(l.Gateway, l.Timestamp, l.Line) })
 	receiver := gatewayview.NewReceiver(&sessions.Events, auditing)
 	// 重建每个已登记网关的凭据摘要和大屏视图，使 App 重启后也能列出尚未重连的网关。
 	for _, item := range registry {
@@ -114,7 +104,7 @@ func Run(ctx context.Context) error {
 	defer config.Close()
 	sessions.SubscribeConfiguration(configEvents, config.Published)
 	mux := http.NewServeMux()
-	httpapi.New(config, sessions, auditing, users).Register(mux)
+	httpapi.New(config, sessions, auditing, users, events).Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"code":404,"message":"接口不存在"}`, 404)
@@ -157,12 +147,12 @@ func Run(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ticker := time.NewTicker(archiveEvery)
+		ticker := time.NewTicker(cleanupEvery)
 		defer ticker.Stop()
-		// 启动后立即执行一次事件维护，此后按周期归档早于时间阈值的事件并应用保留策略。
+		// 时间保留由 TimescaleDB 执行。App 定期按日期清理超过数量上限的事件。
 		for {
-			if err := events.Maintain(maintenance, uint64(time.Now().Add(-archiveAge).UnixMilli())); err != nil && maintenance.Err() == nil {
-				slog.Error("App 事件归档失败", "error", err)
+			if err := events.Maintain(maintenance); err != nil && maintenance.Err() == nil {
+				slog.Error("App 事件清理失败", "error", err)
 			}
 			select {
 			case <-maintenance.Done():
@@ -171,7 +161,7 @@ func Run(ctx context.Context) error {
 			}
 		}
 	}()
-	// 任一服务退出或进程收到停止信号时，先取消归档任务并等待它结束。
+	// 任一服务退出或进程收到停止信号时，先取消事件清理任务并等待它结束。
 	select {
 	case <-ctx.Done():
 	case err = <-errs:

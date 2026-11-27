@@ -5,16 +5,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
-	"io"
 	"sync"
 	"time"
 
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 )
 
 var (
@@ -56,7 +51,7 @@ func (s *Service) SubscribeConfiguration(events *domain.ConfigurationEvents, pub
 			view.SetConfig(p.Version, p.Config)
 		}
 	}
-	events.DisplayChanged.Subscribe(applyView)
+
 	events.Published.Subscribe(func(p domain.GatewayConfigPublished) {
 		// 发布事务已经提交；配置写请求串行，读取到的是这次通知对应的已发布视图。
 		view, err := published(context.Background(), p.GatewayID)
@@ -84,6 +79,9 @@ func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte
 }
 
 func (s *Service) notifyVersion(p domain.GatewayConfigPublished) {
+	if !p.VersionAdvanced {
+		return
+	}
 	s.mu.Lock()
 	st := s.streams[streamKey{p.GatewayID, Versions}]
 	s.mu.Unlock()
@@ -138,55 +136,11 @@ func (s *Service) authenticated(id, token string) bool {
 	return exists && subtle.ConstantTimeCompare(want[:], got[:]) == 1
 }
 
-func (s *Service) History(ctx context.Context, id string, filter records.Filter) (records.Page[records.HistoryRecord], error) {
-	page := records.Page[records.HistoryRecord]{Data: []records.HistoryRecord{}}
-	msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_HistoryReq{HistoryReq: &pb.HistoryReq{DeviceId: filter.Device, PropertyIds: filter.Properties, From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
-	err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
-		// 历史流同时承载采集历史和状态历史，这里只接受采集历史响应并转换为平台分页格式。
-		h := body.(*pb.GatewayHistoryMessage).GetHistoryResp()
-		if h == nil {
-			return true, io.ErrUnexpectedEOF
-		}
-		page.Page = h.Page
-		page.Size = h.PageSize
-		page.Total = h.Total
-		for _, r := range h.List {
-			page.Data = append(page.Data, records.HistoryRecord{Sample: wire.SampleModel(r)})
-		}
-		return true, nil
-	})
-	return page, err
-}
-
-func (s *Service) StatusHistory(ctx context.Context, id string, filter records.Filter) (records.Page[records.StatusRecord], error) {
-	page := records.Page[records.StatusRecord]{Data: []records.StatusRecord{}}
-	msg := &pb.AppHistoryMessage{Body: &pb.AppHistoryMessage_StatusHistoryReq{StatusHistoryReq: &pb.StatusHistoryReq{From: filter.From, To: filter.To, Page: filter.Page, PageSize: filter.Size, Timestamp: model.Now()}}}
-	err := s.Proxy(ctx, id, History, msg, func(body any) (bool, error) {
-		h := body.(*pb.GatewayHistoryMessage).GetStatusHistoryResp()
-		if h == nil {
-			return true, io.ErrUnexpectedEOF
-		}
-		page.Page = h.Page
-		page.Size = h.PageSize
-		page.Total = h.Total
-		// 逐条核对快照的网关归属，整页通过后才能作为目标网关的状态历史返回。
-		for _, r := range h.List {
-			if r.GatewayId != id {
-				return true, io.ErrUnexpectedEOF
-			}
-			page.Data = append(page.Data, records.SnapshotRecord(id, model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.Status)}))
-		}
-		return true, nil
-	})
-	return page, err
-}
-
-// PublishSamples 与更换、关闭采集流共用登记锁。旧流不能在同 ID 网关重新登记后发布迟到批次。
-func (s *Service) PublishSamples(st *Stream, version, at uint64, samples []model.Sample) {
+// 在流登记锁内提交消息，使替换、撤销和上报具有确定的先后顺序。
+func (s *Service) WithCurrent(st *Stream, accept func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.streams[st.key] != st || st.Context.Err() != nil {
-		return
+	if s.streams[st.key] == st && st.Context.Err() == nil {
+		accept()
 	}
-	s.Events.Samples.Publish(gatewayview.SampleBatch{Gateway: st.View, Version: version, Timestamp: at, Samples: samples})
 }

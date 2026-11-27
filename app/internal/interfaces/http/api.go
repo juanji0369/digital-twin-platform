@@ -10,13 +10,14 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
-
 	"time"
 
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/accounts"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/audit"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/storage"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
@@ -40,11 +41,12 @@ type API struct {
 	config          *application.Service
 	gatewaysService *connectivity.Service
 	events          eventLog
+	historyStore    *storage.Store
 	users           *accounts.Store
 }
 
-func New(config *application.Service, sessions *connectivity.Service, events eventLog, users *accounts.Store) *API {
-	return &API{config: config, gatewaysService: sessions, events: events, users: users}
+func New(config *application.Service, sessions *connectivity.Service, events eventLog, users *accounts.Store, history *storage.Store) *API {
+	return &API{config: config, gatewaysService: sessions, events: events, users: users, historyStore: history}
 }
 
 func (a *API) Register(mux *http.ServeMux) {
@@ -59,6 +61,9 @@ func (a *API) Register(mux *http.ServeMux) {
 	register("POST /api/gateways", a.authenticated(a.createGateway))
 	register("DELETE /api/gateways/{gatewayId}", a.authenticated(a.deleteGateway))
 	register("POST /api/gateways/{gatewayId}/token", a.authenticated(a.rotateGateway))
+	register("GET /api/events/types", a.authenticated(func(w http.ResponseWriter, r *http.Request, _ *session) {
+		respond(w, 200, map[string][]string{"list": audit.EventTypes()})
+	}))
 	register("GET /api/events", a.authenticated(a.eventPage))
 	register("GET /api/dashboard/gateways/{gatewayId}/properties", a.properties)
 	register("GET /api/ws", a.websocket)
@@ -68,8 +73,6 @@ func (a *API) Register(mux *http.ServeMux) {
 	register("DELETE /api/gateway/{gatewayId}/config/draft", a.gateway(a.discardDraft))
 	register("POST /api/gateway/{gatewayId}/config/publish", a.gateway(a.publish))
 	register("GET /api/gateway/{gatewayId}/status", a.gateway(a.runtime))
-	register("GET /api/gateway/{gatewayId}/logs/files", a.gateway(a.logFiles))
-	register("GET /api/gateway/{gatewayId}/logs", a.gateway(a.downloadLog))
 	register("GET /api/gateway/{gatewayId}/history", a.gateway(a.history))
 	register("GET /api/gateway/{gatewayId}/status-history", a.gateway(a.statusHistory))
 }
@@ -216,8 +219,7 @@ func result(w http.ResponseWriter, data any, err error) {
 	default:
 		// 把网关 gRPC 查询错误映射为浏览器可识别的 HTTP 状态码。
 		switch status.Code(err) {
-		case codes.NotFound:
-			respond(w, 404, "文件不存在")
+
 		case codes.InvalidArgument:
 			respond(w, 400, status.Convert(err).Message())
 		case codes.DeadlineExceeded:
@@ -309,13 +311,8 @@ func (a *API) history(w http.ResponseWriter, r *http.Request, _ *session, id str
 		result(w, nil, records.ErrFilter)
 		return
 	}
-	// 采集历史保存在网关。把筛选条件交给网关查询，再将该页采样返回给浏览器。
-	page, err := a.gatewaysService.History(r.Context(), id, f)
-	samples := records.Page[model.Sample]{Data: make([]model.Sample, 0, len(page.Data)), Page: page.Page, Size: page.Size, Total: page.Total}
-	for _, r := range page.Data {
-		samples.Data = append(samples.Data, r.Sample)
-	}
-	result(w, samples, err)
+	page, err := a.historyStore.History(r.Context(), id, f)
+	result(w, page, err)
 }
 
 func (a *API) statusHistory(w http.ResponseWriter, r *http.Request, _ *session, id string) {
@@ -324,7 +321,7 @@ func (a *API) statusHistory(w http.ResponseWriter, r *http.Request, _ *session, 
 		result(w, nil, err)
 		return
 	}
-	page, err := a.gatewaysService.StatusHistory(r.Context(), id, f)
+	page, err := a.historyStore.StatusHistory(r.Context(), id, f)
 	result(w, page, err)
 }
 

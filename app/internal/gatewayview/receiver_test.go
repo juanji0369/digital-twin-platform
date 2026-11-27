@@ -1,11 +1,10 @@
 package gatewayview
 
 import (
-	"encoding/json"
-	"math"
-
 	"context"
+	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -39,17 +38,17 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 	ok := model.State{Status: "OK", Timestamp: 1}
 	issue := model.State{Status: "TIMEOUT", Timestamp: 1}
 	snapshot := model.Snapshot{Timestamp: 10, Version: 1, Status: model.Runtime{
-		Storage: model.Storage{Config: ok, Collection: ok, Log: ok},
+		CollectionDatabase: ok.Status,
 		ConnectionIssues: []model.Issue{
 			{DeviceID: "z", CommunicationID: "old", State: issue},
 			{DeviceID: "d", CommunicationID: "c", State: issue},
 		},
 	}}
-	if err := receiver.Snapshot(t.Context(), gateway, "current", snapshot); err != nil || gateway.Status().Log != "ok" {
+	if err := receiver.Snapshot(t.Context(), gateway, snapshot, false); err != nil || gateway.Status().Collection != "ok" {
 		t.Fatalf("audit failure must allow projection to update: %v", err)
 	}
 	log.failure = nil
-	if err := receiver.Snapshot(t.Context(), gateway, "current", snapshot); err != nil {
+	if err := receiver.Snapshot(t.Context(), gateway, snapshot, false); err != nil {
 		t.Fatal(err)
 	}
 	issues := log.snapshots[0].Status.ConnectionIssues
@@ -60,14 +59,14 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 		t.Fatal("status summary must count all reported issues")
 	}
 	snapshot.Timestamp--
-	if err := receiver.Snapshot(t.Context(), gateway, "current", snapshot); err != nil {
+	if err := receiver.Snapshot(t.Context(), gateway, snapshot, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(log.snapshots) != 2 || gateway.snapshotAt != 10 {
 		t.Fatal("an older snapshot must be audited without replacing the projection")
 	}
-	snapshot.Status.Storage.Config.Status = ""
-	if err := receiver.Snapshot(t.Context(), gateway, "current", snapshot); !errors.Is(err, ErrInvalidSnapshot) || len(log.snapshots) != 2 {
+	snapshot.Status.CollectionDatabase = ""
+	if err := receiver.Snapshot(t.Context(), gateway, snapshot, false); !errors.Is(err, ErrInvalidSnapshot) || len(log.snapshots) != 2 {
 		t.Fatalf("invalid snapshot must be rejected before audit: %v", err)
 	}
 }
@@ -82,10 +81,10 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	}
 	g.Connection("s", "online")
 	storage := model.State{Status: "OK"}
-	snap := model.Snapshot{Timestamp: 10, Version: 1, Status: model.Runtime{DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1, Storage: model.Storage{Config: storage, Collection: storage, Log: storage}}}
-	g.applyRuntime("s", snap)
+	snap := model.Snapshot{Timestamp: 10, Version: 1, Status: model.Runtime{DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1, CollectionDatabase: storage.Status}}
+	g.applyRuntime(snap)
 	sample := model.Sample{DeviceID: "d", PropertyID: "p", Code: "TIMEOUT"}
-	batch := func(v, at uint64) { g.applySamples(v, at, []model.Sample{sample}) }
+	batch := func(v, at uint64) { sample.Timestamp = at; g.applySamples(v, at, []model.Sample{sample}) }
 	check := func(unknown, bad uint32) {
 		t.Helper()
 		s := g.Status()
@@ -107,7 +106,7 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	g.SetConfig(2, config("e", "c"))
 	snap.Version = 2
 	snap.Timestamp = 15
-	g.applyRuntime("s", snap)
+	g.applyRuntime(snap)
 	sample.DeviceID = "e"
 	batch(2, 14)
 	check(1, 0)
@@ -115,7 +114,7 @@ func TestDashboardTracksOnlyConfirmedConfiguration(t *testing.T) {
 	check(0, 0)
 	snap.Timestamp = 17
 	snap.Version = 3
-	g.applyRuntime("s", snap)
+	g.applyRuntime(snap)
 	batch(3, 18)
 	check(1, 0)
 }
@@ -185,13 +184,13 @@ func TestStateDeltaAcrossReports(t *testing.T) {
 		t.Fatal(d)
 	}
 	state := model.State{Status: "OK"}
-	s := model.Snapshot{Version: 1, Timestamp: 10, Status: model.Runtime{DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1, Storage: model.Storage{Config: state, Collection: state, Log: state}}}
-	g.applyRuntime("s", s)
-	if d := take(); len(d.Normal) != 4 {
+	s := model.Snapshot{Version: 1, Timestamp: 10, Status: model.Runtime{DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1, CollectionDatabase: state.Status}}
+	g.applyRuntime(s)
+	if d := take(); len(d.Normal) != 2 {
 		t.Fatal(d)
 	}
 	batch := func(v, at uint64, code string) {
-		g.applySamples(v, at, []model.Sample{{DeviceID: "d", PropertyID: "p", Code: code}})
+		g.applySamples(v, at, []model.Sample{{DeviceID: "d", PropertyID: "p", Timestamp: at, Code: code}})
 	}
 	batch(1, 11, "TIMEOUT")
 	if d := take(); len(d.Issues) != 1 || d.Issues[0] != (StateChange{"property", "d", "p", "unknown", "TIMEOUT", 11}) {
@@ -205,9 +204,9 @@ func TestStateDeltaAcrossReports(t *testing.T) {
 	s.Version = 2
 	s.Timestamp = 14
 	s.Status.PropertyTotal = 5
-	s.Status.Storage.Log.Status = "LOG_ERROR"
-	g.applyRuntime("s", s)
-	if d := take(); len(d.Issues) != 1 || d.Issues[0].Object != "storage" || d.Issues[0].ID != "log_file" {
+	s.Status.CollectionDatabase = "COLLECTION_DB_WRITE_ERROR"
+	g.applyRuntime(s)
+	if d := take(); len(d.Issues) != 1 || d.Issues[0].Object != "storage" || d.Issues[0].ID != "collection_database" {
 		t.Fatal(d)
 	}
 	batch(1, 15, "")
@@ -219,19 +218,19 @@ func TestStateDeltaAcrossReports(t *testing.T) {
 	s.Timestamp = 16
 	s.Status.PropertyTotal = 1
 	s.Status.ConnectionIssues = []model.Issue{{DeviceID: "d", CommunicationID: "c", State: model.State{Status: "TIMEOUT"}}}
-	g.applyRuntime("s", s)
+	g.applyRuntime(s)
 	if d := take(); len(d.Issues) != 1 || len(d.Unknown) != 1 || d.Unknown[0].Before != "READ_ERROR" {
 		t.Fatal(d)
 	}
 	s.Timestamp++
 	s.Status.ConnectionIssues[0].Status = "CONNECT_ERROR"
-	g.applyRuntime("s", s)
+	g.applyRuntime(s)
 	if d := take(); len(d.Issues) != 1 || d.Issues[0].Before != "TIMEOUT" {
 		t.Fatal(d)
 	}
 	s.Timestamp++
 	s.Status.ConnectionIssues = nil
-	g.applyRuntime("s", s)
+	g.applyRuntime(s)
 	if d := take(); len(d.Normal) != 1 || d.Normal[0].Before != "CONNECT_ERROR" {
 		t.Fatal(d)
 	}
@@ -246,7 +245,7 @@ func TestStateDeltaAcrossReports(t *testing.T) {
 	for _, stale := range []uint64{0, 1} {
 		s.Version = stale
 		s.Status.PropertyTotal = 9
-		g.applyRuntime("s", s)
+		g.applyRuntime(s)
 		batch(stale, s.Timestamp+1, "TIMEOUT")
 	}
 	batch(2, s.Timestamp+1, "TIMEOUT")
@@ -256,11 +255,11 @@ func TestStateDeltaAcrossReports(t *testing.T) {
 	s.Status.PropertyTotal = 1
 	s.Version = 2
 	s.Timestamp += 2
-	g.applyRuntime("s", s)
+	g.applyRuntime(s)
 	if d := take(); len(d.Normal) != 1 || d.Normal[0].ID != "c2" || len(d.Unknown) != 1 || d.Unknown[0].ID != "p" {
 		t.Fatal(d)
 	}
-	g.applyRuntime("s", s)
+	g.applyRuntime(s)
 	g.Connection("old", "offline")
 	g.Connection("s", "offline")
 	if d := take(); len(d.Issues) != 1 || d.Issues[0].After != "offline" {
@@ -276,7 +275,7 @@ func TestSlowDashboardDoesNotBlockStatus(t *testing.T) {
 	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{{ID: "c", Subscriptions: []model.Property{{ID: "p"}}}}}}}
 	g := New("g", 1, cfg, events)
 	g.Connection("s", "online")
-	g.applyRuntime("s", model.Snapshot{Version: 1, Timestamp: 1, Status: model.Runtime{ConnectionTotal: 1, PropertyTotal: 1}})
+	g.applyRuntime(model.Snapshot{Version: 1, Timestamp: 1, Status: model.Runtime{ConnectionTotal: 1, PropertyTotal: 1}})
 	browser := hub.Connect()
 	var groups []SubscriptionGroup
 	if err := json.Unmarshal([]byte(`[{"gatewayId":"g","devices":[{"deviceId":"d","properties":["p"]}]}]`), &groups); err != nil {
@@ -297,7 +296,7 @@ func TestSlowDashboardDoesNotBlockStatus(t *testing.T) {
 	hub.enqueue(func() { <-release })
 	published := make(chan struct{})
 	go func() {
-		events.Samples.Publish(SampleBatch{Gateway: g, Version: 1, Timestamp: 2, Samples: []model.Sample{{DeviceID: "d", PropertyID: "p", Code: "TIMEOUT"}}})
+		events.Samples.Publish(SampleBatch{Gateway: g, Version: 1, Timestamp: 2, Samples: []model.Sample{{Timestamp: 2, DeviceID: "d", PropertyID: "p", Code: "TIMEOUT"}}})
 		close(published)
 	}()
 	select {

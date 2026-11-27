@@ -3,26 +3,26 @@ package grpcapi
 import (
 	"encoding/json"
 	"errors"
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/application"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	cfg "github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/infrastructure"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/testpostgres"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 )
 
 func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 	ctx := t.Context()
-	repo, err := cfg.Open(filepath.Join(t.TempDir(), "config.sqlite"), []string{"g", "other"})
+	repo, err := testRepo(t, "g", "other")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+
 	queries := application.NewQueries(repo)
 	makeComm := func(id string, port uint16, point string) model.Communication {
 		config := map[string]any{"deviceIp": "127.0.0.1",
@@ -158,11 +158,11 @@ func TestPublishedDeltaPreservesFunctionIdentity(t *testing.T) {
 
 func TestTCPClientPublishedRequestDelta(t *testing.T) {
 	ctx := t.Context()
-	repo, err := cfg.Open(filepath.Join(t.TempDir(), "config.sqlite"), []string{"g"})
+	repo, err := testRepo(t, "g")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+
 	queries := application.NewQueries(repo)
 	comm := model.Communication{Protocol: "TCP_CLIENT", Requests: []model.CollectionRequest{{ID: "read", SamplingInterval: 250, Properties: []model.Property{{ID: "p", Config: json.RawMessage(`{"byteFrom":0,"byteTo":2,"dataType":"text"}`)}}}}}
 	draft := model.Configuration{Name: "测试网关", GatewayID: "g", ReportInterval: 1000, Devices: []model.Device{{ID: "d", GatewayID: "g", Communication: []model.Communication{comm}}}}
@@ -196,11 +196,11 @@ func TestTCPClientPublishedRequestDelta(t *testing.T) {
 
 func TestMixedOPCDeltaMovesPropertyBetweenRequestAndSubscription(t *testing.T) {
 	ctx := t.Context()
-	repo, err := cfg.Open(filepath.Join(t.TempDir(), "config.sqlite"), []string{"g"})
+	repo, err := testRepo(t, "g")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+
 	queries := application.NewQueries(repo)
 	point := func(id string) model.Property {
 		return model.Property{ID: id, Config: json.RawMessage(`{"nodeId":"ns=1;s=` + id + `"}`)}
@@ -265,4 +265,17 @@ func TestMixedOPCDeltaMovesPropertyBetweenRequestAndSubscription(t *testing.T) {
 	if !reflect.DeepEqual(fromV1, full) || !reflect.DeepEqual(fromV2, full) {
 		t.Fatalf("跨版本删除后与全量不同: %+v / %+v / %+v", fromV1, fromV2, full)
 	}
+}
+
+func testRepo(t *testing.T, ids ...string) (*cfg.Repository, error) {
+	r, err := cfg.New(testpostgres.DB(t, testpostgres.URL(t)))
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if _, err = r.Register(t.Context(), domain.Registration{ID: id, Name: id}); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
 }

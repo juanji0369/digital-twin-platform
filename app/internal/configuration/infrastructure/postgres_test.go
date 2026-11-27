@@ -4,21 +4,21 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/testpostgres"
 )
 
 func TestPublishRollsBackWhenDraftDeletionFails(t *testing.T) {
 	ctx := t.Context()
-	repo, err := Open(filepath.Join(t.TempDir(), "config.sqlite"), []string{"g"})
+	repo, err := testRepo(t, testpostgres.URL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+
 	before, _, err := repo.Current(ctx, "g")
 	if err != nil {
 		t.Fatal(err)
@@ -27,8 +27,7 @@ func TestPublishRollsBackWhenDraftDeletionFails(t *testing.T) {
 	if _, err := repo.SaveDraft(ctx, "g", draft); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.db.ExecContext(ctx, `CREATE TRIGGER fail_delete BEFORE DELETE ON gateway_drafts
-		BEGIN SELECT RAISE(ABORT, 'draft deletion failed'); END`); err != nil {
+	if _, err := repo.db.ExecContext(ctx, `CREATE FUNCTION fail_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'draft deletion failed'; END; $$; CREATE TRIGGER fail_delete BEFORE DELETE ON gateway_drafts FOR EACH ROW EXECUTE FUNCTION fail_delete()`); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, _, err := repo.Publish(ctx, "g"); err == nil {
@@ -46,8 +45,8 @@ func TestPublishRollsBackWhenDraftDeletionFails(t *testing.T) {
 
 func TestDisplayScalePublishAndReopen(t *testing.T) {
 	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "config.sqlite")
-	repo, err := Open(path, []string{"g"})
+	path := testpostgres.URL(t)
+	repo, err := testRepo(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,14 +67,14 @@ func TestDisplayScalePublishAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.Close(); err != nil {
+	if err := repo.db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	repo, err = Open(path, nil)
+	repo, err = New(testpostgres.DB(t, path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
+
 	view, _, err := repo.Current(ctx, "g")
 	if err != nil || view.Config.Devices[0].Communication[0].Subscriptions[0].Scale() != 1 {
 		t.Fatalf("reopen: %v, %v", view, err)
@@ -93,4 +92,12 @@ func TestDisplayScalePublishAndReopen(t *testing.T) {
 	if _, err := publish(); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("invalid scale %g: %v", scale, err)
 	}
+}
+
+func testRepo(t *testing.T, dsn string) (*Repository, error) {
+	r, err := New(testpostgres.DB(t, dsn))
+	if err == nil {
+		_, err = r.Register(t.Context(), domain.Registration{ID: "g", Name: "g"})
+	}
+	return r, err
 }

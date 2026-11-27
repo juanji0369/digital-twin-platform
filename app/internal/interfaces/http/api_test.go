@@ -4,11 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"golang.org/x/crypto/bcrypt"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,7 +21,10 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
 	grpcapi "github.com/yuzhiyi520/digital-twin-platform/app/internal/interfaces/grpc"
+	"github.com/yuzhiyi520/digital-twin-platform/app/internal/storage"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/testpostgres"
+	"golang.org/x/crypto/bcrypt"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -32,120 +33,16 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 )
 
-func TestHistoryProxyReturnsDeadlineAndKeepsReplacementOnline(t *testing.T) {
-	ctx := t.Context()
-	sessions := connectivity.New(80*time.Millisecond, nil, nil)
-	sessions.Register("g", domain.View{}, sha256.Sum256([]byte("token")))
-	view := sessions.View("g")
-	rpc := grpcapi.New(sessions, nil, nil)
-	listener := bufconn.Listen(1 << 20)
-	server := grpc.NewServer()
-	pb.RegisterGatewayServiceServer(server, rpc)
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
-	conn, err := grpc.NewClient("passthrough:///bufconn", grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-	client := pb.NewGatewayServiceClient(conn)
-	open := func() (pb.GatewayService_SyncStatusClient, context.CancelFunc) {
-		ctx, cancel := context.WithCancel(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "token"))
-		s, err := client.SyncStatus(ctx)
-		if err == nil {
-			_, err = s.Header()
-		}
-		if err != nil {
-			cancel()
-			t.Fatal(err)
-		}
-		return s, cancel
-	}
-	statusAs := func(want string) {
-		t.Helper()
-		for i := 0; i < 100; i++ {
-			if view.Status().Connection == want {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		t.Fatalf("connection is %s, expected %s", view.Status().Connection, want)
-	}
-	mux := http.NewServeMux()
-	New(nil, sessions, nil, testAccounts(t)).Register(mux)
-	login := httptest.NewRecorder()
-	mux.ServeHTTP(login, httptest.NewRequest("POST", "https://example/api/management/login", strings.NewReader(`{"username":"operator","password":"test-password"}`)))
-	if login.Code != 200 || len(login.Result().Cookies()) != 1 {
-		t.Fatalf("login %d", login.Code)
-	}
-	query := func(want int) {
-		t.Helper()
-		r := httptest.NewRequest("GET", "https://example/api/gateway/g/history?deviceId=device&from=1&to=2&pageSize=1", nil)
-		r.AddCookie(login.Result().Cookies()[0])
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
-		if w.Code != want {
-			t.Fatalf("history status %d, expected %d: %s", w.Code, want, w.Body.String())
-		}
-	}
-	query(503)
-	old, stopOld := open()
-	defer stopOld()
-	statusAs("online")
-	_, stopActive := open()
-	defer stopActive()
-	if _, err = old.Recv(); err == nil {
-		t.Fatal("replacement must close the old session")
-	}
-	stopOld()
-	statusAs("online")
-	historyCtx, stopHistory := context.WithCancel(metadata.AppendToOutgoingContext(ctx, "gateway-id", "g", "gateway-token", "token"))
-	historyStream, err := client.QueryHistory(historyCtx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = historyStream.Header(); err != nil {
-		t.Fatal(err)
-	}
-	observed := make(chan *pb.AppHistoryMessage, 1)
-	go func() { m, _ := historyStream.Recv(); observed <- m }()
-	query(504)
-	select {
-	case m := <-observed:
-		if m.GetHistoryReq().GetDeviceId() != "device" || m.GetRequestId() == "" {
-			t.Fatalf("missing history request: %v", m)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("active stream did not receive history request")
-	}
-	stopHistory()
-	stopActive()
-	statusAs("offline")
-	for attempts := 0; attempts < 50; attempts++ {
-		_, err = sessions.History(ctx, "g", records.Filter{})
-		if err == connectivity.ErrGatewayOffline {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	query(503)
-}
-
 func TestGatewayManagementAndDraftState(t *testing.T) {
-	dir := t.TempDir()
-	repo, err := conf.Open(filepath.Join(dir, "app.sqlite"), nil)
+	events, err := storage.Open(t.Context(), testpostgres.URL(t), 7, 1000000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer repo.Close()
-	events, err := records.Open(filepath.Join(dir, "events.duckdb"), map[records.Table]records.Policy{
-		records.Events: {Retention: 30 * 24 * time.Hour},
-	})
+	defer events.DB.Close()
+	repo, err := conf.New(events.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer events.Close()
 	auditing := audit.New(events)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
@@ -157,7 +54,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	defer configService.Close()
 	sessions.SubscribeConfiguration(configEvents, configService.Published)
 	mux := http.NewServeMux()
-	New(configService, sessions, auditing, testAccounts(t)).Register(mux)
+	New(configService, sessions, auditing, testAccounts(t), events).Register(mux)
 	request := func(method, path, body string, cookie *http.Cookie, want int, data any) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, "https://example/api"+path, strings.NewReader(body))

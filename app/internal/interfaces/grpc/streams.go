@@ -7,9 +7,7 @@ import (
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview/domain"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -116,60 +114,6 @@ func serveStream(st *connectivity.Stream, workers ...func() error) error {
 		return err
 	}
 }
-func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionReportReq, emptypb.Empty]) (err error) {
-	st, err := s.open(raw, connectivity.Samples)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		s.sessions.CloseStream(st)
-		s.sessions.Record("gRPC.Disconnect", st.Gateway, "", map[string]any{"streamId": st.ID, "rpc": connectivity.Samples, "code": connectivity.ErrorCode(err).String()})
-	}()
-	return serveStream(st, func() error {
-		for {
-			r, err := raw.Recv()
-			// 网关正常结束采集上报流时，平台发送一次空响应作为确认。
-			if errors.Is(err, io.EOF) {
-				return raw.SendAndClose(&emptypb.Empty{})
-			}
-			if err != nil {
-				return err
-			}
-			// 把采集成功值和错误码转成同一内部数据结构，保留原批次时间和数值精度。
-			var items []model.Sample
-			seen := map[string]bool{}
-			for _, group := range r.Devices {
-				id := group.GetDeviceId()
-				if id == "" || seen[id] || len(group.GetSamples()) == 0 {
-					return status.Error(codes.InvalidArgument, "设备采集组非法")
-				}
-				seen[id] = true
-				for _, p := range group.Samples {
-					item := model.Sample{DeviceID: id, PropertyID: p.GetPropertyId(), Timestamp: r.Timestamp}
-					switch v := p.GetResult().(type) {
-					case *pb.ReportSample_Code:
-						item.Code = v.Code
-					case *pb.ReportSample_Value:
-						n := float64(v.Value)
-						item.Value = &n
-					case *pb.ReportSample_ValueFloat64:
-						item.TransformType = "float64"
-						item.Value = &v.ValueFloat64
-					}
-					items = append(items, item)
-				}
-			}
-			// 整批校验通过才记录上报并推送给大屏，避免同一批只有部分功能被展示。
-			if !domain.ValidBatch(st.Gateway, r.Timestamp, items) {
-				return status.Error(codes.InvalidArgument, "采集批次非法")
-			}
-			if st.Context.Err() == nil {
-				s.sessions.Record("gRPC.CollectionReportReq", st.Gateway, "", map[string]any{"timestamp": r.Timestamp, "version": r.Version, "sampleCount": len(items)})
-				s.sessions.PublishSamples(st, r.Version, r.Timestamp, items)
-			}
-		}
-	})
-}
 func (s *Server) SyncStatus(raw grpc.BidiStreamingServer[pb.GatewayStatusMessage, pb.AppStatusMessage]) (err error) {
 	st, err := s.open(raw, connectivity.Status)
 	if err != nil {
@@ -185,25 +129,11 @@ func (s *Server) SyncStatus(raw grpc.BidiStreamingServer[pb.GatewayStatusMessage
 			if err != nil {
 				return err
 			}
-			// 主动上报交给实时视图和审计处理，平台查询的回复按请求 ID 交回等待方。
-			if r := m.GetStatusReportReq(); r != nil {
-				if r.GatewayId != st.Gateway {
-					return status.Error(codes.PermissionDenied, "网关归属错误")
-				}
-				snapshot := model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.Status)}
-				if st.Context.Err() != nil {
-					return st.Context.Err()
-				}
-				if err = s.receiver.Snapshot(st.Context, st.View, st.ID, snapshot); err != nil {
-					return err
-				}
-			} else {
-				st.Reply(m.RequestId, connectivity.Reply{Body: m.GetStatusResp(), Code: m.Code})
-			}
+			st.Reply(m.RequestId, connectivity.Reply{Body: m.GetStatusResp(), Code: m.Code})
 		}
 	}, func() error {
 		return s.sendRequests(st, func(req connectivity.ProxyRequest) error {
-			return raw.Send(&pb.AppStatusMessage{RequestId: req.ID, StatusReq: req.Body.(*pb.StatusReq)})
+			return raw.Send(&pb.AppStatusMessage{RequestId: req.ID, StatusReq: req.Body})
 		})
 	})
 }
@@ -216,62 +146,10 @@ func (s *Server) sendRequests(st *connectivity.Stream, send func(connectivity.Pr
 			// 请求排到发送时可能已经取消，只有仍有效的请求才发给网关。
 			if req.Context.Err() == nil {
 				if err := send(req); err != nil {
-					s.sessions.Record("runtime.gatewaySendError", st.Gateway, "", map[string]any{"requestId": req.ID, "messageType": req.MessageType(), "message": err.Error()})
+					s.sessions.Record("runtime.gatewaySendError", st.Gateway, "", map[string]any{"requestId": req.ID, "messageType": "StatusReq", "message": err.Error()})
 					return err
 				}
 			}
 		}
 	}
-}
-func (s *Server) QueryHistory(raw grpc.BidiStreamingServer[pb.GatewayHistoryMessage, pb.AppHistoryMessage]) (err error) {
-	st, err := s.open(raw, connectivity.History)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		s.sessions.CloseStream(st)
-		s.sessions.Record("gRPC.Disconnect", st.Gateway, "", map[string]any{"streamId": st.ID, "rpc": connectivity.History, "code": connectivity.ErrorCode(err).String()})
-	}()
-	return serveStream(st, func() error {
-		for {
-			m, err := raw.Recv()
-			if err != nil {
-				return err
-			}
-			st.Reply(m.RequestId, connectivity.Reply{Body: m, Code: m.Code})
-		}
-	}, func() error {
-		return s.sendRequests(st, func(req connectivity.ProxyRequest) error {
-			// 把代理层生成的请求 ID 写入历史查询消息，回复按这个 ID 交还给原请求。
-			m := req.Body.(*pb.AppHistoryMessage)
-			m.RequestId = req.ID
-			return raw.Send(m)
-		})
-	})
-}
-func (s *Server) AccessLogFiles(raw grpc.BidiStreamingServer[pb.GatewayLogMessage, pb.AppLogMessage]) (err error) {
-	st, err := s.open(raw, connectivity.Logs)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		s.sessions.CloseStream(st)
-		s.sessions.Record("gRPC.Disconnect", st.Gateway, "", map[string]any{"streamId": st.ID, "rpc": connectivity.Logs, "code": connectivity.ErrorCode(err).String()})
-	}()
-	return serveStream(st, func() error {
-		for {
-			m, err := raw.Recv()
-			if err != nil {
-				return err
-			}
-			// 同一个下载请求可以收到多个回复，文件信息和后续数据块都交给同一等待方。
-			st.Reply(m.RequestId, connectivity.Reply{Body: m, Code: m.Code})
-		}
-	}, func() error {
-		return s.sendRequests(st, func(req connectivity.ProxyRequest) error {
-			m := req.Body.(*pb.AppLogMessage)
-			m.RequestId = req.ID
-			return raw.Send(m)
-		})
-	})
 }
