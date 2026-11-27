@@ -6,6 +6,8 @@ export interface Point {
   remark?: string
   unit?: string
   displayScale?: number
+  reportAllSamples?: boolean
+  priorityReport?: boolean
   storeHistory?: boolean
   transformType?: 'float32' | 'float64'
   config: Fields
@@ -65,7 +67,7 @@ export interface StatusRecord {
       communicationId: string
       status: string
     }[]
-    storage: Record<string, string>
+    collectionDatabase: string
   }
 }
 export interface EventRecord {
@@ -74,7 +76,6 @@ export interface EventRecord {
   type: string
   occurredAt: number
   receivedAt: number
-  storedAt: number
   deviceId: string | null
   propertyId: string | null
   details: Fields
@@ -102,8 +103,6 @@ export type GatewaySummary = {
     property_issues: number
     connection_unknown: number
     connection_issues: number
-    config_database: string
     collection_database: string
-    log_file: string
   }
 }

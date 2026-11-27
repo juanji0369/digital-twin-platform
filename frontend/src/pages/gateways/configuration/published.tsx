@@ -11,6 +11,8 @@ const number = new Intl.NumberFormat('zh-CN')
 const commonPointFields: Field[] = [
   { key: 'displayScale', label: '展示乘数' },
   { key: 'transformType', label: '输出精度' },
+  { key: 'priorityReport', label: '重点上报' },
+  { key: 'reportAllSamples', label: '上报全部样点' },
   { key: 'storeHistory', label: '保存采集历史' },
 ]
 
@@ -173,6 +175,8 @@ function ChannelDetails({ channel }: { channel: Channel }) {
                       ...point.config,
                       displayScale: point.displayScale ?? 1,
                       transformType: point.transformType ?? 'float32',
+                      priorityReport: point.priorityReport ?? false,
+                      reportAllSamples: point.reportAllSamples ?? false,
                       storeHistory: point.storeHistory ?? true,
                     }}
                     fields={[...points[channel.protocol], ...commonPointFields]}

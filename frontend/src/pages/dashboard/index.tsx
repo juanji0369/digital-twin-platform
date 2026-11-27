@@ -156,7 +156,7 @@ export function DashboardPage() {
           for (const sample of m.data.samples as Sample[]) {
             series
               .get(pointKey(m.gatewayId, sample.deviceId, sample.propertyId))
-              ?.append({ ...sample, timestamp: m.data.timestamp })
+              ?.append(sample)
           }
       }
       ws.onclose = () => {

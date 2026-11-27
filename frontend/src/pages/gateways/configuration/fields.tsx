@@ -152,6 +152,20 @@ export function PointEditor({
             <option>float64</option>
           </Select>
         </Label>
+        {(
+          [
+            ['priorityReport', '重点上报'],
+            ['reportAllSamples', '上报全部样点'],
+          ] as const
+        ).map(([key, label]) => (
+          <label key={key} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={point[key] ?? false}
+              onChange={(e) => onChange({ ...point, [key]: e.target.checked })}
+            />
+            {label}
+          </label>
+        ))}
         <label className="flex items-center gap-2 text-sm">
           <Checkbox
             checked={point.storeHistory ?? true}

@@ -4,9 +4,11 @@ import {
   EmptyState,
   FieldLabel,
   Input,
+  Select,
   Label,
   Panel,
 } from '@/components/ui'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useForm, useStore } from '@tanstack/react-form'
 import { api, messageFor, pathFor } from '@/lib/api'
@@ -62,6 +64,12 @@ export function RecordQuery({
   config,
   active = true,
 }: RecordQueryProps) {
+  const types = useQuery({
+    queryKey: ['event-types'],
+    enabled: kind === 'events',
+    queryFn: ({ signal }) =>
+      api<{ list: string[] }>('/events/types', { signal }),
+  })
   const [result, setResult] = useState<Page<Entry>>()
   const [pageSize, setPageSize] = useState(100)
   const [query, setQuery] = useState('')
@@ -336,14 +344,16 @@ export function RecordQuery({
               {(field) => (
                 <Label>
                   事件类型
-                  <Input
+                  <Select
                     name="eventType"
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="例如 api.req…"
                     value={field.state.value}
                     onChange={(event) => field.handleChange(event.target.value)}
-                  />
+                  >
+                    <option value="">全部类型</option>
+                    {types.data?.list.map((type) => (
+                      <option key={type}>{type}</option>
+                    ))}
+                  </Select>
                 </Label>
               )}
             </form.Field>
@@ -354,6 +364,7 @@ export function RecordQuery({
           <Icon name="arrow" size={16} />
         </Button>
       </Panel>
+      {types.error && <Alert>{messageFor(types.error)}</Alert>}
       {error && <Alert>{error}</Alert>}
       {kind === 'history' && items.length > 0 && (
         <HistoryTrends items={items as HistoryRecord[]} />

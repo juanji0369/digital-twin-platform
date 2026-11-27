@@ -4,11 +4,6 @@ import { dateTime, stateName } from '@/lib/format'
 import type { EventRecord, HistoryRecord, StatusRecord } from '@/types/api'
 import { TrendChart } from '@/components/common/trend-chart'
 
-const storageNames: Record<string, string> = {
-  configDatabase: '配置库',
-  collectionDatabase: '业务库',
-  logFile: '日志文件',
-}
 export function HistoryTrends({ items }: { items: HistoryRecord[] }) {
   const groups = new Map<string, HistoryRecord[]>()
   for (const item of items) {
@@ -85,14 +80,10 @@ export const statusColumns: TableColumnsType<StatusRecord> = [
         : '无',
   },
   {
-    title: '存储状态',
-    key: 'storage',
+    title: '补传缓存',
+    key: 'collectionDatabase',
     render: (_, { status }) =>
-      Object.entries(status.storage).map(([key, value]) => (
-        <div key={key}>
-          {storageNames[key] ?? key} · {stateName[value] ?? value}
-        </div>
-      )),
+      stateName[status.collectionDatabase] ?? status.collectionDatabase,
   },
 ]
 

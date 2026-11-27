@@ -94,20 +94,12 @@ export function WallOverview({
         | 'property_unknown'
       ),
   ) => rows.reduce((sum, row) => sum + row.status[key], 0)
-  const storage = [
-    ['配置', 'config_database'],
-    ['历史', 'collection_database'],
-    ['日志', 'log_file'],
-  ] as const
-  const storageHealth = storage.map(([label, key]) => {
-    const healthy = rows.filter(
-      ({ status }) => status[key].toLowerCase() === 'ok',
-    ).length
-    const unknown = rows.filter(
-      ({ status }) => status[key].toLowerCase() === 'unknown',
-    ).length
-    return { label, healthy, unknown, errors: rows.length - healthy - unknown }
-  })
+  const healthy = rows.filter(
+    (row) => row.status.collection_database === 'ok',
+  ).length
+  const unknown = rows.filter(
+    (row) => row.status.collection_database === 'unknown',
+  ).length
 
   return (
     <section
@@ -170,39 +162,14 @@ export function WallOverview({
         </div>
       </div>
       <div className="grid gap-6">
-        <Instrument title="存储健康">
-          <dl className="grid grid-cols-3 gap-2 text-center">
-            {storageHealth.map(({ label, healthy, unknown, errors }) => {
-              const size = rows.length || 1
-              const goodEnd = (healthy / size) * 100
-              const errorEnd = ((healthy + errors) / size) * 100
-              return (
-                <div key={label} className="min-w-0">
-                  <dt
-                    className="mx-auto grid size-[clamp(2.75rem,4.5vw,4.4rem)] place-items-center rounded-full bg-[#143b58] p-[3px] text-xs text-cyan-100"
-                    style={
-                      rows.length
-                        ? {
-                            backgroundImage: `conic-gradient(var(--good) 0 ${goodEnd}%, var(--warning) ${goodEnd}% ${errorEnd}%, var(--neutral) ${errorEnd}% 100%)`,
-                          }
-                        : undefined
-                    }
-                  >
-                    <span className="grid size-full place-items-center rounded-full bg-[#051830]">
-                      {label}
-                    </span>
-                  </dt>
-                  <dd className="mt-1.5 text-xs leading-relaxed text-sky-200">
-                    <span className="block text-emerald-300">
-                      正常 {healthy}
-                    </span>
-                    <span className="block text-amber-300">异常 {errors}</span>
-                    <span className="block">未知 {unknown}</span>
-                  </dd>
-                </div>
-              )
-            })}
-          </dl>
+        <Instrument title="补传缓存">
+          <Ledger
+            entries={[
+              ['正常', healthy, 'text-emerald-300'],
+              ['异常', rows.length - healthy - unknown, 'text-amber-300'],
+              ['未知', unknown, 'text-sky-200'],
+            ]}
+          />
         </Instrument>
         <Instrument title="采集质量">
           <Ledger

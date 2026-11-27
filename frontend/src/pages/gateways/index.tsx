@@ -18,19 +18,16 @@ import { StatusLabel } from '@/components/common/status-label'
 import { api, messageFor } from '@/lib/api'
 import type { GatewaySummary, Page } from '@/types/api'
 import { Icon } from '@/components/common/icons'
-import { GatewayLogs } from './gateway-logs'
 import { GatewayDialog } from './gateway-dialog'
 import type { GatewayAction } from './gateway-dialog'
 
 function GatewayActions({
   item,
   listSearch,
-  showLogs,
   chooseAction,
 }: {
   item: GatewaySummary
   listSearch: GatewayListSearch
-  showLogs: () => void
   chooseAction: (action: GatewayAction) => void
 }) {
   const menuId = useId()
@@ -62,9 +59,6 @@ function GatewayActions({
       >
         历史
       </ButtonLink>
-      <Button variant="ghost" onClick={showLogs}>
-        日志
-      </Button>
       <Button
         variant="ghost"
         ref={trigger}
@@ -100,9 +94,6 @@ export function GatewaysPage({
   onPage: (page: number, pageSize: number) => void
 }) {
   const [action, setAction] = useState<GatewayAction | null>(null)
-  const [logs, setLogs] = useState<{ gatewayId: string; name: string } | null>(
-    null,
-  )
   const {
     q: search = '',
     page = 1,
@@ -202,9 +193,6 @@ export function GatewaysPage({
           item={item}
           listSearch={listSearch}
           chooseAction={setAction}
-          showLogs={() =>
-            setLogs({ gatewayId: item.gatewayId, name: item.name })
-          }
         />
       ),
     },
@@ -287,13 +275,6 @@ export function GatewaysPage({
           empty={loading ? <span role="status">正在加载网关…</span> : emptyText}
         />
       </Panel>
-      {logs && (
-        <GatewayLogs
-          gateway={logs.gatewayId}
-          name={logs.name}
-          close={() => setLogs(null)}
-        />
-      )}
       {action && (
         <GatewayDialog
           action={action}

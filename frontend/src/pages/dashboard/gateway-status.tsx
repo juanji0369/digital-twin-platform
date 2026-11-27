@@ -60,22 +60,11 @@ export function GatewayStatus({ row }: { row: GatewaySummary }) {
           </div>
         ))}
       </dl>
-      <dl className="grid grid-cols-3 gap-2 border-t border-(--line) pt-3">
-        {[
-          ['配置', status.config_database],
-          ['历史', status.collection_database],
-          ['日志', status.log_file],
-        ].map(([label, state]) => (
-          <div
-            key={label}
-            className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1"
-          >
-            <dt className="text-(--muted) text-xs">{label}</dt>
-            <dd className="min-w-0">
-              <StatusLabel state={state} compact />
-            </dd>
-          </div>
-        ))}
+      <dl className="flex items-center gap-2 border-t border-(--line) pt-3">
+        <dt className="text-(--muted) text-xs">补传缓存</dt>
+        <dd>
+          <StatusLabel state={status.collection_database} compact />
+        </dd>
       </dl>
     </WallPanel>
   )
