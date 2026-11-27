@@ -4,9 +4,10 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
+
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"slices"
 )
 
 func Properties(points []model.Property) []*pb.PropertyConfig {
@@ -16,7 +17,7 @@ func Properties(points []model.Property) []*pb.PropertyConfig {
 		if p.TransformType == "float64" {
 			kind = pb.TransformType_FLOAT64
 		}
-		out = append(out, &pb.PropertyConfig{Id: p.ID, TransformType: kind, StoreHistory: p.StoreHistory, ConfigJson: string(p.Config)})
+		out = append(out, &pb.PropertyConfig{Id: p.ID, TransformType: kind, PriorityReport: &p.PriorityReport, ReportAllSamples: &p.ReportAllSamples, ConfigJson: string(p.Config)})
 	}
 	return out
 }
@@ -29,9 +30,8 @@ func decodeProperties(points []*pb.PropertyConfig) []model.Property {
 			kind = "float64"
 		}
 		item := model.Property{ID: p.GetId(), TransformType: kind, Config: json.RawMessage(p.GetConfigJson())}
-		if p != nil {
-			item.StoreHistory = p.StoreHistory
-		}
+		item.ReportAllSamples = p.GetReportAllSamples()
+		item.PriorityReport = p.GetPriorityReport()
 		out = append(out, item)
 	}
 	return out

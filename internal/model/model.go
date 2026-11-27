@@ -113,9 +113,11 @@ type Property struct {
 	DisplayScale *float64 `json:"displayScale,omitempty"`
 	Unit         string   `json:"unit,omitempty"`
 
-	TransformType string          `json:"transformType,omitempty"`
-	StoreHistory  *bool           `json:"storeHistory,omitempty"`
-	Config        json.RawMessage `json:"config"`
+	TransformType    string          `json:"transformType,omitempty"`
+	ReportAllSamples bool            `json:"reportAllSamples,omitempty"`
+	PriorityReport   bool            `json:"priorityReport,omitempty"`
+	StoreHistory     *bool           `json:"storeHistory,omitempty"`
+	Config           json.RawMessage `json:"config"`
 }
 
 // Scale 返回展示乘数，省略字段时保留网关原值。
@@ -147,7 +149,7 @@ func SameConnection(a, b Communication) bool {
 
 func SameProperty(a, b Property) bool {
 	return (a.TransformType == "float64") == (b.TransformType == "float64") &&
-		a.History() == b.History() && JSONEqual(a.Config, b.Config)
+		a.ReportAllSamples == b.ReportAllSamples && a.PriorityReport == b.PriorityReport && JSONEqual(a.Config, b.Config)
 }
 
 type Key struct{ Device, Property string }
@@ -177,17 +179,12 @@ type Issue struct {
 	CommunicationID string `json:"communicationId"`
 	State
 }
-type Storage struct {
-	Log        State `json:"logFile"`
-	Config     State `json:"configDatabase"`
-	Collection State `json:"collectionDatabase"`
-}
 type Runtime struct {
-	DeviceTotal      uint32  `json:"deviceTotal"`
-	ConnectionTotal  uint32  `json:"connectionTotal"`
-	PropertyTotal    uint32  `json:"propertyTotal"`
-	ConnectionIssues []Issue `json:"connectionIssues"`
-	Storage          Storage `json:"storage"`
+	DeviceTotal        uint32  `json:"deviceTotal"`
+	ConnectionTotal    uint32  `json:"connectionTotal"`
+	PropertyTotal      uint32  `json:"propertyTotal"`
+	ConnectionIssues   []Issue `json:"connectionIssues"`
+	CollectionDatabase string  `json:"collectionDatabase"`
 }
 type Snapshot struct {
 	Timestamp uint64  `json:"timestamp"`

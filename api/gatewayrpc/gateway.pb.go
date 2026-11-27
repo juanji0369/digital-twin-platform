@@ -499,13 +499,14 @@ func (x *CollectionRequestConfig) GetProperties() []*PropertyConfig {
 }
 
 type PropertyConfig struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	TransformType TransformType          `protobuf:"varint,3,opt,name=transform_type,json=transformType,proto3,enum=monitoring.TransformType" json:"transform_type,omitempty"`
-	StoreHistory  *bool                  `protobuf:"varint,4,opt,name=store_history,json=storeHistory,proto3,oneof" json:"store_history,omitempty"`
-	ConfigJson    string                 `protobuf:"bytes,5,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Id               string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	TransformType    TransformType          `protobuf:"varint,3,opt,name=transform_type,json=transformType,proto3,enum=monitoring.TransformType" json:"transform_type,omitempty"`
+	ReportAllSamples *bool                  `protobuf:"varint,6,opt,name=report_all_samples,json=reportAllSamples,proto3,oneof" json:"report_all_samples,omitempty"`
+	PriorityReport   *bool                  `protobuf:"varint,7,opt,name=priority_report,json=priorityReport,proto3,oneof" json:"priority_report,omitempty"`
+	ConfigJson       string                 `protobuf:"bytes,5,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PropertyConfig) Reset() {
@@ -552,9 +553,16 @@ func (x *PropertyConfig) GetTransformType() TransformType {
 	return TransformType_FLOAT32
 }
 
-func (x *PropertyConfig) GetStoreHistory() bool {
-	if x != nil && x.StoreHistory != nil {
-		return *x.StoreHistory
+func (x *PropertyConfig) GetReportAllSamples() bool {
+	if x != nil && x.ReportAllSamples != nil {
+		return *x.ReportAllSamples
+	}
+	return false
+}
+
+func (x *PropertyConfig) GetPriorityReport() bool {
+	if x != nil && x.PriorityReport != nil {
+		return *x.PriorityReport
 	}
 	return false
 }
@@ -694,188 +702,6 @@ func (x *ConnectionIssue) GetStatus() string {
 	return ""
 }
 
-type StorageStatus struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	ConfigDatabase     string                 `protobuf:"bytes,1,opt,name=config_database,json=configDatabase,proto3" json:"config_database,omitempty"`
-	CollectionDatabase string                 `protobuf:"bytes,2,opt,name=collection_database,json=collectionDatabase,proto3" json:"collection_database,omitempty"`
-	LogFile            string                 `protobuf:"bytes,3,opt,name=log_file,json=logFile,proto3" json:"log_file,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
-}
-
-func (x *StorageStatus) Reset() {
-	*x = StorageStatus{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[8]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StorageStatus) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StorageStatus) ProtoMessage() {}
-
-func (x *StorageStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[8]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StorageStatus.ProtoReflect.Descriptor instead.
-func (*StorageStatus) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{8}
-}
-
-func (x *StorageStatus) GetConfigDatabase() string {
-	if x != nil {
-		return x.ConfigDatabase
-	}
-	return ""
-}
-
-func (x *StorageStatus) GetCollectionDatabase() string {
-	if x != nil {
-		return x.CollectionDatabase
-	}
-	return ""
-}
-
-func (x *StorageStatus) GetLogFile() string {
-	if x != nil {
-		return x.LogFile
-	}
-	return ""
-}
-
-type Sample struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	DeviceId   string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
-	PropertyId string                 `protobuf:"bytes,2,opt,name=property_id,json=propertyId,proto3" json:"property_id,omitempty"`
-	Timestamp  uint64                 `protobuf:"varint,3,opt,name=timestamp,proto3" json:"timestamp,omitempty"` // 结果到达网关的采集时间。
-	// Types that are valid to be assigned to Result:
-	//
-	//	*Sample_Value
-	//	*Sample_ValueFloat64
-	//	*Sample_Code
-	Result        isSample_Result `protobuf_oneof:"result"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Sample) Reset() {
-	*x = Sample{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[9]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Sample) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Sample) ProtoMessage() {}
-
-func (x *Sample) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[9]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Sample.ProtoReflect.Descriptor instead.
-func (*Sample) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{9}
-}
-
-func (x *Sample) GetDeviceId() string {
-	if x != nil {
-		return x.DeviceId
-	}
-	return ""
-}
-
-func (x *Sample) GetPropertyId() string {
-	if x != nil {
-		return x.PropertyId
-	}
-	return ""
-}
-
-func (x *Sample) GetTimestamp() uint64 {
-	if x != nil {
-		return x.Timestamp
-	}
-	return 0
-}
-
-func (x *Sample) GetResult() isSample_Result {
-	if x != nil {
-		return x.Result
-	}
-	return nil
-}
-
-func (x *Sample) GetValue() float32 {
-	if x != nil {
-		if x, ok := x.Result.(*Sample_Value); ok {
-			return x.Value
-		}
-	}
-	return 0
-}
-
-func (x *Sample) GetValueFloat64() float64 {
-	if x != nil {
-		if x, ok := x.Result.(*Sample_ValueFloat64); ok {
-			return x.ValueFloat64
-		}
-	}
-	return 0
-}
-
-func (x *Sample) GetCode() string {
-	if x != nil {
-		if x, ok := x.Result.(*Sample_Code); ok {
-			return x.Code
-		}
-	}
-	return ""
-}
-
-type isSample_Result interface {
-	isSample_Result()
-}
-
-type Sample_Value struct {
-	Value float32 `protobuf:"fixed32,4,opt,name=value,proto3,oneof"` // 默认 float32。
-}
-
-type Sample_ValueFloat64 struct {
-	ValueFloat64 float64 `protobuf:"fixed64,5,opt,name=value_float64,json=valueFloat64,proto3,oneof"` // 显式标识 float64。
-}
-
-type Sample_Code struct {
-	Code string `protobuf:"bytes,6,opt,name=code,proto3,oneof"` // 非空统一错误码，与数值互斥。
-}
-
-func (*Sample_Value) isSample_Result() {}
-
-func (*Sample_ValueFloat64) isSample_Result() {}
-
-func (*Sample_Code) isSample_Result() {}
-
 type StatusReq struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Timestamp     uint64                 `protobuf:"varint,1,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
@@ -885,7 +711,7 @@ type StatusReq struct {
 
 func (x *StatusReq) Reset() {
 	*x = StatusReq{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[10]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -897,7 +723,7 @@ func (x *StatusReq) String() string {
 func (*StatusReq) ProtoMessage() {}
 
 func (x *StatusReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[10]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -910,7 +736,7 @@ func (x *StatusReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusReq.ProtoReflect.Descriptor instead.
 func (*StatusReq) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{10}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *StatusReq) GetTimestamp() uint64 {
@@ -932,7 +758,7 @@ type StatusResp struct {
 
 func (x *StatusResp) Reset() {
 	*x = StatusResp{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[11]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -944,7 +770,7 @@ func (x *StatusResp) String() string {
 func (*StatusResp) ProtoMessage() {}
 
 func (x *StatusResp) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[11]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -957,7 +783,7 @@ func (x *StatusResp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusResp.ProtoReflect.Descriptor instead.
 func (*StatusResp) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{11}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *StatusResp) GetGatewayId() string {
@@ -989,19 +815,19 @@ func (x *StatusResp) GetStatus() *RuntimeStatus {
 }
 
 type RuntimeStatus struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	DeviceTotal      uint32                 `protobuf:"varint,5,opt,name=device_total,json=deviceTotal,proto3" json:"device_total,omitempty"`                // 当前生效配置中的设备总数。
-	ConnectionTotal  uint32                 `protobuf:"varint,8,opt,name=connection_total,json=connectionTotal,proto3" json:"connection_total,omitempty"`    // 当前通信配置总数，含尚未连接的配置。
-	PropertyTotal    uint32                 `protobuf:"varint,9,opt,name=property_total,json=propertyTotal,proto3" json:"property_total,omitempty"`          // 当前生效配置中的功能总数。
-	ConnectionIssues []*ConnectionIssue     `protobuf:"bytes,11,rep,name=connection_issues,json=connectionIssues,proto3" json:"connection_issues,omitempty"` // 当前全部 UNKNOWN 或异常连接。
-	Storage          *StorageStatus         `protobuf:"bytes,12,opt,name=storage,proto3" json:"storage,omitempty"`                                           // 配置库和业务数据库当前状态，始终提供。
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	DeviceTotal        uint32                 `protobuf:"varint,5,opt,name=device_total,json=deviceTotal,proto3" json:"device_total,omitempty"`                      // 当前生效配置中的设备总数。
+	ConnectionTotal    uint32                 `protobuf:"varint,8,opt,name=connection_total,json=connectionTotal,proto3" json:"connection_total,omitempty"`          // 当前通信配置总数，含尚未连接的配置。
+	PropertyTotal      uint32                 `protobuf:"varint,9,opt,name=property_total,json=propertyTotal,proto3" json:"property_total,omitempty"`                // 当前生效配置中的功能总数。
+	ConnectionIssues   []*ConnectionIssue     `protobuf:"bytes,11,rep,name=connection_issues,json=connectionIssues,proto3" json:"connection_issues,omitempty"`       // 当前全部 UNKNOWN 或异常连接。
+	CollectionDatabase string                 `protobuf:"bytes,13,opt,name=collection_database,json=collectionDatabase,proto3" json:"collection_database,omitempty"` // SQLite 补传缓存状态。
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RuntimeStatus) Reset() {
 	*x = RuntimeStatus{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[12]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1013,7 +839,7 @@ func (x *RuntimeStatus) String() string {
 func (*RuntimeStatus) ProtoMessage() {}
 
 func (x *RuntimeStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[12]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1026,7 +852,7 @@ func (x *RuntimeStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeStatus.ProtoReflect.Descriptor instead.
 func (*RuntimeStatus) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{12}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RuntimeStatus) GetDeviceTotal() uint32 {
@@ -1057,331 +883,11 @@ func (x *RuntimeStatus) GetConnectionIssues() []*ConnectionIssue {
 	return nil
 }
 
-func (x *RuntimeStatus) GetStorage() *StorageStatus {
+func (x *RuntimeStatus) GetCollectionDatabase() string {
 	if x != nil {
-		return x.Storage
-	}
-	return nil
-}
-
-type HistoryReq struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DeviceId      string                 `protobuf:"bytes,1,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
-	PropertyIds   []string               `protobuf:"bytes,2,rep,name=property_ids,json=propertyIds,proto3" json:"property_ids,omitempty"`
-	From          uint64                 `protobuf:"varint,3,opt,name=from,proto3" json:"from,omitempty"`
-	To            uint64                 `protobuf:"varint,4,opt,name=to,proto3" json:"to,omitempty"`
-	PageSize      uint32                 `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	Page          uint32                 `protobuf:"varint,6,opt,name=page,proto3" json:"page,omitempty"`
-	Timestamp     uint64                 `protobuf:"varint,7,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *HistoryReq) Reset() {
-	*x = HistoryReq{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[13]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *HistoryReq) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*HistoryReq) ProtoMessage() {}
-
-func (x *HistoryReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[13]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use HistoryReq.ProtoReflect.Descriptor instead.
-func (*HistoryReq) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{13}
-}
-
-func (x *HistoryReq) GetDeviceId() string {
-	if x != nil {
-		return x.DeviceId
+		return x.CollectionDatabase
 	}
 	return ""
-}
-
-func (x *HistoryReq) GetPropertyIds() []string {
-	if x != nil {
-		return x.PropertyIds
-	}
-	return nil
-}
-
-func (x *HistoryReq) GetFrom() uint64 {
-	if x != nil {
-		return x.From
-	}
-	return 0
-}
-
-func (x *HistoryReq) GetTo() uint64 {
-	if x != nil {
-		return x.To
-	}
-	return 0
-}
-
-func (x *HistoryReq) GetPageSize() uint32 {
-	if x != nil {
-		return x.PageSize
-	}
-	return 0
-}
-
-func (x *HistoryReq) GetPage() uint32 {
-	if x != nil {
-		return x.Page
-	}
-	return 0
-}
-
-func (x *HistoryReq) GetTimestamp() uint64 {
-	if x != nil {
-		return x.Timestamp
-	}
-	return 0
-}
-
-type HistoryResp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Timestamp     uint64                 `protobuf:"varint,1,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
-	List          []*Sample              `protobuf:"bytes,2,rep,name=list,proto3" json:"list,omitempty"`
-	Page          uint32                 `protobuf:"varint,3,opt,name=page,proto3" json:"page,omitempty"`
-	PageSize      uint32                 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	Total         uint64                 `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *HistoryResp) Reset() {
-	*x = HistoryResp{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *HistoryResp) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*HistoryResp) ProtoMessage() {}
-
-func (x *HistoryResp) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use HistoryResp.ProtoReflect.Descriptor instead.
-func (*HistoryResp) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *HistoryResp) GetTimestamp() uint64 {
-	if x != nil {
-		return x.Timestamp
-	}
-	return 0
-}
-
-func (x *HistoryResp) GetList() []*Sample {
-	if x != nil {
-		return x.List
-	}
-	return nil
-}
-
-func (x *HistoryResp) GetPage() uint32 {
-	if x != nil {
-		return x.Page
-	}
-	return 0
-}
-
-func (x *HistoryResp) GetPageSize() uint32 {
-	if x != nil {
-		return x.PageSize
-	}
-	return 0
-}
-
-func (x *HistoryResp) GetTotal() uint64 {
-	if x != nil {
-		return x.Total
-	}
-	return 0
-}
-
-type StatusHistoryReq struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	From          uint64                 `protobuf:"varint,1,opt,name=from,proto3" json:"from,omitempty"` // 状态历史 occurred_at 范围，左闭右开。
-	To            uint64                 `protobuf:"varint,2,opt,name=to,proto3" json:"to,omitempty"`
-	PageSize      uint32                 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	Page          uint32                 `protobuf:"varint,4,opt,name=page,proto3" json:"page,omitempty"`
-	Timestamp     uint64                 `protobuf:"varint,5,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StatusHistoryReq) Reset() {
-	*x = StatusHistoryReq{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[15]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StatusHistoryReq) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StatusHistoryReq) ProtoMessage() {}
-
-func (x *StatusHistoryReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[15]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StatusHistoryReq.ProtoReflect.Descriptor instead.
-func (*StatusHistoryReq) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{15}
-}
-
-func (x *StatusHistoryReq) GetFrom() uint64 {
-	if x != nil {
-		return x.From
-	}
-	return 0
-}
-
-func (x *StatusHistoryReq) GetTo() uint64 {
-	if x != nil {
-		return x.To
-	}
-	return 0
-}
-
-func (x *StatusHistoryReq) GetPageSize() uint32 {
-	if x != nil {
-		return x.PageSize
-	}
-	return 0
-}
-
-func (x *StatusHistoryReq) GetPage() uint32 {
-	if x != nil {
-		return x.Page
-	}
-	return 0
-}
-
-func (x *StatusHistoryReq) GetTimestamp() uint64 {
-	if x != nil {
-		return x.Timestamp
-	}
-	return 0
-}
-
-type StatusHistoryResp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Timestamp     uint64                 `protobuf:"varint,1,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
-	List          []*StatusResp          `protobuf:"bytes,2,rep,name=list,proto3" json:"list,omitempty"`
-	Page          uint32                 `protobuf:"varint,3,opt,name=page,proto3" json:"page,omitempty"`
-	PageSize      uint32                 `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	Total         uint64                 `protobuf:"varint,5,opt,name=total,proto3" json:"total,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *StatusHistoryResp) Reset() {
-	*x = StatusHistoryResp{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[16]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *StatusHistoryResp) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*StatusHistoryResp) ProtoMessage() {}
-
-func (x *StatusHistoryResp) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[16]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use StatusHistoryResp.ProtoReflect.Descriptor instead.
-func (*StatusHistoryResp) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{16}
-}
-
-func (x *StatusHistoryResp) GetTimestamp() uint64 {
-	if x != nil {
-		return x.Timestamp
-	}
-	return 0
-}
-
-func (x *StatusHistoryResp) GetList() []*StatusResp {
-	if x != nil {
-		return x.List
-	}
-	return nil
-}
-
-func (x *StatusHistoryResp) GetPage() uint32 {
-	if x != nil {
-		return x.Page
-	}
-	return 0
-}
-
-func (x *StatusHistoryResp) GetPageSize() uint32 {
-	if x != nil {
-		return x.PageSize
-	}
-	return 0
-}
-
-func (x *StatusHistoryResp) GetTotal() uint64 {
-	if x != nil {
-		return x.Total
-	}
-	return 0
 }
 
 type ConfigVersionNotification struct {
@@ -1394,7 +900,7 @@ type ConfigVersionNotification struct {
 
 func (x *ConfigVersionNotification) Reset() {
 	*x = ConfigVersionNotification{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[17]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1406,7 +912,7 @@ func (x *ConfigVersionNotification) String() string {
 func (*ConfigVersionNotification) ProtoMessage() {}
 
 func (x *ConfigVersionNotification) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[17]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1419,7 +925,7 @@ func (x *ConfigVersionNotification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigVersionNotification.ProtoReflect.Descriptor instead.
 func (*ConfigVersionNotification) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{17}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ConfigVersionNotification) GetTimestamp() uint64 {
@@ -1447,7 +953,7 @@ type CollectionReportReq struct {
 
 func (x *CollectionReportReq) Reset() {
 	*x = CollectionReportReq{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[18]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1459,7 +965,7 @@ func (x *CollectionReportReq) String() string {
 func (*CollectionReportReq) ProtoMessage() {}
 
 func (x *CollectionReportReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[18]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1472,7 +978,7 @@ func (x *CollectionReportReq) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CollectionReportReq.ProtoReflect.Descriptor instead.
 func (*CollectionReportReq) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{18}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CollectionReportReq) GetTimestamp() uint64 {
@@ -1506,7 +1012,7 @@ type DeviceSamples struct {
 
 func (x *DeviceSamples) Reset() {
 	*x = DeviceSamples{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[19]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1518,7 +1024,7 @@ func (x *DeviceSamples) String() string {
 func (*DeviceSamples) ProtoMessage() {}
 
 func (x *DeviceSamples) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[19]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1531,7 +1037,7 @@ func (x *DeviceSamples) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceSamples.ProtoReflect.Descriptor instead.
 func (*DeviceSamples) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{19}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *DeviceSamples) GetDeviceId() string {
@@ -1550,6 +1056,7 @@ func (x *DeviceSamples) GetSamples() []*ReportSample {
 
 type ReportSample struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
+	Timestamp  *uint64                `protobuf:"varint,6,opt,name=timestamp,proto3,oneof" json:"timestamp,omitempty"`
 	PropertyId string                 `protobuf:"bytes,2,opt,name=property_id,json=propertyId,proto3" json:"property_id,omitempty"`
 	// Types that are valid to be assigned to Result:
 	//
@@ -1563,7 +1070,7 @@ type ReportSample struct {
 
 func (x *ReportSample) Reset() {
 	*x = ReportSample{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[20]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1575,7 +1082,7 @@ func (x *ReportSample) String() string {
 func (*ReportSample) ProtoMessage() {}
 
 func (x *ReportSample) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[20]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1588,7 +1095,14 @@ func (x *ReportSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportSample.ProtoReflect.Descriptor instead.
 func (*ReportSample) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{20}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ReportSample) GetTimestamp() uint64 {
+	if x != nil && x.Timestamp != nil {
+		return *x.Timestamp
+	}
+	return 0
 }
 
 func (x *ReportSample) GetPropertyId() string {
@@ -1655,21 +1169,17 @@ func (*ReportSample_ValueFloat64) isReportSample_Result() {}
 func (*ReportSample_Code) isReportSample_Result() {}
 
 type GatewayStatusMessage struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Code      uint32                 `protobuf:"varint,2,opt,name=code,proto3" json:"code,omitempty"`
-	// Types that are valid to be assigned to Body:
-	//
-	//	*GatewayStatusMessage_StatusReportReq
-	//	*GatewayStatusMessage_StatusResp
-	Body          isGatewayStatusMessage_Body `protobuf_oneof:"body"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Code          uint32                 `protobuf:"varint,2,opt,name=code,proto3" json:"code,omitempty"`
+	StatusResp    *StatusResp            `protobuf:"bytes,4,opt,name=status_resp,json=statusResp,proto3" json:"status_resp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GatewayStatusMessage) Reset() {
 	*x = GatewayStatusMessage{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[21]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1681,7 +1191,7 @@ func (x *GatewayStatusMessage) String() string {
 func (*GatewayStatusMessage) ProtoMessage() {}
 
 func (x *GatewayStatusMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[21]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1694,7 +1204,7 @@ func (x *GatewayStatusMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayStatusMessage.ProtoReflect.Descriptor instead.
 func (*GatewayStatusMessage) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{21}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GatewayStatusMessage) GetRequestId() string {
@@ -1711,46 +1221,12 @@ func (x *GatewayStatusMessage) GetCode() uint32 {
 	return 0
 }
 
-func (x *GatewayStatusMessage) GetBody() isGatewayStatusMessage_Body {
-	if x != nil {
-		return x.Body
-	}
-	return nil
-}
-
-func (x *GatewayStatusMessage) GetStatusReportReq() *StatusReportReq {
-	if x != nil {
-		if x, ok := x.Body.(*GatewayStatusMessage_StatusReportReq); ok {
-			return x.StatusReportReq
-		}
-	}
-	return nil
-}
-
 func (x *GatewayStatusMessage) GetStatusResp() *StatusResp {
 	if x != nil {
-		if x, ok := x.Body.(*GatewayStatusMessage_StatusResp); ok {
-			return x.StatusResp
-		}
+		return x.StatusResp
 	}
 	return nil
 }
-
-type isGatewayStatusMessage_Body interface {
-	isGatewayStatusMessage_Body()
-}
-
-type GatewayStatusMessage_StatusReportReq struct {
-	StatusReportReq *StatusReportReq `protobuf:"bytes,3,opt,name=status_report_req,json=statusReportReq,proto3,oneof"`
-}
-
-type GatewayStatusMessage_StatusResp struct {
-	StatusResp *StatusResp `protobuf:"bytes,4,opt,name=status_resp,json=statusResp,proto3,oneof"`
-}
-
-func (*GatewayStatusMessage_StatusReportReq) isGatewayStatusMessage_Body() {}
-
-func (*GatewayStatusMessage_StatusResp) isGatewayStatusMessage_Body() {}
 
 type AppStatusMessage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1762,7 +1238,7 @@ type AppStatusMessage struct {
 
 func (x *AppStatusMessage) Reset() {
 	*x = AppStatusMessage{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[22]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1774,7 +1250,7 @@ func (x *AppStatusMessage) String() string {
 func (*AppStatusMessage) ProtoMessage() {}
 
 func (x *AppStatusMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[22]
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1787,7 +1263,7 @@ func (x *AppStatusMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppStatusMessage.ProtoReflect.Descriptor instead.
 func (*AppStatusMessage) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{22}
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *AppStatusMessage) GetRequestId() string {
@@ -1804,34 +1280,29 @@ func (x *AppStatusMessage) GetStatusReq() *StatusReq {
 	return nil
 }
 
-type GatewayHistoryMessage struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Code      uint32                 `protobuf:"varint,2,opt,name=code,proto3" json:"code,omitempty"`
-	// Types that are valid to be assigned to Body:
-	//
-	//	*GatewayHistoryMessage_HistoryResp
-	//	*GatewayHistoryMessage_StatusHistoryResp
-	Body          isGatewayHistoryMessage_Body `protobuf_oneof:"body"`
+type PrioritySampleReport struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BatchId       string                 `protobuf:"bytes,1,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
+	Report        *CollectionReportReq   `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *GatewayHistoryMessage) Reset() {
-	*x = GatewayHistoryMessage{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[23]
+func (x *PrioritySampleReport) Reset() {
+	*x = PrioritySampleReport{}
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *GatewayHistoryMessage) String() string {
+func (x *PrioritySampleReport) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*GatewayHistoryMessage) ProtoMessage() {}
+func (*PrioritySampleReport) ProtoMessage() {}
 
-func (x *GatewayHistoryMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[23]
+func (x *PrioritySampleReport) ProtoReflect() protoreflect.Message {
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1842,601 +1313,120 @@ func (x *GatewayHistoryMessage) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use GatewayHistoryMessage.ProtoReflect.Descriptor instead.
-func (*GatewayHistoryMessage) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{23}
+// Deprecated: Use PrioritySampleReport.ProtoReflect.Descriptor instead.
+func (*PrioritySampleReport) Descriptor() ([]byte, []int) {
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{17}
 }
 
-func (x *GatewayHistoryMessage) GetRequestId() string {
+func (x *PrioritySampleReport) GetBatchId() string {
 	if x != nil {
-		return x.RequestId
+		return x.BatchId
 	}
 	return ""
 }
 
-func (x *GatewayHistoryMessage) GetCode() uint32 {
+func (x *PrioritySampleReport) GetReport() *CollectionReportReq {
 	if x != nil {
-		return x.Code
+		return x.Report
+	}
+	return nil
+}
+
+type PrioritySampleReceipt struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BatchId       string                 `protobuf:"bytes,1,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PrioritySampleReceipt) Reset() {
+	*x = PrioritySampleReceipt{}
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PrioritySampleReceipt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PrioritySampleReceipt) ProtoMessage() {}
+
+func (x *PrioritySampleReceipt) ProtoReflect() protoreflect.Message {
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PrioritySampleReceipt.ProtoReflect.Descriptor instead.
+func (*PrioritySampleReceipt) Descriptor() ([]byte, []int) {
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *PrioritySampleReceipt) GetBatchId() string {
+	if x != nil {
+		return x.BatchId
+	}
+	return ""
+}
+
+type DiagnosticLog struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Timestamp     uint64                 `protobuf:"varint,1,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	JsonLine      string                 `protobuf:"bytes,2,opt,name=json_line,json=jsonLine,proto3" json:"json_line,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiagnosticLog) Reset() {
+	*x = DiagnosticLog{}
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiagnosticLog) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiagnosticLog) ProtoMessage() {}
+
+func (x *DiagnosticLog) ProtoReflect() protoreflect.Message {
+	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiagnosticLog.ProtoReflect.Descriptor instead.
+func (*DiagnosticLog) Descriptor() ([]byte, []int) {
+	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *DiagnosticLog) GetTimestamp() uint64 {
+	if x != nil {
+		return x.Timestamp
 	}
 	return 0
 }
 
-func (x *GatewayHistoryMessage) GetBody() isGatewayHistoryMessage_Body {
+func (x *DiagnosticLog) GetJsonLine() string {
 	if x != nil {
-		return x.Body
-	}
-	return nil
-}
-
-func (x *GatewayHistoryMessage) GetHistoryResp() *HistoryResp {
-	if x != nil {
-		if x, ok := x.Body.(*GatewayHistoryMessage_HistoryResp); ok {
-			return x.HistoryResp
-		}
-	}
-	return nil
-}
-
-func (x *GatewayHistoryMessage) GetStatusHistoryResp() *StatusHistoryResp {
-	if x != nil {
-		if x, ok := x.Body.(*GatewayHistoryMessage_StatusHistoryResp); ok {
-			return x.StatusHistoryResp
-		}
-	}
-	return nil
-}
-
-type isGatewayHistoryMessage_Body interface {
-	isGatewayHistoryMessage_Body()
-}
-
-type GatewayHistoryMessage_HistoryResp struct {
-	HistoryResp *HistoryResp `protobuf:"bytes,3,opt,name=history_resp,json=historyResp,proto3,oneof"`
-}
-
-type GatewayHistoryMessage_StatusHistoryResp struct {
-	StatusHistoryResp *StatusHistoryResp `protobuf:"bytes,4,opt,name=status_history_resp,json=statusHistoryResp,proto3,oneof"`
-}
-
-func (*GatewayHistoryMessage_HistoryResp) isGatewayHistoryMessage_Body() {}
-
-func (*GatewayHistoryMessage_StatusHistoryResp) isGatewayHistoryMessage_Body() {}
-
-type AppHistoryMessage struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// Types that are valid to be assigned to Body:
-	//
-	//	*AppHistoryMessage_HistoryReq
-	//	*AppHistoryMessage_StatusHistoryReq
-	Body          isAppHistoryMessage_Body `protobuf_oneof:"body"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *AppHistoryMessage) Reset() {
-	*x = AppHistoryMessage{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[24]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *AppHistoryMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*AppHistoryMessage) ProtoMessage() {}
-
-func (x *AppHistoryMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[24]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use AppHistoryMessage.ProtoReflect.Descriptor instead.
-func (*AppHistoryMessage) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{24}
-}
-
-func (x *AppHistoryMessage) GetRequestId() string {
-	if x != nil {
-		return x.RequestId
+		return x.JsonLine
 	}
 	return ""
 }
-
-func (x *AppHistoryMessage) GetBody() isAppHistoryMessage_Body {
-	if x != nil {
-		return x.Body
-	}
-	return nil
-}
-
-func (x *AppHistoryMessage) GetHistoryReq() *HistoryReq {
-	if x != nil {
-		if x, ok := x.Body.(*AppHistoryMessage_HistoryReq); ok {
-			return x.HistoryReq
-		}
-	}
-	return nil
-}
-
-func (x *AppHistoryMessage) GetStatusHistoryReq() *StatusHistoryReq {
-	if x != nil {
-		if x, ok := x.Body.(*AppHistoryMessage_StatusHistoryReq); ok {
-			return x.StatusHistoryReq
-		}
-	}
-	return nil
-}
-
-type isAppHistoryMessage_Body interface {
-	isAppHistoryMessage_Body()
-}
-
-type AppHistoryMessage_HistoryReq struct {
-	HistoryReq *HistoryReq `protobuf:"bytes,2,opt,name=history_req,json=historyReq,proto3,oneof"`
-}
-
-type AppHistoryMessage_StatusHistoryReq struct {
-	StatusHistoryReq *StatusHistoryReq `protobuf:"bytes,3,opt,name=status_history_req,json=statusHistoryReq,proto3,oneof"`
-}
-
-func (*AppHistoryMessage_HistoryReq) isAppHistoryMessage_Body() {}
-
-func (*AppHistoryMessage_StatusHistoryReq) isAppHistoryMessage_Body() {}
-
-type ListLogFilesReq struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListLogFilesReq) Reset() {
-	*x = ListLogFilesReq{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[25]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListLogFilesReq) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListLogFilesReq) ProtoMessage() {}
-
-func (x *ListLogFilesReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[25]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListLogFilesReq.ProtoReflect.Descriptor instead.
-func (*ListLogFilesReq) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{25}
-}
-
-type LogFileReq struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	FileName      string                 `protobuf:"bytes,1,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *LogFileReq) Reset() {
-	*x = LogFileReq{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[26]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *LogFileReq) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*LogFileReq) ProtoMessage() {}
-
-func (x *LogFileReq) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[26]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use LogFileReq.ProtoReflect.Descriptor instead.
-func (*LogFileReq) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{26}
-}
-
-func (x *LogFileReq) GetFileName() string {
-	if x != nil {
-		return x.FileName
-	}
-	return ""
-}
-
-type LogFileInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	FileName      string                 `protobuf:"bytes,1,opt,name=file_name,json=fileName,proto3" json:"file_name,omitempty"`
-	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *LogFileInfo) Reset() {
-	*x = LogFileInfo{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[27]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *LogFileInfo) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*LogFileInfo) ProtoMessage() {}
-
-func (x *LogFileInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[27]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use LogFileInfo.ProtoReflect.Descriptor instead.
-func (*LogFileInfo) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{27}
-}
-
-func (x *LogFileInfo) GetFileName() string {
-	if x != nil {
-		return x.FileName
-	}
-	return ""
-}
-
-func (x *LogFileInfo) GetSize() uint64 {
-	if x != nil {
-		return x.Size
-	}
-	return 0
-}
-
-type ListLogFilesResp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	List          []*LogFileInfo         `protobuf:"bytes,1,rep,name=list,proto3" json:"list,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ListLogFilesResp) Reset() {
-	*x = ListLogFilesResp{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[28]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ListLogFilesResp) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ListLogFilesResp) ProtoMessage() {}
-
-func (x *ListLogFilesResp) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[28]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ListLogFilesResp.ProtoReflect.Descriptor instead.
-func (*ListLogFilesResp) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{28}
-}
-
-func (x *ListLogFilesResp) GetList() []*LogFileInfo {
-	if x != nil {
-		return x.List
-	}
-	return nil
-}
-
-type LogFileResp struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Types that are valid to be assigned to Data:
-	//
-	//	*LogFileResp_File
-	//	*LogFileResp_Chunk
-	Data          isLogFileResp_Data `protobuf_oneof:"data"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *LogFileResp) Reset() {
-	*x = LogFileResp{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[29]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *LogFileResp) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*LogFileResp) ProtoMessage() {}
-
-func (x *LogFileResp) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[29]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use LogFileResp.ProtoReflect.Descriptor instead.
-func (*LogFileResp) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{29}
-}
-
-func (x *LogFileResp) GetData() isLogFileResp_Data {
-	if x != nil {
-		return x.Data
-	}
-	return nil
-}
-
-func (x *LogFileResp) GetFile() *LogFileInfo {
-	if x != nil {
-		if x, ok := x.Data.(*LogFileResp_File); ok {
-			return x.File
-		}
-	}
-	return nil
-}
-
-func (x *LogFileResp) GetChunk() []byte {
-	if x != nil {
-		if x, ok := x.Data.(*LogFileResp_Chunk); ok {
-			return x.Chunk
-		}
-	}
-	return nil
-}
-
-type isLogFileResp_Data interface {
-	isLogFileResp_Data()
-}
-
-type LogFileResp_File struct {
-	File *LogFileInfo `protobuf:"bytes,1,opt,name=file,proto3,oneof"`
-}
-
-type LogFileResp_Chunk struct {
-	Chunk []byte `protobuf:"bytes,2,opt,name=chunk,proto3,oneof"`
-}
-
-func (*LogFileResp_File) isLogFileResp_Data() {}
-
-func (*LogFileResp_Chunk) isLogFileResp_Data() {}
-
-type AppLogMessage struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// Types that are valid to be assigned to Body:
-	//
-	//	*AppLogMessage_ListLogFilesReq
-	//	*AppLogMessage_LogFileReq
-	Body          isAppLogMessage_Body `protobuf_oneof:"body"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *AppLogMessage) Reset() {
-	*x = AppLogMessage{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[30]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *AppLogMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*AppLogMessage) ProtoMessage() {}
-
-func (x *AppLogMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[30]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use AppLogMessage.ProtoReflect.Descriptor instead.
-func (*AppLogMessage) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{30}
-}
-
-func (x *AppLogMessage) GetRequestId() string {
-	if x != nil {
-		return x.RequestId
-	}
-	return ""
-}
-
-func (x *AppLogMessage) GetBody() isAppLogMessage_Body {
-	if x != nil {
-		return x.Body
-	}
-	return nil
-}
-
-func (x *AppLogMessage) GetListLogFilesReq() *ListLogFilesReq {
-	if x != nil {
-		if x, ok := x.Body.(*AppLogMessage_ListLogFilesReq); ok {
-			return x.ListLogFilesReq
-		}
-	}
-	return nil
-}
-
-func (x *AppLogMessage) GetLogFileReq() *LogFileReq {
-	if x != nil {
-		if x, ok := x.Body.(*AppLogMessage_LogFileReq); ok {
-			return x.LogFileReq
-		}
-	}
-	return nil
-}
-
-type isAppLogMessage_Body interface {
-	isAppLogMessage_Body()
-}
-
-type AppLogMessage_ListLogFilesReq struct {
-	ListLogFilesReq *ListLogFilesReq `protobuf:"bytes,2,opt,name=list_log_files_req,json=listLogFilesReq,proto3,oneof"`
-}
-
-type AppLogMessage_LogFileReq struct {
-	LogFileReq *LogFileReq `protobuf:"bytes,3,opt,name=log_file_req,json=logFileReq,proto3,oneof"`
-}
-
-func (*AppLogMessage_ListLogFilesReq) isAppLogMessage_Body() {}
-
-func (*AppLogMessage_LogFileReq) isAppLogMessage_Body() {}
-
-type GatewayLogMessage struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Code      uint32                 `protobuf:"varint,2,opt,name=code,proto3" json:"code,omitempty"`
-	// Types that are valid to be assigned to Body:
-	//
-	//	*GatewayLogMessage_ListLogFilesResp
-	//	*GatewayLogMessage_LogFileResp
-	Body          isGatewayLogMessage_Body `protobuf_oneof:"body"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *GatewayLogMessage) Reset() {
-	*x = GatewayLogMessage{}
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[31]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *GatewayLogMessage) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*GatewayLogMessage) ProtoMessage() {}
-
-func (x *GatewayLogMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_api_gatewayrpc_gateway_proto_msgTypes[31]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use GatewayLogMessage.ProtoReflect.Descriptor instead.
-func (*GatewayLogMessage) Descriptor() ([]byte, []int) {
-	return file_api_gatewayrpc_gateway_proto_rawDescGZIP(), []int{31}
-}
-
-func (x *GatewayLogMessage) GetRequestId() string {
-	if x != nil {
-		return x.RequestId
-	}
-	return ""
-}
-
-func (x *GatewayLogMessage) GetCode() uint32 {
-	if x != nil {
-		return x.Code
-	}
-	return 0
-}
-
-func (x *GatewayLogMessage) GetBody() isGatewayLogMessage_Body {
-	if x != nil {
-		return x.Body
-	}
-	return nil
-}
-
-func (x *GatewayLogMessage) GetListLogFilesResp() *ListLogFilesResp {
-	if x != nil {
-		if x, ok := x.Body.(*GatewayLogMessage_ListLogFilesResp); ok {
-			return x.ListLogFilesResp
-		}
-	}
-	return nil
-}
-
-func (x *GatewayLogMessage) GetLogFileResp() *LogFileResp {
-	if x != nil {
-		if x, ok := x.Body.(*GatewayLogMessage_LogFileResp); ok {
-			return x.LogFileResp
-		}
-	}
-	return nil
-}
-
-type isGatewayLogMessage_Body interface {
-	isGatewayLogMessage_Body()
-}
-
-type GatewayLogMessage_ListLogFilesResp struct {
-	ListLogFilesResp *ListLogFilesResp `protobuf:"bytes,3,opt,name=list_log_files_resp,json=listLogFilesResp,proto3,oneof"`
-}
-
-type GatewayLogMessage_LogFileResp struct {
-	LogFileResp *LogFileResp `protobuf:"bytes,4,opt,name=log_file_resp,json=logFileResp,proto3,oneof"`
-}
-
-func (*GatewayLogMessage_ListLogFilesResp) isGatewayLogMessage_Body() {}
-
-func (*GatewayLogMessage_LogFileResp) isGatewayLogMessage_Body() {}
 
 var File_api_gatewayrpc_gateway_proto protoreflect.FileDescriptor
 
@@ -2479,14 +1469,16 @@ const file_api_gatewayrpc_gateway_proto_rawDesc = "" +
 	"configJson\x12:\n" +
 	"\n" +
 	"properties\x18\x04 \x03(\v2\x1a.monitoring.PropertyConfigR\n" +
-	"properties\"\xc5\x01\n" +
+	"properties\"\x9b\x02\n" +
 	"\x0ePropertyConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12@\n" +
-	"\x0etransform_type\x18\x03 \x01(\x0e2\x19.monitoring.TransformTypeR\rtransformType\x12(\n" +
-	"\rstore_history\x18\x04 \x01(\bH\x00R\fstoreHistory\x88\x01\x01\x12\x1f\n" +
+	"\x0etransform_type\x18\x03 \x01(\x0e2\x19.monitoring.TransformTypeR\rtransformType\x121\n" +
+	"\x12report_all_samples\x18\x06 \x01(\bH\x00R\x10reportAllSamples\x88\x01\x01\x12,\n" +
+	"\x0fpriority_report\x18\a \x01(\bH\x01R\x0epriorityReport\x88\x01\x01\x12\x1f\n" +
 	"\vconfig_json\x18\x05 \x01(\tR\n" +
-	"configJsonB\x10\n" +
-	"\x0e_store_historyJ\x04\b\x02\x10\x03\"\xba\x01\n" +
+	"configJsonB\x15\n" +
+	"\x13_report_all_samplesB\x12\n" +
+	"\x10_priority_reportJ\x04\b\x02\x10\x03J\x04\b\x04\x10\x05\"\xba\x01\n" +
 	"\x0fStatusReportReq\x12\x1d\n" +
 	"\n" +
 	"gateway_id\x18\x01 \x01(\tR\tgatewayId\x12\x1c\n" +
@@ -2496,20 +1488,7 @@ const file_api_gatewayrpc_gateway_proto_rawDesc = "" +
 	"\x0fConnectionIssue\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12)\n" +
 	"\x10communication_id\x18\x02 \x01(\tR\x0fcommunicationId\x12\x16\n" +
-	"\x06status\x18\x06 \x01(\tR\x06statusJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06J\x04\b\x04\x10\x05R\x04codeR\amessage\"\x84\x01\n" +
-	"\rStorageStatus\x12'\n" +
-	"\x0fconfig_database\x18\x01 \x01(\tR\x0econfigDatabase\x12/\n" +
-	"\x13collection_database\x18\x02 \x01(\tR\x12collectionDatabase\x12\x19\n" +
-	"\blog_file\x18\x03 \x01(\tR\alogFile\"\xc3\x01\n" +
-	"\x06Sample\x12\x1b\n" +
-	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x1f\n" +
-	"\vproperty_id\x18\x02 \x01(\tR\n" +
-	"propertyId\x12\x1c\n" +
-	"\ttimestamp\x18\x03 \x01(\x04R\ttimestamp\x12\x16\n" +
-	"\x05value\x18\x04 \x01(\x02H\x00R\x05value\x12%\n" +
-	"\rvalue_float64\x18\x05 \x01(\x01H\x00R\fvalueFloat64\x12\x14\n" +
-	"\x04code\x18\x06 \x01(\tH\x00R\x04codeB\b\n" +
-	"\x06result\")\n" +
+	"\x06status\x18\x06 \x01(\tR\x06statusJ\x04\b\x03\x10\x04J\x04\b\x05\x10\x06J\x04\b\x04\x10\x05R\x04codeR\amessage\")\n" +
 	"\tStatusReq\x12\x1c\n" +
 	"\ttimestamp\x18\x01 \x01(\x04R\ttimestamp\"\x96\x01\n" +
 	"\n" +
@@ -2518,42 +1497,15 @@ const file_api_gatewayrpc_gateway_proto_rawDesc = "" +
 	"gateway_id\x18\x01 \x01(\tR\tgatewayId\x12\x1c\n" +
 	"\ttimestamp\x18\x02 \x01(\x04R\ttimestamp\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\x04R\aversion\x121\n" +
-	"\x06status\x18\x04 \x01(\v2\x19.monitoring.RuntimeStatusR\x06status\"\xf4\x02\n" +
+	"\x06status\x18\x04 \x01(\v2\x19.monitoring.RuntimeStatusR\x06status\"\xf6\x02\n" +
 	"\rRuntimeStatus\x12!\n" +
 	"\fdevice_total\x18\x05 \x01(\rR\vdeviceTotal\x12)\n" +
 	"\x10connection_total\x18\b \x01(\rR\x0fconnectionTotal\x12%\n" +
 	"\x0eproperty_total\x18\t \x01(\rR\rpropertyTotal\x12H\n" +
-	"\x11connection_issues\x18\v \x03(\v2\x1b.monitoring.ConnectionIssueR\x10connectionIssues\x123\n" +
-	"\astorage\x18\f \x01(\v2\x19.monitoring.StorageStatusR\astorageJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\n" +
-	"\x10\vR\adevicesR\x15device_communicationsR\n" +
-	"collectionR\x06errorsR\x11connection_errors\"\xbf\x01\n" +
-	"\n" +
-	"HistoryReq\x12\x1b\n" +
-	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12!\n" +
-	"\fproperty_ids\x18\x02 \x03(\tR\vpropertyIds\x12\x12\n" +
-	"\x04from\x18\x03 \x01(\x04R\x04from\x12\x0e\n" +
-	"\x02to\x18\x04 \x01(\x04R\x02to\x12\x1b\n" +
-	"\tpage_size\x18\x05 \x01(\rR\bpageSize\x12\x12\n" +
-	"\x04page\x18\x06 \x01(\rR\x04page\x12\x1c\n" +
-	"\ttimestamp\x18\a \x01(\x04R\ttimestamp\"\x9a\x01\n" +
-	"\vHistoryResp\x12\x1c\n" +
-	"\ttimestamp\x18\x01 \x01(\x04R\ttimestamp\x12&\n" +
-	"\x04list\x18\x02 \x03(\v2\x12.monitoring.SampleR\x04list\x12\x12\n" +
-	"\x04page\x18\x03 \x01(\rR\x04page\x12\x1b\n" +
-	"\tpage_size\x18\x04 \x01(\rR\bpageSize\x12\x14\n" +
-	"\x05total\x18\x05 \x01(\x04R\x05total\"\x85\x01\n" +
-	"\x10StatusHistoryReq\x12\x12\n" +
-	"\x04from\x18\x01 \x01(\x04R\x04from\x12\x0e\n" +
-	"\x02to\x18\x02 \x01(\x04R\x02to\x12\x1b\n" +
-	"\tpage_size\x18\x03 \x01(\rR\bpageSize\x12\x12\n" +
-	"\x04page\x18\x04 \x01(\rR\x04page\x12\x1c\n" +
-	"\ttimestamp\x18\x05 \x01(\x04R\ttimestamp\"\xa4\x01\n" +
-	"\x11StatusHistoryResp\x12\x1c\n" +
-	"\ttimestamp\x18\x01 \x01(\x04R\ttimestamp\x12*\n" +
-	"\x04list\x18\x02 \x03(\v2\x16.monitoring.StatusRespR\x04list\x12\x12\n" +
-	"\x04page\x18\x03 \x01(\rR\x04page\x12\x1b\n" +
-	"\tpage_size\x18\x04 \x01(\rR\bpageSize\x12\x14\n" +
-	"\x05total\x18\x05 \x01(\x04R\x05total\"S\n" +
+	"\x11connection_issues\x18\v \x03(\v2\x1b.monitoring.ConnectionIssueR\x10connectionIssues\x12/\n" +
+	"\x13collection_database\x18\r \x01(\tR\x12collectionDatabaseJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\n" +
+	"\x10\vJ\x04\b\f\x10\rR\adevicesR\x15device_communicationsR\n" +
+	"collectionR\x06errorsR\x11connection_errors\"S\n" +
 	"\x19ConfigVersionNotification\x12\x1c\n" +
 	"\ttimestamp\x18\x01 \x01(\x04R\ttimestamp\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\"\x88\x01\n" +
@@ -2563,68 +1515,36 @@ const file_api_gatewayrpc_gateway_proto_rawDesc = "" +
 	"\adevices\x18\x04 \x03(\v2\x19.monitoring.DeviceSamplesR\adevicesJ\x04\b\x03\x10\x04\"`\n" +
 	"\rDeviceSamples\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x122\n" +
-	"\asamples\x18\x02 \x03(\v2\x18.monitoring.ReportSampleR\asamples\"\x94\x01\n" +
-	"\fReportSample\x12\x1f\n" +
+	"\asamples\x18\x02 \x03(\v2\x18.monitoring.ReportSampleR\asamples\"\xc5\x01\n" +
+	"\fReportSample\x12!\n" +
+	"\ttimestamp\x18\x06 \x01(\x04H\x01R\ttimestamp\x88\x01\x01\x12\x1f\n" +
 	"\vproperty_id\x18\x02 \x01(\tR\n" +
 	"propertyId\x12\x16\n" +
 	"\x05value\x18\x03 \x01(\x02H\x00R\x05value\x12%\n" +
 	"\rvalue_float64\x18\x04 \x01(\x01H\x00R\fvalueFloat64\x12\x14\n" +
 	"\x04code\x18\x05 \x01(\tH\x00R\x04codeB\b\n" +
-	"\x06resultJ\x04\b\x01\x10\x02\"\xd7\x01\n" +
+	"\x06resultB\f\n" +
+	"\n" +
+	"_timestampJ\x04\b\x01\x10\x02\"\x88\x01\n" +
 	"\x14GatewayStatusMessage\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x12\n" +
-	"\x04code\x18\x02 \x01(\rR\x04code\x12I\n" +
-	"\x11status_report_req\x18\x03 \x01(\v2\x1b.monitoring.StatusReportReqH\x00R\x0fstatusReportReq\x129\n" +
-	"\vstatus_resp\x18\x04 \x01(\v2\x16.monitoring.StatusRespH\x00R\n" +
-	"statusRespB\x06\n" +
-	"\x04body\"g\n" +
+	"\x04code\x18\x02 \x01(\rR\x04code\x127\n" +
+	"\vstatus_resp\x18\x04 \x01(\v2\x16.monitoring.StatusRespR\n" +
+	"statusRespJ\x04\b\x03\x10\x04\"g\n" +
 	"\x10AppStatusMessage\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x124\n" +
 	"\n" +
-	"status_req\x18\x02 \x01(\v2\x15.monitoring.StatusReqR\tstatusReq\"\xe1\x01\n" +
-	"\x15GatewayHistoryMessage\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12\x12\n" +
-	"\x04code\x18\x02 \x01(\rR\x04code\x12<\n" +
-	"\fhistory_resp\x18\x03 \x01(\v2\x17.monitoring.HistoryRespH\x00R\vhistoryResp\x12O\n" +
-	"\x13status_history_resp\x18\x04 \x01(\v2\x1d.monitoring.StatusHistoryRespH\x00R\x11statusHistoryRespB\x06\n" +
-	"\x04body\"\xc3\x01\n" +
-	"\x11AppHistoryMessage\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x129\n" +
-	"\vhistory_req\x18\x02 \x01(\v2\x16.monitoring.HistoryReqH\x00R\n" +
-	"historyReq\x12L\n" +
-	"\x12status_history_req\x18\x03 \x01(\v2\x1c.monitoring.StatusHistoryReqH\x00R\x10statusHistoryReqB\x06\n" +
-	"\x04body\"\x11\n" +
-	"\x0fListLogFilesReq\")\n" +
-	"\n" +
-	"LogFileReq\x12\x1b\n" +
-	"\tfile_name\x18\x01 \x01(\tR\bfileName\">\n" +
-	"\vLogFileInfo\x12\x1b\n" +
-	"\tfile_name\x18\x01 \x01(\tR\bfileName\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x04R\x04size\"?\n" +
-	"\x10ListLogFilesResp\x12+\n" +
-	"\x04list\x18\x01 \x03(\v2\x17.monitoring.LogFileInfoR\x04list\"\\\n" +
-	"\vLogFileResp\x12-\n" +
-	"\x04file\x18\x01 \x01(\v2\x17.monitoring.LogFileInfoH\x00R\x04file\x12\x16\n" +
-	"\x05chunk\x18\x02 \x01(\fH\x00R\x05chunkB\x06\n" +
-	"\x04data\"\xbe\x01\n" +
-	"\rAppLogMessage\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12J\n" +
-	"\x12list_log_files_req\x18\x02 \x01(\v2\x1b.monitoring.ListLogFilesReqH\x00R\x0flistLogFilesReq\x12:\n" +
-	"\flog_file_req\x18\x03 \x01(\v2\x16.monitoring.LogFileReqH\x00R\n" +
-	"logFileReqB\x06\n" +
-	"\x04body\"\xdc\x01\n" +
-	"\x11GatewayLogMessage\x12\x1d\n" +
-	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\x12\x12\n" +
-	"\x04code\x18\x02 \x01(\rR\x04code\x12M\n" +
-	"\x13list_log_files_resp\x18\x03 \x01(\v2\x1c.monitoring.ListLogFilesRespH\x00R\x10listLogFilesResp\x12=\n" +
-	"\rlog_file_resp\x18\x04 \x01(\v2\x17.monitoring.LogFileRespH\x00R\vlogFileRespB\x06\n" +
-	"\x04body*c\n" +
+	"status_req\x18\x02 \x01(\v2\x15.monitoring.StatusReqR\tstatusReq\"j\n" +
+	"\x14PrioritySampleReport\x12\x19\n" +
+	"\bbatch_id\x18\x01 \x01(\tR\abatchId\x127\n" +
+	"\x06report\x18\x02 \x01(\v2\x1f.monitoring.CollectionReportReqR\x06report\"2\n" +
+	"\x15PrioritySampleReceipt\x12\x19\n" +
+	"\bbatch_id\x18\x01 \x01(\tR\abatchId\"J\n" +
+	"\rDiagnosticLog\x12\x1c\n" +
+	"\ttimestamp\x18\x01 \x01(\x04R\ttimestamp\x12\x1b\n" +
+	"\tjson_line\x18\x02 \x01(\tR\bjsonLine*c\n" +
 	"\bProtocol\x12\x18\n" +
 	"\x14PROTOCOL_UNSPECIFIED\x10\x00\x12\x0e\n" +
 	"\n" +
@@ -2637,15 +1557,18 @@ const file_api_gatewayrpc_gateway_proto_rawDesc = "" +
 	"TCP_CLIENT\x10\x05*)\n" +
 	"\rTransformType\x12\v\n" +
 	"\aFLOAT32\x10\x00\x12\v\n" +
-	"\aFLOAT64\x10\x012\xec\x03\n" +
+	"\aFLOAT64\x10\x012\xf5\x05\n" +
 	"\x0eGatewayService\x12U\n" +
 	"\x12WatchConfigVersion\x12\x16.google.protobuf.Empty\x1a%.monitoring.ConfigVersionNotification0\x01\x12?\n" +
 	"\x0eGetConfigDelta\x12\x15.monitoring.ConfigReq\x1a\x16.monitoring.ConfigResp\x12J\n" +
 	"\rReportSamples\x12\x1f.monitoring.CollectionReportReq\x1a\x16.google.protobuf.Empty(\x01\x12P\n" +
 	"\n" +
-	"SyncStatus\x12 .monitoring.GatewayStatusMessage\x1a\x1c.monitoring.AppStatusMessage(\x010\x01\x12T\n" +
-	"\fQueryHistory\x12!.monitoring.GatewayHistoryMessage\x1a\x1d.monitoring.AppHistoryMessage(\x010\x01\x12N\n" +
-	"\x0eAccessLogFiles\x12\x1d.monitoring.GatewayLogMessage\x1a\x19.monitoring.AppLogMessage(\x010\x01B<Z:github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpcb\x06proto3"
+	"SyncStatus\x12 .monitoring.GatewayStatusMessage\x1a\x1c.monitoring.AppStatusMessage(\x010\x01\x12`\n" +
+	"\x15ReportPrioritySamples\x12 .monitoring.PrioritySampleReport\x1a!.monitoring.PrioritySampleReceipt(\x010\x01\x12T\n" +
+	"\x17ReportHistoricalSamples\x12\x1f.monitoring.CollectionReportReq\x1a\x16.google.protobuf.Empty(\x01\x12N\n" +
+	"\x15ReportStatusSnapshots\x12\x1b.monitoring.StatusReportReq\x1a\x16.google.protobuf.Empty(\x01\x12X\n" +
+	"\x1fReportHistoricalStatusSnapshots\x12\x1b.monitoring.StatusReportReq\x1a\x16.google.protobuf.Empty(\x01\x12K\n" +
+	"\x14ReportDiagnosticLogs\x12\x19.monitoring.DiagnosticLog\x1a\x16.google.protobuf.Empty(\x01B<Z:github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpcb\x06proto3"
 
 var (
 	file_api_gatewayrpc_gateway_proto_rawDescOnce sync.Once
@@ -2660,7 +1583,7 @@ func file_api_gatewayrpc_gateway_proto_rawDescGZIP() []byte {
 }
 
 var file_api_gatewayrpc_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_api_gatewayrpc_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_api_gatewayrpc_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_api_gatewayrpc_gateway_proto_goTypes = []any{
 	(Protocol)(0),                     // 0: monitoring.Protocol
 	(TransformType)(0),                // 1: monitoring.TransformType
@@ -2672,31 +1595,19 @@ var file_api_gatewayrpc_gateway_proto_goTypes = []any{
 	(*PropertyConfig)(nil),            // 7: monitoring.PropertyConfig
 	(*StatusReportReq)(nil),           // 8: monitoring.StatusReportReq
 	(*ConnectionIssue)(nil),           // 9: monitoring.ConnectionIssue
-	(*StorageStatus)(nil),             // 10: monitoring.StorageStatus
-	(*Sample)(nil),                    // 11: monitoring.Sample
-	(*StatusReq)(nil),                 // 12: monitoring.StatusReq
-	(*StatusResp)(nil),                // 13: monitoring.StatusResp
-	(*RuntimeStatus)(nil),             // 14: monitoring.RuntimeStatus
-	(*HistoryReq)(nil),                // 15: monitoring.HistoryReq
-	(*HistoryResp)(nil),               // 16: monitoring.HistoryResp
-	(*StatusHistoryReq)(nil),          // 17: monitoring.StatusHistoryReq
-	(*StatusHistoryResp)(nil),         // 18: monitoring.StatusHistoryResp
-	(*ConfigVersionNotification)(nil), // 19: monitoring.ConfigVersionNotification
-	(*CollectionReportReq)(nil),       // 20: monitoring.CollectionReportReq
-	(*DeviceSamples)(nil),             // 21: monitoring.DeviceSamples
-	(*ReportSample)(nil),              // 22: monitoring.ReportSample
-	(*GatewayStatusMessage)(nil),      // 23: monitoring.GatewayStatusMessage
-	(*AppStatusMessage)(nil),          // 24: monitoring.AppStatusMessage
-	(*GatewayHistoryMessage)(nil),     // 25: monitoring.GatewayHistoryMessage
-	(*AppHistoryMessage)(nil),         // 26: monitoring.AppHistoryMessage
-	(*ListLogFilesReq)(nil),           // 27: monitoring.ListLogFilesReq
-	(*LogFileReq)(nil),                // 28: monitoring.LogFileReq
-	(*LogFileInfo)(nil),               // 29: monitoring.LogFileInfo
-	(*ListLogFilesResp)(nil),          // 30: monitoring.ListLogFilesResp
-	(*LogFileResp)(nil),               // 31: monitoring.LogFileResp
-	(*AppLogMessage)(nil),             // 32: monitoring.AppLogMessage
-	(*GatewayLogMessage)(nil),         // 33: monitoring.GatewayLogMessage
-	(*emptypb.Empty)(nil),             // 34: google.protobuf.Empty
+	(*StatusReq)(nil),                 // 10: monitoring.StatusReq
+	(*StatusResp)(nil),                // 11: monitoring.StatusResp
+	(*RuntimeStatus)(nil),             // 12: monitoring.RuntimeStatus
+	(*ConfigVersionNotification)(nil), // 13: monitoring.ConfigVersionNotification
+	(*CollectionReportReq)(nil),       // 14: monitoring.CollectionReportReq
+	(*DeviceSamples)(nil),             // 15: monitoring.DeviceSamples
+	(*ReportSample)(nil),              // 16: monitoring.ReportSample
+	(*GatewayStatusMessage)(nil),      // 17: monitoring.GatewayStatusMessage
+	(*AppStatusMessage)(nil),          // 18: monitoring.AppStatusMessage
+	(*PrioritySampleReport)(nil),      // 19: monitoring.PrioritySampleReport
+	(*PrioritySampleReceipt)(nil),     // 20: monitoring.PrioritySampleReceipt
+	(*DiagnosticLog)(nil),             // 21: monitoring.DiagnosticLog
+	(*emptypb.Empty)(nil),             // 22: google.protobuf.Empty
 }
 var file_api_gatewayrpc_gateway_proto_depIdxs = []int32{
 	4,  // 0: monitoring.ConfigResp.devices:type_name -> monitoring.DeviceConfig
@@ -2706,44 +1617,37 @@ var file_api_gatewayrpc_gateway_proto_depIdxs = []int32{
 	6,  // 4: monitoring.CommunicationConfig.requests:type_name -> monitoring.CollectionRequestConfig
 	7,  // 5: monitoring.CollectionRequestConfig.properties:type_name -> monitoring.PropertyConfig
 	1,  // 6: monitoring.PropertyConfig.transform_type:type_name -> monitoring.TransformType
-	14, // 7: monitoring.StatusReportReq.status:type_name -> monitoring.RuntimeStatus
-	14, // 8: monitoring.StatusResp.status:type_name -> monitoring.RuntimeStatus
+	12, // 7: monitoring.StatusReportReq.status:type_name -> monitoring.RuntimeStatus
+	12, // 8: monitoring.StatusResp.status:type_name -> monitoring.RuntimeStatus
 	9,  // 9: monitoring.RuntimeStatus.connection_issues:type_name -> monitoring.ConnectionIssue
-	10, // 10: monitoring.RuntimeStatus.storage:type_name -> monitoring.StorageStatus
-	11, // 11: monitoring.HistoryResp.list:type_name -> monitoring.Sample
-	13, // 12: monitoring.StatusHistoryResp.list:type_name -> monitoring.StatusResp
-	21, // 13: monitoring.CollectionReportReq.devices:type_name -> monitoring.DeviceSamples
-	22, // 14: monitoring.DeviceSamples.samples:type_name -> monitoring.ReportSample
-	8,  // 15: monitoring.GatewayStatusMessage.status_report_req:type_name -> monitoring.StatusReportReq
-	13, // 16: monitoring.GatewayStatusMessage.status_resp:type_name -> monitoring.StatusResp
-	12, // 17: monitoring.AppStatusMessage.status_req:type_name -> monitoring.StatusReq
-	16, // 18: monitoring.GatewayHistoryMessage.history_resp:type_name -> monitoring.HistoryResp
-	18, // 19: monitoring.GatewayHistoryMessage.status_history_resp:type_name -> monitoring.StatusHistoryResp
-	15, // 20: monitoring.AppHistoryMessage.history_req:type_name -> monitoring.HistoryReq
-	17, // 21: monitoring.AppHistoryMessage.status_history_req:type_name -> monitoring.StatusHistoryReq
-	29, // 22: monitoring.ListLogFilesResp.list:type_name -> monitoring.LogFileInfo
-	29, // 23: monitoring.LogFileResp.file:type_name -> monitoring.LogFileInfo
-	27, // 24: monitoring.AppLogMessage.list_log_files_req:type_name -> monitoring.ListLogFilesReq
-	28, // 25: monitoring.AppLogMessage.log_file_req:type_name -> monitoring.LogFileReq
-	30, // 26: monitoring.GatewayLogMessage.list_log_files_resp:type_name -> monitoring.ListLogFilesResp
-	31, // 27: monitoring.GatewayLogMessage.log_file_resp:type_name -> monitoring.LogFileResp
-	34, // 28: monitoring.GatewayService.WatchConfigVersion:input_type -> google.protobuf.Empty
-	2,  // 29: monitoring.GatewayService.GetConfigDelta:input_type -> monitoring.ConfigReq
-	20, // 30: monitoring.GatewayService.ReportSamples:input_type -> monitoring.CollectionReportReq
-	23, // 31: monitoring.GatewayService.SyncStatus:input_type -> monitoring.GatewayStatusMessage
-	25, // 32: monitoring.GatewayService.QueryHistory:input_type -> monitoring.GatewayHistoryMessage
-	33, // 33: monitoring.GatewayService.AccessLogFiles:input_type -> monitoring.GatewayLogMessage
-	19, // 34: monitoring.GatewayService.WatchConfigVersion:output_type -> monitoring.ConfigVersionNotification
-	3,  // 35: monitoring.GatewayService.GetConfigDelta:output_type -> monitoring.ConfigResp
-	34, // 36: monitoring.GatewayService.ReportSamples:output_type -> google.protobuf.Empty
-	24, // 37: monitoring.GatewayService.SyncStatus:output_type -> monitoring.AppStatusMessage
-	26, // 38: monitoring.GatewayService.QueryHistory:output_type -> monitoring.AppHistoryMessage
-	32, // 39: monitoring.GatewayService.AccessLogFiles:output_type -> monitoring.AppLogMessage
-	34, // [34:40] is the sub-list for method output_type
-	28, // [28:34] is the sub-list for method input_type
-	28, // [28:28] is the sub-list for extension type_name
-	28, // [28:28] is the sub-list for extension extendee
-	0,  // [0:28] is the sub-list for field type_name
+	15, // 10: monitoring.CollectionReportReq.devices:type_name -> monitoring.DeviceSamples
+	16, // 11: monitoring.DeviceSamples.samples:type_name -> monitoring.ReportSample
+	11, // 12: monitoring.GatewayStatusMessage.status_resp:type_name -> monitoring.StatusResp
+	10, // 13: monitoring.AppStatusMessage.status_req:type_name -> monitoring.StatusReq
+	14, // 14: monitoring.PrioritySampleReport.report:type_name -> monitoring.CollectionReportReq
+	22, // 15: monitoring.GatewayService.WatchConfigVersion:input_type -> google.protobuf.Empty
+	2,  // 16: monitoring.GatewayService.GetConfigDelta:input_type -> monitoring.ConfigReq
+	14, // 17: monitoring.GatewayService.ReportSamples:input_type -> monitoring.CollectionReportReq
+	17, // 18: monitoring.GatewayService.SyncStatus:input_type -> monitoring.GatewayStatusMessage
+	19, // 19: monitoring.GatewayService.ReportPrioritySamples:input_type -> monitoring.PrioritySampleReport
+	14, // 20: monitoring.GatewayService.ReportHistoricalSamples:input_type -> monitoring.CollectionReportReq
+	8,  // 21: monitoring.GatewayService.ReportStatusSnapshots:input_type -> monitoring.StatusReportReq
+	8,  // 22: monitoring.GatewayService.ReportHistoricalStatusSnapshots:input_type -> monitoring.StatusReportReq
+	21, // 23: monitoring.GatewayService.ReportDiagnosticLogs:input_type -> monitoring.DiagnosticLog
+	13, // 24: monitoring.GatewayService.WatchConfigVersion:output_type -> monitoring.ConfigVersionNotification
+	3,  // 25: monitoring.GatewayService.GetConfigDelta:output_type -> monitoring.ConfigResp
+	22, // 26: monitoring.GatewayService.ReportSamples:output_type -> google.protobuf.Empty
+	18, // 27: monitoring.GatewayService.SyncStatus:output_type -> monitoring.AppStatusMessage
+	20, // 28: monitoring.GatewayService.ReportPrioritySamples:output_type -> monitoring.PrioritySampleReceipt
+	22, // 29: monitoring.GatewayService.ReportHistoricalSamples:output_type -> google.protobuf.Empty
+	22, // 30: monitoring.GatewayService.ReportStatusSnapshots:output_type -> google.protobuf.Empty
+	22, // 31: monitoring.GatewayService.ReportHistoricalStatusSnapshots:output_type -> google.protobuf.Empty
+	22, // 32: monitoring.GatewayService.ReportDiagnosticLogs:output_type -> google.protobuf.Empty
+	24, // [24:33] is the sub-list for method output_type
+	15, // [15:24] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_api_gatewayrpc_gateway_proto_init() }
@@ -2752,39 +1656,10 @@ func file_api_gatewayrpc_gateway_proto_init() {
 		return
 	}
 	file_api_gatewayrpc_gateway_proto_msgTypes[5].OneofWrappers = []any{}
-	file_api_gatewayrpc_gateway_proto_msgTypes[9].OneofWrappers = []any{
-		(*Sample_Value)(nil),
-		(*Sample_ValueFloat64)(nil),
-		(*Sample_Code)(nil),
-	}
-	file_api_gatewayrpc_gateway_proto_msgTypes[20].OneofWrappers = []any{
+	file_api_gatewayrpc_gateway_proto_msgTypes[14].OneofWrappers = []any{
 		(*ReportSample_Value)(nil),
 		(*ReportSample_ValueFloat64)(nil),
 		(*ReportSample_Code)(nil),
-	}
-	file_api_gatewayrpc_gateway_proto_msgTypes[21].OneofWrappers = []any{
-		(*GatewayStatusMessage_StatusReportReq)(nil),
-		(*GatewayStatusMessage_StatusResp)(nil),
-	}
-	file_api_gatewayrpc_gateway_proto_msgTypes[23].OneofWrappers = []any{
-		(*GatewayHistoryMessage_HistoryResp)(nil),
-		(*GatewayHistoryMessage_StatusHistoryResp)(nil),
-	}
-	file_api_gatewayrpc_gateway_proto_msgTypes[24].OneofWrappers = []any{
-		(*AppHistoryMessage_HistoryReq)(nil),
-		(*AppHistoryMessage_StatusHistoryReq)(nil),
-	}
-	file_api_gatewayrpc_gateway_proto_msgTypes[29].OneofWrappers = []any{
-		(*LogFileResp_File)(nil),
-		(*LogFileResp_Chunk)(nil),
-	}
-	file_api_gatewayrpc_gateway_proto_msgTypes[30].OneofWrappers = []any{
-		(*AppLogMessage_ListLogFilesReq)(nil),
-		(*AppLogMessage_LogFileReq)(nil),
-	}
-	file_api_gatewayrpc_gateway_proto_msgTypes[31].OneofWrappers = []any{
-		(*GatewayLogMessage_ListLogFilesResp)(nil),
-		(*GatewayLogMessage_LogFileResp)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2792,7 +1667,7 @@ func file_api_gatewayrpc_gateway_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_gatewayrpc_gateway_proto_rawDesc), len(file_api_gatewayrpc_gateway_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   32,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

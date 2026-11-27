@@ -8,8 +8,11 @@ service GatewayService {
   rpc GetConfigDelta(ConfigReq) returns (ConfigResp);
   rpc ReportSamples(stream CollectionReportReq) returns (google.protobuf.Empty);
   rpc SyncStatus(stream GatewayStatusMessage) returns (stream AppStatusMessage);
-  rpc QueryHistory(stream GatewayHistoryMessage) returns (stream AppHistoryMessage);
-  rpc AccessLogFiles(stream GatewayLogMessage) returns (stream AppLogMessage);
+  rpc ReportPrioritySamples(stream PrioritySampleReport) returns (stream PrioritySampleReceipt);
+  rpc ReportHistoricalSamples(stream CollectionReportReq) returns (google.protobuf.Empty);
+  rpc ReportStatusSnapshots(stream StatusReportReq) returns (google.protobuf.Empty);
+  rpc ReportHistoricalStatusSnapshots(stream StatusReportReq) returns (google.protobuf.Empty);
+  rpc ReportDiagnosticLogs(stream DiagnosticLog) returns (google.protobuf.Empty);
 }
 
 message ConfigReq {
@@ -57,7 +60,9 @@ message PropertyConfig {
   string id = 1;
   reserved 2;
   TransformType transform_type = 3;
-  optional bool store_history = 4;
+  reserved 4;
+  optional bool report_all_samples = 6;
+  optional bool priority_report = 7;
   string config_json = 5;
 }
 
@@ -93,23 +98,6 @@ message ConnectionIssue {
   string status = 6; // UNKNOWN 或连接异常语义码；正常连接不进入列表。
 }
 
-message StorageStatus {
-  string config_database = 1;
-  string collection_database = 2;
-  string log_file = 3;
-}
-
-message Sample {
-  string device_id = 1;
-  string property_id = 2;
-  uint64 timestamp = 3; // 结果到达网关的采集时间。
-  oneof result {
-    float value = 4; // 默认 float32。
-    double value_float64 = 5; // 显式标识 float64。
-    string code = 6; // 非空统一错误码，与数值互斥。
-  }
-}
-
 message StatusReq {
   uint64 timestamp = 1;
 }
@@ -128,41 +116,8 @@ message RuntimeStatus {
   uint32 connection_total = 8; // 当前通信配置总数，含尚未连接的配置。
   uint32 property_total = 9; // 当前生效配置中的功能总数。
   repeated ConnectionIssue connection_issues = 11; // 当前全部 UNKNOWN 或异常连接。
-  StorageStatus storage = 12; // 配置库和业务数据库当前状态，始终提供。
-}
-
-message HistoryReq {
-  string device_id = 1;
-  repeated string property_ids = 2;
-  uint64 from = 3;
-  uint64 to = 4;
-  uint32 page_size = 5;
-  uint32 page = 6;
-  uint64 timestamp = 7;
-}
-
-message HistoryResp {
-  uint64 timestamp = 1;
-  repeated Sample list = 2;
-  uint32 page = 3;
-  uint32 page_size = 4;
-  uint64 total = 5;
-}
-
-message StatusHistoryReq {
-  uint64 from = 1; // 状态历史 occurred_at 范围，左闭右开。
-  uint64 to = 2;
-  uint32 page_size = 3;
-  uint32 page = 4;
-  uint64 timestamp = 5;
-}
-
-message StatusHistoryResp {
-  uint64 timestamp = 1;
-  repeated StatusResp list = 2;
-  uint32 page = 3;
-  uint32 page_size = 4;
-  uint64 total = 5;
+  reserved 12;
+  string collection_database = 13; // SQLite 补传缓存状态。
 }
 
 message ConfigVersionNotification { uint64 timestamp = 1; uint64 version = 2; }
@@ -170,32 +125,22 @@ message CollectionReportReq { uint64 timestamp = 1; uint64 version = 2; reserved
 message DeviceSamples { string device_id = 1; repeated ReportSample samples = 2; }
 message ReportSample {
   reserved 1;
+  optional uint64 timestamp = 6;
   string property_id = 2;
   oneof result {float value = 3; double value_float64 = 4; string code = 5;}
 }
 message GatewayStatusMessage {
   string request_id = 1; uint32 code = 2;
-  oneof body {StatusReportReq status_report_req = 3; StatusResp status_resp = 4;}
+  reserved 3;
+  StatusResp status_resp = 4;
 }
 message AppStatusMessage { string request_id = 1; StatusReq status_req = 2; }
-message GatewayHistoryMessage {
-  string request_id = 1; uint32 code = 2;
-  oneof body {HistoryResp history_resp = 3; StatusHistoryResp status_history_resp = 4;}
+message PrioritySampleReport {
+  string batch_id = 1;
+  CollectionReportReq report = 2;
 }
-message AppHistoryMessage {
-  string request_id = 1;
-  oneof body {HistoryReq history_req = 2; StatusHistoryReq status_history_req = 3;}
-}
-message ListLogFilesReq {}
-message LogFileReq {string file_name = 1;}
-message LogFileInfo {string file_name = 1; uint64 size = 2;}
-message ListLogFilesResp {repeated LogFileInfo list = 1;}
-message LogFileResp {oneof data {LogFileInfo file = 1; bytes chunk = 2;}}
-message AppLogMessage {
-  string request_id = 1;
-  oneof body {ListLogFilesReq list_log_files_req = 2; LogFileReq log_file_req = 3;}
-}
-message GatewayLogMessage {
-  string request_id = 1; uint32 code = 2;
-  oneof body {ListLogFilesResp list_log_files_resp = 3; LogFileResp log_file_resp = 4;}
+message PrioritySampleReceipt { string batch_id = 1; }
+message DiagnosticLog {
+  uint64 timestamp = 1;
+  string json_line = 2;
 }
