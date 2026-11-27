@@ -10,9 +10,8 @@ import (
 
 type config struct {
 	id, token, platform, caCert, statusAddr, tcpAddr, configDir, businessPath, logDir string
-	concurrency, historyQueue, statusQueue, stateQueue, latest                        uint64
-	historyDays, stateDays, historyLimit, stateLimit                                  uint64
-	timeout, retry, keepalive, shutdown, debounce, archiveEvery, archiveAge           time.Duration
+	concurrency                                                                       uint64
+	timeout, retry, keepalive, shutdown, debounce                                     time.Duration
 }
 
 func readSettings() (config, error) {
@@ -31,30 +30,11 @@ func readSettings() (config, error) {
 	if c.id == "" || c.token == "" || c.platform == "" {
 		return c, fmt.Errorf("需要 GATEWAY_ID、GATEWAY_TOKEN 和 APP_GRPC_ADDR")
 	}
-	// 对队列容量、并发数和保留策略设置上限，避免非法值进入运行时。
-	numbers := []struct {
-		key           string
-		dest          *uint64
-		fallback, max uint64
-	}{
-		{"TASK_CONCURRENCY", &c.concurrency, 10, 1024},
-		{"HISTORY_QUEUE_CAPACITY", &c.historyQueue, 4096, 1000000},
-		{"STATUS_HISTORY_QUEUE_CAPACITY", &c.statusQueue, 128, 1000000},
-		{"STATE_QUEUE_CAPACITY", &c.stateQueue, 32, 1000000},
-		{"COLLECTION_CAPACITY", &c.latest, 4096, 1000000},
-		{"HISTORY_RETENTION_DAYS", &c.historyDays, 7, 36500},
-		{"STATUS_RETENTION_DAYS", &c.stateDays, 7, 36500},
-		{"HISTORY_RECORD_LIMIT", &c.historyLimit, 10000000, 4294967295},
-		{"STATUS_RECORD_LIMIT", &c.stateLimit, 1000000, 4294967295},
+	limit, err := settings.Number("TASK_CONCURRENCY", 10)
+	if err != nil || limit > 1024 {
+		return c, fmt.Errorf("TASK_CONCURRENCY 超出允许范围")
 	}
-	// 每项参数在表中绑定了目标字段，校验成功后通过指针写回同一份启动配置。
-	for _, n := range numbers {
-		v, err := settings.Number(n.key, n.fallback)
-		if err != nil || v > n.max {
-			return c, fmt.Errorf("%s 超出允许范围", n.key)
-		}
-		*n.dest = v
-	}
+	c.concurrency = limit
 	// 环境变量中的时间统一按毫秒读入，进入运行时前转成 duration。
 	times := []struct {
 		key      string
@@ -66,8 +46,6 @@ func readSettings() (config, error) {
 		{"GATEWAY_KEEPALIVE_MS", &c.keepalive, 30000},
 		{"GATEWAY_SHUTDOWN_MS", &c.shutdown, 10000},
 		{"GATEWAY_STATE_DEBOUNCE_MS", &c.debounce, 500},
-		{"GATEWAY_ARCHIVE_INTERVAL_MS", &c.archiveEvery, 60000},
-		{"GATEWAY_ARCHIVE_AGE_MS", &c.archiveAge, 3600000},
 	}
 	for _, t := range times {
 		v, err := settings.Millis(t.key, t.fallback)

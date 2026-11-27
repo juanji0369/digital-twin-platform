@@ -2,100 +2,55 @@ package runtime
 
 import (
 	"context"
-	"path/filepath"
+	"errors"
 	"testing"
-	"time"
 
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/history"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+	"google.golang.org/protobuf/proto"
 )
 
-func TestLatePollAfterConfigurationChange(t *testing.T) {
-	g := &Gateway{version: 2, samples: collection.NewBuffer(1),
-		history: history.NewBuffer(4, 0), status: status.NewTracker()}
-	g.status.SetStorage(false, "open", "")
-	p := drivers.Point{Version: 1, Device: "d", Property: model.Property{ID: "p"}}
-	old := p.Result(12, 1, "")
-	p.Version = 2
-	current := p.Result(11, 2, "")
-	g.accept(t.Context(), []drivers.Result{current, old})
-	if sample := g.samples.Take()["d"]["p"]; sample.Value == nil || *sample.Value != 2 {
-		t.Fatalf("late old-version result replaced the current sample: %+v", sample)
-	}
-	store, err := records.Open(filepath.Join(t.TempDir(), "history.duckdb"), map[records.Table]records.Policy{records.History: {}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	g.business.Store(store)
-	g.writeBatch(t.Context())
-	page, err := store.History(t.Context(), records.Filter{Device: "d", From: 11, To: 13, Size: 10})
-	if err != nil || len(page.Data) != 2 || page.Data[0].Sample.Timestamp != 11 || page.Data[1].Sample.Timestamp != 12 {
-		t.Fatalf("late poll history: %+v, %v", page, err)
-	}
+type offline struct{}
+
+func (offline) SendSamples(context.Context, *pb.CollectionReportReq) error {
+	return errors.New("offline")
 }
-
-func TestStatusHistoryKeepsChangesWithinThrottleAndRetriesFailedBatch(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	g := &Gateway{id: "g", version: 4, scheduler: scheduler.New(ctx, 1), debounceDelay: time.Hour, stateCapacity: 2,
-		status:  status.NewTracker(),
-		history: history.NewBuffer(0, 8)}
-	g.status.SetStorage(false, "open", "")
-	path := filepath.Join(t.TempDir(), "gateway.duckdb")
-	open := func() *records.Store {
-		t.Helper()
-		s, err := records.Open(path, map[records.Table]records.Policy{records.StatusHistory: {}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	store := open()
-	g.business.Store(store)
-	g.mu.Lock()
-	g.status.SetTotals(1, 0, 0)
-	g.changedLocked()
-	g.status.SetTotals(2, 0, 0)
-	g.changedLocked()
-	g.mu.Unlock()
-	if len(g.pending) != 0 {
-		t.Fatal("状态变化须在上报节流前分别入队")
-	}
-	if err := store.Close(); err != nil {
+func (offline) SendPriority(context.Context, *pb.CollectionReportReq) error {
+	return errors.New("offline")
+}
+func (offline) SendSnapshot(context.Context, *pb.StatusReportReq) error { return errors.New("offline") }
+func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
+	ctx := t.Context()
+	g := &Gateway{Reports: offline{}, Cache: spool.New(t.TempDir()), status: status.NewTracker(), samples: make(collection.Buffer), priority: make(collection.Buffer), closing: true}
+	if err := g.Cache.Open(); err != nil {
 		t.Fatal(err)
 	}
-	g.writeBatch(ctx)
-	if g.Snapshot().Status.Storage.Collection.Status != "COLLECTION_DB_WRITE_ERROR" {
-		t.Fatal("写入失败应保留原队首并更新存储状态")
+	defer g.Cache.Close()
+	point := drivers.Point{Version: 2, Device: "d", Property: model.Property{ID: "p", PriorityReport: true, ReportAllSamples: true}}
+	g.accept(ctx, []drivers.Result{point.Result(11, 1, ""), point.Result(12, 2, ""), point.Result(11, 3, "")})
+	g.reportPriority(ctx)
+	if len(g.downgraded) != 1 {
+		t.Fatal("重点批次未降级")
 	}
-	g.mu.Lock()
-	g.status.SetTotals(3, 0, 0)
-	g.changedLocked()
-	g.mu.Unlock()
-	// 恢复后从数据库核对成功提交的两次变化，故障期间的第三次变化应被跳过。
-	store = open()
-	defer store.Close()
-	g.business.Store(store)
-	g.writeBatch(ctx)
-	if g.Snapshot().Status.Storage.Collection.Status != "OK" {
-		t.Fatal("重试成功后应恢复历史库状态")
+	want := g.downgraded[0]
+	g.reportSamples(ctx)
+	id, raw, err := g.Cache.Head(ctx, spool.Samples)
+	if err != nil || id == 0 {
+		t.Fatal(id, err)
 	}
-	result, err := store.StatusHistory(ctx, records.Filter{To: model.Now() + 1, Size: 10})
-	if err != nil || result.Total != 2 {
-		t.Fatalf("已提交的变更: %+v, %v", result, err)
+	var got pb.CollectionReportReq
+	if err = proto.Unmarshal(raw, &got); err != nil || !proto.Equal(want, &got) {
+		t.Fatal(err, &got)
 	}
-	totals := map[uint32]bool{}
-	for _, row := range result.Data {
-		totals[row.Status.DeviceTotal] = true
+	values := map[uint64]float32{}
+	for _, p := range got.Devices[0].Samples {
+		values[p.GetTimestamp()] = p.GetValue()
 	}
-	if !totals[1] || !totals[2] {
-		t.Fatal("节流或重试丢失了已入队的中间状态")
+	if got.Version != 2 || len(values) != 2 || values[11] != 3 || values[12] != 2 {
+		t.Fatal(&got)
 	}
 }

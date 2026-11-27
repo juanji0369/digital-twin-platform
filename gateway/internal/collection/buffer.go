@@ -1,63 +1,82 @@
 package collection
 
 import (
-	"log/slog"
+	"sort"
 
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"google.golang.org/protobuf/proto"
 )
 
-// Batch 是一个上报周期内各采集项的最新结果。
-type Batch struct {
-	Timestamp, Version uint64
-	Samples            map[string]map[string]model.Sample
+// 每份切片只收集一个配置版本；任务内按功能和可选的毫秒定位可覆盖的样点。
+type sampleKey struct {
+	device, communication, request, property string
+	at                                       uint64
 }
-
-// Buffer 由网关运行状态锁保护，切换版本、切换流和取走批次共用同一边界。
-type Buffer struct {
-	latest          map[string]map[string]model.Sample
-	count, capacity int
+type pendingVersion struct {
+	samples   []model.Sample
+	positions map[sampleKey]int
 }
+type Buffer map[uint64]*pendingVersion
 
-func NewBuffer(capacity int) Buffer {
-	return Buffer{latest: make(map[string]map[string]model.Sample), capacity: capacity}
-}
-
-func (b *Buffer) Add(version uint64, batch []drivers.Result) {
-	for _, r := range batch {
-		// 旧版本轮询即使较迟返回，也不能更新当前版本的实时采样。
-		if r.Version != version {
-			continue
-		}
-		key := r.Sample.Key()
-		points := b.latest[key.Device]
-		if old, exists := points[key.Property]; exists {
-			// 同一采集项按采样时间保留最新结果，防止乱序到达覆盖较新的值。
-			if old.Timestamp > r.Sample.Timestamp {
-				continue
-			}
-		} else if b.count >= b.capacity {
-			// 缓存满时仍可更新已有采集项，其余采集项的这次实时结果会丢弃。
-			slog.Warn("周期上报缓存已满", "device", key.Device, "property", key.Property)
-			continue
-		}
-		if points == nil {
-			points = make(map[string]model.Sample)
-			b.latest[key.Device] = points
-		}
-		if _, exists := points[key.Property]; !exists {
-			b.count++
-		}
-		points[key.Property] = r.Sample
+func (b Buffer) Add(r drivers.Result) {
+	group := b[r.Version]
+	if group == nil {
+		group = &pendingVersion{positions: make(map[sampleKey]int)}
+		b[r.Version] = group
 	}
+	key := sampleKey{device: r.Sample.DeviceID, communication: r.Communication, request: r.Request, property: r.Sample.PropertyID}
+	if r.ReportAll {
+		key.at = r.Sample.Timestamp
+	}
+	if i, ok := group.positions[key]; ok {
+		if group.samples[i].Timestamp <= r.Sample.Timestamp {
+			group.samples[i] = r.Sample
+		}
+		return
+	}
+	group.positions[key] = len(group.samples)
+	group.samples = append(group.samples, r.Sample)
 }
-
-func (b *Buffer) Take() map[string]map[string]model.Sample {
-	samples := b.latest
-	// 交出原映射后换一张空表，让后续采集与上报批次各自使用独立数据。
-	b.latest = make(map[string]map[string]model.Sample)
-	b.count = 0
-	return samples
+func reportSample(v model.Sample) *pb.ReportSample {
+	p := &pb.ReportSample{PropertyId: v.PropertyID, Timestamp: &v.Timestamp}
+	switch {
+	case v.Code != "":
+		p.Result = &pb.ReportSample_Code{Code: v.Code}
+	case v.TransformType == "float64":
+		p.Result = &pb.ReportSample_ValueFloat64{ValueFloat64: *v.Value}
+	default:
+		p.Result = &pb.ReportSample_Value{Value: float32(*v.Value)}
+	}
+	return p
 }
-
-func (b *Buffer) Clear() { clear(b.latest); b.count = 0 }
+func (b Buffer) Reports(at uint64) []*pb.CollectionReportReq {
+	var out []*pb.CollectionReportReq
+	for version, group := range b {
+		var r *pb.CollectionReportReq
+		var groups map[string]*pb.DeviceSamples
+		size := 0
+		for _, v := range group.samples {
+			p := reportSample(v)
+			// 计入设备分组和长度前缀，为重点流的批次标识留出余量，确保可原样降级或补传。
+			cost := proto.Size(p) + len(v.DeviceID) + 22
+			if r == nil || size+cost > 32<<20-128 {
+				r = &pb.CollectionReportReq{Timestamp: at, Version: version}
+				out = append(out, r)
+				groups = make(map[string]*pb.DeviceSamples)
+				size = 0
+			}
+			g := groups[v.DeviceID]
+			if g == nil {
+				g = &pb.DeviceSamples{DeviceId: v.DeviceID}
+				groups[v.DeviceID] = g
+				r.Devices = append(r.Devices, g)
+			}
+			g.Samples = append(g.Samples, p)
+			size += cost
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Version < out[j].Version })
+	return out
+}

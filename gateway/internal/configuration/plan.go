@@ -42,7 +42,7 @@ func Prepare(c model.Configuration) (map[string]Plan, error) {
 				return nil, err
 			}
 			p := Plan{Config: comm, Device: device.ID, Options: o, Requests: map[string]RequestPlan{}}
-			parsePoints := func(properties []model.Property) ([]drivers.Point, error) {
+			parsePoints := func(request string, properties []model.Property) ([]drivers.Point, error) {
 				var parsed []drivers.Point
 				for _, property := range properties {
 					if property.ID == "" || points[property.ID] {
@@ -53,11 +53,11 @@ func Prepare(c model.Configuration) (map[string]Plan, error) {
 					if err != nil {
 						return nil, err
 					}
-					parsed = append(parsed, drivers.Point{Device: device.ID, Property: property, Options: options})
+					parsed = append(parsed, drivers.Point{Communication: comm.ID, Request: request, Device: device.ID, Property: property, Options: options})
 				}
 				return parsed, nil
 			}
-			p.Subscriptions, err = parsePoints(comm.Subscriptions)
+			p.Subscriptions, err = parsePoints("", comm.Subscriptions)
 			if err != nil {
 				return nil, err
 			}
@@ -69,7 +69,7 @@ func Prepare(c model.Configuration) (map[string]Plan, error) {
 				if err != nil {
 					return nil, err
 				}
-				items, err := parsePoints(r.Properties)
+				items, err := parsePoints(r.ID, r.Properties)
 				if err != nil {
 					return nil, err
 				}

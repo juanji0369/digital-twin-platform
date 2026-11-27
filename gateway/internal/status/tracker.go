@@ -10,20 +10,12 @@ import (
 type Tracker struct {
 	deviceTotal, connectionTotal, propertyTotal uint32
 	issues                                      map[string]model.Issue
-	storage                                     model.Storage
-	configFaults, collectionFaults              map[string]string
-	logRead, logWrite                           string
+	cache                                       string
+	faults                                      map[string]string
 }
 
 func NewTracker() *Tracker {
-	// 各存储项从未知状态开始，完成首次实际读写或打开操作后才产生对应结果。
-	unknown := model.State{Status: "UNKNOWN", Timestamp: model.Now()}
-	return &Tracker{
-		issues:           map[string]model.Issue{},
-		storage:          model.Storage{Config: unknown, Collection: unknown, Log: unknown},
-		configFaults:     map[string]string{},
-		collectionFaults: map[string]string{},
-	}
+	return &Tracker{issues: map[string]model.Issue{}, cache: "UNKNOWN", faults: map[string]string{}}
 }
 
 func (t *Tracker) SetTotals(devices, connections, properties uint32) bool {
@@ -50,13 +42,8 @@ func (t *Tracker) SetConnection(id, device, code string) bool {
 
 func (t *Tracker) RemoveConnection(id string) { delete(t.issues, id) }
 
-func (t *Tracker) HistoryReady() bool { return t.storage.Collection.Status == "OK" }
-
-func (t *Tracker) SetStorage(config bool, operation, code string) bool {
-	faults, state := t.collectionFaults, &t.storage.Collection
-	if config {
-		faults, state = t.configFaults, &t.storage.Config
-	}
+func (t *Tracker) SetCache(operation, code string) bool {
+	faults := t.faults
 	// 按操作分别登记故障，成功只清除本次操作对应的记录。
 	if code != "" {
 		faults[operation] = code
@@ -66,8 +53,8 @@ func (t *Tracker) SetStorage(config bool, operation, code string) bool {
 	if len(faults) > 0 {
 		if faults[operation] == "" {
 			for _, existing := range faults {
-				// 其他操作仍报当前错误时，保留当前状态和首次出现时间。
-				if existing == state.Status {
+				// 其他操作仍报当前错误时，保留当前状态。
+				if existing == t.cache {
 					return false
 				}
 			}
@@ -82,28 +69,9 @@ func (t *Tracker) SetStorage(config bool, operation, code string) bool {
 	} else {
 		code = "OK"
 	}
-	// 只在汇总状态改变时刷新时间戳，重复出现同类故障会保留原时间。
-	if state.Status != code {
-		*state = model.State{Status: code, Timestamp: model.Now()}
-		return true
-	}
-	return false
-}
-
-func (t *Tracker) SetLog(read bool, code string) bool {
-	if read {
-		t.logRead = code
-	} else {
-		t.logWrite = code
-	}
-	// 成功写日志不能清除读故障，只有对应操作恢复后才更新为正常。
-	if t.logWrite != "" && t.logWrite != "OK" {
-		code = t.logWrite
-	} else if t.logRead != "" && t.logRead != "OK" {
-		code = t.logRead
-	}
-	if t.storage.Log.Status != code {
-		t.storage.Log = model.State{Status: code, Timestamp: model.Now()}
+	// 只有汇总状态发生变化时才需要触发新的快照。
+	if t.cache != code {
+		t.cache = code
 		return true
 	}
 	return false
@@ -112,7 +80,7 @@ func (t *Tracker) SetLog(read bool, code string) bool {
 func (t *Tracker) Snapshot(version uint64) model.Snapshot {
 	s := model.Snapshot{Timestamp: model.Now(), Version: version, Status: model.Runtime{
 		DeviceTotal: t.deviceTotal, ConnectionTotal: t.connectionTotal, PropertyTotal: t.propertyTotal,
-		ConnectionIssues: make([]model.Issue, 0, len(t.issues)), Storage: t.storage}}
+		ConnectionIssues: make([]model.Issue, 0, len(t.issues)), CollectionDatabase: t.cache}}
 	// 拷贝异常条目到独立切片，让生成的快照可以交给历史或上报流程。
 	for _, issue := range t.issues {
 		s.Status.ConnectionIssues = append(s.Status.ConnectionIssues, issue)

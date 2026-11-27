@@ -7,12 +7,10 @@ import (
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
-
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
@@ -23,18 +21,20 @@ type Runtime interface {
 	CurrentConfig() (model.Configuration, uint64)
 	ApplyConfig(context.Context, model.Configuration, uint64) error
 	Snapshot() model.Snapshot
-	SetSampleStream(chan collection.Batch)
-	SetStatusStream(chan model.Snapshot) model.Snapshot
+	CacheResult(string, error)
+	ReportCurrentSnapshot(context.Context)
 }
 
 type Client struct {
-	ID, LogDir     string
+	ID             string
 	Retry, Timeout time.Duration
-	StateCapacity  int
+	samples        outlet[pb.CollectionReportReq]
+	priority       outlet[pb.CollectionReportReq]
+	snapshots      outlet[pb.StatusReportReq]
+	Logs           chan *pb.DiagnosticLog
 	Scheduler      *scheduler.Scheduler
 	Runtime        Runtime
-	Store          func() *records.Store
-	LogRead        func(string)
+	Cache          *spool.Store
 }
 
 func (g *Client) Run(ctx context.Context, c pb.GatewayServiceClient, token string) {
@@ -78,10 +78,17 @@ func (g *Client) Run(ctx context.Context, c pb.GatewayServiceClient, token strin
 	}
 	// 每条业务流独立运行和重连。一条流中断时，其余流可以继续工作。
 	reconnect(func(ctx context.Context) error { return g.watchVersion(ctx, c, wake, targets) })
-	reconnect(func(ctx context.Context) error { return g.reportSamples(ctx, c) })
+	reconnect(func(ctx context.Context) error { return live(ctx, c.ReportSamples, &g.samples, g.Timeout, nil) })
 	reconnect(func(ctx context.Context) error { return g.syncStatus(ctx, c) })
-	reconnect(func(ctx context.Context) error { return g.queryHistory(ctx, c) })
-	reconnect(func(ctx context.Context) error { return g.accessLogFiles(ctx, c) })
+	reconnect(func(ctx context.Context) error { return historical(ctx, g, c.ReportHistoricalSamples, spool.Samples) })
+	reconnect(func(ctx context.Context) error {
+		return historical(ctx, g, c.ReportHistoricalStatusSnapshots, spool.Snapshots)
+	})
+	reconnect(func(ctx context.Context) error { return g.priorityStream(ctx, c) })
+	reconnect(func(ctx context.Context) error {
+		return live(ctx, c.ReportStatusSnapshots, &g.snapshots, g.Timeout, func() { g.Runtime.ReportCurrentSnapshot(ctx) })
+	})
+	reconnect(func(ctx context.Context) error { return g.diagnosticStream(ctx, c) })
 	wg.Wait()
 }
 

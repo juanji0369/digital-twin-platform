@@ -38,25 +38,14 @@ func Run(ctx context.Context) error {
 	defer stopPlatform()
 	tasks := scheduler.New(life, int(c.concurrency))
 	g := newGateway(life, c, tasks)
-	stopLogging := diagnostics.StartLogging(life, c.logDir, g.LogWriteResult)
+	client := grpcclient.Client{ID: c.id, Timeout: c.timeout, Retry: c.retry, Scheduler: tasks, Runtime: g, Cache: g.Cache, Logs: make(chan *pb.DiagnosticLog)}
+	g.Reports = &client
+	stopLogging := diagnostics.StartLogging(c.logDir, client.Diagnostic)
 	defer stopLogging()
-	// 先恢复本地配置，再启动平台流，断网启动时也能按本地配置采集。
-	version := g.Start(c.openHistory, c.archiveEvery, c.archiveAge)
-	// 平台客户端在 goroutine（独立协程）中运行。关闭通道让停机流程知道业务流已全部退出。
+	version := g.Start()
 	platformDone := make(chan struct{})
 	go func() {
 		defer close(platformDone)
-		client := grpcclient.Client{
-			ID:            c.id,
-			LogDir:        c.logDir,
-			Timeout:       c.timeout,
-			Retry:         c.retry,
-			StateCapacity: int(c.stateQueue),
-			Scheduler:     tasks,
-			Runtime:       g,
-			Store:         g.HistoryStore,
-			LogRead:       g.LogReadResult,
-		}
 		client.Run(platformCtx, pb.NewGatewayServiceClient(conn), c.token)
 	}()
 	web := &http.Server{Handler: statushttp.Handler(c.id, g.Snapshot), ReadHeaderTimeout: 5 * time.Second}

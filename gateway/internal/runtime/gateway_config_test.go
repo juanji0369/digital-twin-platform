@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
@@ -34,15 +34,15 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	tasks := scheduler.New(ctx, 1)
 	defer func() { cancel(); tasks.Wait() }()
 	g := runtime.New(ctx, runtime.Options{
-		ConfigDir: dir, Timeout: time.Second, Retry: 10 * time.Millisecond,
-		DebounceDelay: time.Hour, SampleCapacity: 10,
+		ConfigDir: dir, Retry: 10 * time.Millisecond,
+		DebounceDelay: time.Hour,
 	}, tasks, map[string]drivers.Constructor{
 		"MODBUS_TCP": func(_ context.Context, _ model.ConnectionOptions, cb drivers.Callbacks) (drivers.Driver, error) {
 			return constantDriver{cb}, nil
 		},
 	})
-	reports := make(chan collection.Batch, 1)
-	g.SetSampleStream(reports)
+	reports := make(testReports, 1)
+	g.Reports = reports
 	interval := uint32(5)
 	store := false
 	c := configuration.Empty("g")
@@ -51,7 +51,7 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	if err := g.ApplyConfig(ctx, c, 2); err != nil {
 		t.Fatal(err)
 	}
-	if s := g.Snapshot(); s.Version != 2 || s.Status.Storage.Config.Status != "FILE_WRITE_ERROR" {
+	if s := g.Snapshot(); s.Version != 2 {
 		t.Fatalf("unexpected state after failed save: %+v", s)
 	}
 	until := time.Now().Add(2 * time.Second)
@@ -59,8 +59,8 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	defer timeout.Stop()
 	select {
 	case report := <-reports:
-		sample := report.Samples["d"]["p"]
-		if report.Version != 2 || sample.Value == nil || *sample.Value != 17 {
+		sample := report.Devices[0].Samples[0]
+		if report.Version != 2 || sample.GetValue() != 17 {
 			t.Fatalf("unexpected poll report: %+v", report)
 		}
 	case <-timeout.C:
@@ -69,7 +69,10 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	for g.Snapshot().Status.Storage.Config.Status != "OK" {
+	for {
+		if _, version, _ := configuration.Load(dir, "g"); version == 2 {
+			break
+		}
 		if time.Now().After(until) {
 			t.Fatal("save retry did not recover")
 		}
@@ -86,3 +89,16 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 		t.Fatalf("old config: %v", err)
 	}
 }
+
+type testReports chan *pb.CollectionReportReq
+
+func (ch testReports) SendSamples(ctx context.Context, r *pb.CollectionReportReq) error {
+	select {
+	case ch <- r:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (testReports) SendPriority(context.Context, *pb.CollectionReportReq) error { return nil }
+func (testReports) SendSnapshot(context.Context, *pb.StatusReportReq) error     { return nil }

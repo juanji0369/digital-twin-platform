@@ -2,109 +2,239 @@ package grpcclient
 
 import (
 	"context"
+	"errors"
+	"sync"
+	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
-
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-func (g *Client) reportSamples(ctx context.Context, c pb.GatewayServiceClient) error {
-	st, err := c.ReportSamples(ctx)
+var errUnavailable = errors.New("上报流不可用")
+
+type outlet[T any] struct {
+	mu   sync.RWMutex
+	send func(context.Context, *T) error
+}
+
+func (o *outlet[T]) set(f func(context.Context, *T) error) { o.mu.Lock(); o.send = f; o.mu.Unlock() }
+func (o *outlet[T]) submit(ctx context.Context, m *T) error {
+	o.mu.RLock()
+	f := o.send
+	o.mu.RUnlock()
+	if f == nil {
+		return errUnavailable
+	}
+	return f(ctx, m)
+}
+func (g *Client) SendSamples(ctx context.Context, r *pb.CollectionReportReq) error {
+	return g.samples.submit(ctx, r)
+}
+func (g *Client) SendPriority(ctx context.Context, r *pb.CollectionReportReq) error {
+	return g.priority.submit(ctx, r)
+}
+func (g *Client) SendSnapshot(ctx context.Context, r *pb.StatusReportReq) error {
+	return g.snapshots.submit(ctx, r)
+}
+
+// 取消流会解除阻塞的 Send；返回后重连循环再打开本方法的新流。
+func sendWithin(ctx context.Context, limit time.Duration, cancel context.CancelFunc, send func() error) error {
+	deadline, stop := context.WithTimeout(ctx, limit)
+	defer stop()
+	detached := context.AfterFunc(deadline, cancel)
+	err := send()
+	detached()
+	if deadline.Err() != nil {
+		return deadline.Err()
+	}
+	return err
+}
+func streamEnd[T any](st grpc.ClientStreamingClient[T, emptypb.Empty]) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- st.RecvMsg(new(emptypb.Empty)) }()
+	return done
+}
+
+type openStream[T any] func(context.Context, ...grpc.CallOption) (grpc.ClientStreamingClient[T, emptypb.Empty], error)
+
+func live[T any](ctx context.Context, open openStream[T], o *outlet[T], limit time.Duration, ready func()) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	st, err := open(ctx)
 	if err != nil {
 		return err
 	}
 	if _, err = st.Header(); err != nil {
 		return err
 	}
-	// 等服务端确认流可用后，再让运行时向新流交付采集批次。
-	ch := make(chan collection.Batch)
-	g.Runtime.SetSampleStream(ch)
-	defer g.Runtime.SetSampleStream(nil)
-	// 客户端流的服务端可在没有新采集时撤销凭据。
-	// 用后台协程等待服务端终止流，主循环可以同时等采集批次和退出信号。
-	done := make(chan error, 1)
-	go func() { done <- st.RecvMsg(new(emptypb.Empty)) }()
+	var writing sync.Mutex
+	o.set(func(parent context.Context, m *T) error {
+		writing.Lock()
+		defer writing.Unlock()
+		return sendWithin(parent, limit, cancel, func() error { return st.Send(m) })
+	})
+	defer o.set(nil)
+	done := streamEnd(st)
+	if ready != nil {
+		ready()
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-done:
+		return err
+	}
+}
+func (g *Client) priorityStream(ctx context.Context, c pb.GatewayServiceClient) error {
+	ctx, end := context.WithCancelCause(ctx)
+	cancel := func() { end(context.Canceled) }
+	defer cancel()
+	st, err := c.ReportPrioritySamples(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err = st.Header(); err != nil {
+		return err
+	}
+	receipts, ended := receive(ctx, st.Recv)
+	// 一个上报任务顺序提交批次。迟来的回执仅可确认同一批次。
+	g.priority.set(func(parent context.Context, r *pb.CollectionReportReq) error {
+		id := model.ID()
+		if err := sendWithin(parent, g.Timeout, cancel, func() error { return st.Send(&pb.PrioritySampleReport{BatchId: id, Report: r}) }); err != nil {
+			return err
+		}
+		wait, stop := context.WithTimeout(parent, g.Timeout)
+		defer stop()
+		for {
+			select {
+			case <-wait.Done():
+				return wait.Err()
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			case receipt := <-receipts:
+				if receipt.BatchId == id {
+					return nil
+				}
+			}
+		}
+	})
+	defer g.priority.set(nil)
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case err := <-ended:
+		end(err)
+		return err
+	}
+}
+func historical[T any, P interface {
+	*T
+	proto.Message
+}](ctx context.Context, g *Client, open openStream[T], q spool.Queue) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	st, err := open(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err = st.Header(); err != nil {
+		return err
+	}
+	done := streamEnd(st)
+	// 建流后先排空已有缓存，之后等待新条目或数据库恢复的通知。
+	op := "replay.samples"
+	if q == spool.Snapshots {
+		op = "replay.snapshots"
+	}
+	for ctx.Err() == nil {
+		id, raw, err := g.Cache.Head(ctx, q)
+		if err != nil {
+			if ctx.Err() == nil {
+				g.Runtime.CacheResult(op, err)
+			}
+			return err
+		}
+		if id == 0 {
+			if g.Cache.IsOpen() {
+				g.Runtime.CacheResult(op, nil)
+			}
+			select {
+			case err := <-done:
+				return err
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-g.Cache.Wake(q):
+				continue
+			}
+		}
+		v := new(T)
+		if err = proto.Unmarshal(raw, P(v)); err != nil {
+			return err
+		}
+		if err = sendWithin(ctx, g.Timeout, cancel, func() error { return st.Send(v) }); err != nil {
+			return err
+		}
+		err = g.Cache.Remove(ctx, q, id)
+		if ctx.Err() == nil {
+			g.Runtime.CacheResult(op, err)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+func (g *Client) syncStatus(ctx context.Context, c pb.GatewayServiceClient) error {
+	st, err := c.SyncStatus(ctx)
+	if err != nil {
+		return err
+	}
+	for {
+		m, err := st.Recv()
+		if err != nil {
+			return err
+		}
+		s := g.Runtime.Snapshot()
+		if err = st.Send(&pb.GatewayStatusMessage{RequestId: m.RequestId, StatusResp: &pb.StatusResp{GatewayId: g.ID, Timestamp: s.Timestamp, Version: s.Version, Status: wire.Runtime(s.Status)}}); err != nil {
+			return err
+		}
+	}
+}
+func (g *Client) diagnosticStream(ctx context.Context, c pb.GatewayServiceClient) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	st, err := c.ReportDiagnosticLogs(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err = st.Header(); err != nil {
+		return err
+	}
+	done := streamEnd(st)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case err := <-done:
 			return err
-		// 通过通道取得一批实时采样，序列化后由当前流发给平台。
-		case r := <-ch:
-			if err := st.Send(sampleReport(r)); err != nil {
+		case m := <-g.Logs:
+			if err = sendWithin(ctx, g.Timeout, cancel, func() error { return st.Send(m) }); err != nil {
 				return err
 			}
 		}
 	}
 }
-
-func sampleReport(batch collection.Batch) *pb.CollectionReportReq {
-	r := &pb.CollectionReportReq{Timestamp: batch.Timestamp, Version: batch.Version}
-	for id, points := range batch.Samples {
-		group := &pb.DeviceSamples{DeviceId: id}
-		for _, s := range points {
-			p := &pb.ReportSample{PropertyId: s.PropertyID}
-			// 按采样结果选择错误码或数值字段，按配置保留 float32 或 float64 精度。
-			switch {
-			case s.Code != "":
-				p.Result = &pb.ReportSample_Code{Code: s.Code}
-			case s.TransformType == "float64":
-				p.Result = &pb.ReportSample_ValueFloat64{ValueFloat64: *s.Value}
-			default:
-				p.Result = &pb.ReportSample_Value{Value: float32(*s.Value)}
-			}
-			group.Samples = append(group.Samples, p)
-		}
-		r.Devices = append(r.Devices, group)
-	}
-	return r
-}
-
-func (g *Client) syncStatus(ctx context.Context, c pb.GatewayServiceClient) error {
-	st, err := c.SyncStatus(ctx)
-	if err != nil {
-		return err
-	}
-	if _, err = st.Header(); err != nil {
-		return err
-	}
-	// 给新状态流绑定缓冲通道，退出时解绑。运行时可在流读取前先投递快照。
-	updates := make(chan model.Snapshot, g.StateCapacity)
-	s := g.Runtime.SetStatusStream(updates)
-	defer g.Runtime.SetStatusStream(nil)
-	send := func(s model.Snapshot) error {
-		return st.Send(&pb.GatewayStatusMessage{Body: &pb.GatewayStatusMessage_StatusReportReq{StatusReportReq: &pb.StatusReportReq{GatewayId: g.ID, Timestamp: s.Timestamp, Version: s.Version, Status: wire.Runtime(s.Status)}}})
-	}
-	// 新流先同步当前状态，再发送变化和查询响应。
-	if err = send(s); err != nil {
-		return err
-	}
-	// 主循环是这条流唯一的发送者，统一处理状态变更和平台查询。
-	requests, errs := receive(ctx, st.Recv)
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case err := <-errs:
-			return err
-		case s := <-updates:
-			if err := send(s); err != nil {
-				return err
-			}
-		case q := <-requests:
-			// 平台主动查询读取即时快照，响应回显该次查询的请求标识。
-			s := g.Runtime.Snapshot()
-			if err = st.Send(&pb.GatewayStatusMessage{RequestId: q.RequestId, Body: &pb.GatewayStatusMessage_StatusResp{StatusResp: &pb.StatusResp{GatewayId: g.ID, Timestamp: s.Timestamp, Version: s.Version, Status: wire.Runtime(s.Status)}}}); err != nil {
-				return err
-			}
-		}
+func (g *Client) Diagnostic(line string) {
+	select {
+	case g.Logs <- &pb.DiagnosticLog{Timestamp: model.Now(), JsonLine: line}:
+	default:
 	}
 }
-
 func receive[T any](ctx context.Context, recv func() (T, error)) (<-chan T, <-chan error) {
 	messages := make(chan T)
 	errs := make(chan error, 1)

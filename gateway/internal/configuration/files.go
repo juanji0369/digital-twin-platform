@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/diagnostics"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
@@ -68,20 +67,6 @@ func Load(dir, id string) (model.Configuration, uint64, error) {
 		cfg.Devices = append(cfg.Devices, model.Device{ID: d.ID, GatewayID: id, Communication: d.Communication})
 	}
 	return cfg, v, nil
-}
-
-func ErrorCode(err error, fallback string) string {
-	// errors.Is 能识别被包装过的错误，由故障类型决定对外状态码。
-	switch {
-	case errors.Is(err, errVersionInvalid):
-		return "CONFIG_VERSION_INVALID"
-	case errors.Is(err, ErrInvalid):
-		return "CONFIG_INVALID"
-	case errors.Is(err, errConfigMissing):
-		return "CONFIG_FILE_MISSING"
-	default:
-		return diagnostics.FileErrorCode(err, fallback)
-	}
 }
 
 func Save(dir string, c model.Configuration, v uint64) error {

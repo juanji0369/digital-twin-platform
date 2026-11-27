@@ -92,11 +92,8 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 	}
 	g.mu.Lock()
 	countsChanged := g.status.SetTotals(uint32(len(c.Devices)), uint32(len(plans)), total)
-	// 版本切换时清空实时缓冲，已入历史队列的记录继续按原采集结果处理。
+	// 在途读取保留采集版本，已缓存的结果按各自版本上报。
 	change := g.version != version || countsChanged
-	if g.version != version {
-		g.samples.Clear()
-	}
 	// 连接和任务都处理完后，一次性发布新配置、版本和汇总状态。
 	g.version = version
 	g.config = c
@@ -114,7 +111,9 @@ func (g *Gateway) persistCurrent() {
 	defer g.configMu.Unlock()
 	// 保存时持有配置锁，确保读取的配置和版本来自同一次生效。
 	err := configuration.Save(g.configDir, g.config, g.version)
-	g.storageResult(true, "config", configuration.ErrorCode(err, "FILE_WRITE_ERROR"), err)
+	if err != nil {
+		slog.Error("保存网关配置失败", "error", err)
+	}
 	if err == nil {
 		g.scheduler.Remove("config.save")
 		return

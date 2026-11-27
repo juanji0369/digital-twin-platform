@@ -10,7 +10,6 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/grpcclient"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
-
 	"google.golang.org/grpc"
 )
 
@@ -20,7 +19,7 @@ func TestNotificationDuringConfigSyncUsesNewEffectiveVersion(t *testing.T) {
 	dir := t.TempDir()
 	tasks := scheduler.New(ctx, 1)
 	g := runtime.New(ctx, runtime.Options{
-		ID: id, ConfigDir: dir, Timeout: time.Second, Retry: time.Second, DebounceDelay: time.Hour,
+		ID: id, ConfigDir: dir, Retry: time.Second, DebounceDelay: time.Hour,
 	}, tasks, nil)
 	targets := make(chan uint64, 1)
 	signal := make(chan struct{}, 1)

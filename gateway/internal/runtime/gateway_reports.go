@@ -2,50 +2,85 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
-func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
-	if ctx.Err() != nil {
-		return
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	// 配置切换期间暂停接收实时结果，历史仍按采样时的选项处理。
-	if !g.applying {
-		g.samples.Add(g.version, batch)
-	}
-	// 实时上报按采集项合并，历史入库仍使用整批采样和采集时的存储选项。
-	if !g.status.HistoryReady() {
-		return
-	}
-	g.history.AddSamples(batch)
+type ReportSender interface {
+	SendSamples(context.Context, *pb.CollectionReportReq) error
+	SendPriority(context.Context, *pb.CollectionReportReq) error
+	SendSnapshot(context.Context, *pb.StatusReportReq) error
 }
 
-func (g *Gateway) reportCollection(ctx context.Context) {
+func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 	g.mu.Lock()
-	// 在同一把锁下取批次、当前流和版本，防止切换时把批次标成别的版本。
-	batch := g.samples.Take()
-	st := g.sampleReports
-	version := g.version
-	g.mu.Unlock()
-	// 取走即结束本周期。平台流未连接时这批实时值直接丢弃，历史走独立队列。
-	if len(batch) == 0 || st == nil {
+	defer g.mu.Unlock()
+	for _, r := range batch {
+		if r.Priority {
+			g.priority.Add(r)
+		} else {
+			g.samples.Add(r)
+		}
+	}
+}
+func (g *Gateway) cacheFailed(q spool.Queue, m proto.Message, err error) {
+	if status.Code(err) == codes.InvalidArgument {
+		slog.Error("丢弃格式错误的上报", "error", err)
 		return
 	}
-	// 发送在解锁后进行，等待平台接收期间采集回调仍能写入下一个周期的缓存。
-	r := collection.Batch{Timestamp: model.Now(), Version: version, Samples: batch}
-	// 当前流发送受阻时限时放弃该批次，让后续周期继续运行。
-	select {
-	case st <- r:
-	case <-ctx.Done():
-	case <-time.After(g.timeout):
+	err = g.Cache.Add(q, m)
+	kind := "普通采集批次"
+	if q == spool.Snapshots {
+		kind = "状态快照"
+	}
+	if errors.Is(err, spool.ErrNotOpen) {
+		slog.Warn("补传缓存尚未打开，丢弃新条目", "type", kind, "count", 1)
+		return
+	}
+	if errors.Is(err, spool.ErrCapacity) {
+		slog.Warn("补传缓存已满，丢弃新条目", "type", kind, "count", 1)
+		return
+	}
+	g.CacheResult("write."+kind, err)
+}
+func (g *Gateway) reportSamples(ctx context.Context) {
+	g.mu.Lock()
+	regular, downgraded := g.samples, g.downgraded
+	g.samples, g.downgraded = make(collection.Buffer), nil
+	g.mu.Unlock()
+	for _, r := range append(downgraded, regular.Reports(model.Now())...) {
+		if err := g.Reports.SendSamples(ctx, r); err != nil {
+			g.cacheFailed(spool.Samples, r, err)
+		}
+	}
+}
+func (g *Gateway) reportPriority(ctx context.Context) {
+	g.mu.Lock()
+	priority := g.priority
+	g.priority = make(collection.Buffer)
+	g.mu.Unlock()
+	for _, r := range priority.Reports(model.Now()) {
+		if err := g.Reports.SendPriority(ctx, r); err != nil {
+			if status.Code(err) == codes.InvalidArgument {
+				slog.Error("丢弃格式错误的重点批次", "error", err)
+				continue
+			}
+			g.mu.Lock()
+			g.downgraded = append(g.downgraded, r)
+			g.mu.Unlock()
+		}
 	}
 }
 
@@ -58,15 +93,8 @@ func (g *Gateway) updateInterval(milliseconds uint32) {
 		return
 	}
 	interval := time.Duration(milliseconds) * time.Millisecond
-	g.scheduler.Schedule(scheduler.Task{ID: "collection.report", Interval: interval, Run: g.reportCollection}, interval)
-}
-
-func (g *Gateway) SetSampleStream(ch chan collection.Batch) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	// 流切换时清掉上一条流积下的实时值，从新流开始重新收集。
-	g.samples.Clear()
-	g.sampleReports = ch
+	g.scheduler.Schedule(scheduler.Task{ID: "collection.report", Interval: interval, Run: g.reportSamples}, interval)
+	g.scheduler.Schedule(scheduler.Task{ID: "collection.priority", Interval: interval, Run: g.reportPriority}, interval)
 }
 
 func (g *Gateway) setConnection(id string, co *connection, device, code string) {
@@ -81,20 +109,20 @@ func (g *Gateway) setConnection(id string, co *connection, device, code string) 
 	}
 }
 
-func (g *Gateway) storageResult(config bool, operation, code string, err error) {
+func (g *Gateway) CacheResult(operation string, err error) {
+	fallback := "COLLECTION_DB_WRITE_ERROR"
+	if operation == "open" {
+		fallback = "COLLECTION_DB_OPEN_ERROR"
+	}
+	if err != nil {
+		slog.Error("补传缓存操作失败", "operation", operation, "error", err)
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err != nil {
-		slog.Error("网关存储操作失败", "operation", operation, "error", err)
-	} else {
-		code = ""
-	}
-	// 只在汇总后的存储状态发生变化时生成状态更新。
-	if g.status.SetStorage(config, operation, code) {
+	if g.status.SetCache(operation, spool.ErrorCode(err, fallback)) {
 		g.changedLocked()
 	}
 }
-
 func (g *Gateway) Snapshot() model.Snapshot {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -114,10 +142,6 @@ func (g *Gateway) changedLocked() {
 		return
 	}
 	g.latestSnapshot = g.status.Snapshot(g.version)
-	// 历史逐次留存，上报才合并节流窗口内的多次变化。
-	if g.status.HistoryReady() {
-		g.history.AddSnapshot(g.id, g.latestSnapshot)
-	}
 	// 窗口内每次变化都会更新快照，只有第一次安排定时任务。到期时取窗口内最新值。
 	if g.debounce {
 		return
@@ -139,12 +163,6 @@ func (g *Gateway) takeSnapshotLocked() {
 	snapshot := g.latestSnapshot
 	if snapshot.Timestamp == 0 {
 		snapshot = g.status.Snapshot(g.version)
-	}
-	// 快照队列满时丢弃最旧项，为更新的状态留出空间。
-	if len(g.pending) == g.stateCapacity {
-		slog.Warn("网关状态队列已满", "discardedAt", g.pending[0].Timestamp)
-		copy(g.pending, g.pending[1:])
-		g.pending = g.pending[:len(g.pending)-1]
 	}
 	g.pending = append(g.pending, snapshot)
 	// 始终只安排一个任务消费待发状态，避免多个任务竞争同一队列。
@@ -172,24 +190,10 @@ func (g *Gateway) sendStates(ctx context.Context) {
 }
 
 func (g *Gateway) reportState(parent context.Context, s model.Snapshot) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	ch := g.statusReports
-	if ch == nil || parent.Err() != nil {
-		return
+	m := &pb.StatusReportReq{GatewayId: g.id, Timestamp: s.Timestamp, Version: s.Version, Status: wire.Runtime(s.Status)}
+	if err := g.Reports.SendSnapshot(parent, m); err != nil {
+		g.cacheFailed(spool.Snapshots, m, err)
 	}
-	// 先尝试非阻塞投递。状态锁把流替换和发送串起来，发送期间使用的是同一个通道。
-	select {
-	case ch <- s:
-		return
-	default:
-	}
-	// 平台流缓冲满时淘汰最旧待发项，保留当前快照。
-	select {
-	case <-ch:
-	default:
-	}
-	ch <- s
 }
 
 func (g *Gateway) finishStates(ctx context.Context) {
@@ -206,26 +210,12 @@ func (g *Gateway) finishStates(ctx context.Context) {
 	}
 }
 
-func (g *Gateway) LogReadResult(code string) { g.setLogState(true, code) }
-
-func (g *Gateway) LogWriteResult(code string) { g.setLogState(false, code) }
-
-func (g *Gateway) setLogState(read bool, code string) {
+func (g *Gateway) ReportCurrentSnapshot(ctx context.Context) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	// 日志读写共用状态更新入口，跟踪器按操作保存故障并计算对外状态。
-	if g.status.SetLog(read, code) {
-		g.changedLocked()
+	s := g.latestSnapshot
+	if s.Timestamp == 0 {
+		s = g.status.Snapshot(g.version)
 	}
-}
-
-func (g *Gateway) SetStatusStream(ch chan model.Snapshot) model.Snapshot {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	// 绑定状态流和取初始快照共用状态锁，后续变化才能投递到新流。
-	g.statusReports = ch
-	if g.latestSnapshot.Timestamp != 0 {
-		return g.latestSnapshot
-	}
-	return g.status.Snapshot(g.version)
+	g.mu.Unlock()
+	g.reportState(ctx, s)
 }

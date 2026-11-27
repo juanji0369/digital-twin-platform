@@ -12,17 +12,18 @@ import (
 )
 
 type Point struct {
-	Version  uint64
-	Device   string
-	Property model.Property
-	Options  model.PointOptions
+	Communication, Request string
+	Version                uint64
+	Device                 string
+	Property               model.Property
+	Options                model.PointOptions
 }
 
 type Result struct {
-	Version   uint64
-	Sample    model.Sample
-	Store     bool
-	Precision string
+	Version                uint64
+	Sample                 model.Sample
+	Priority, ReportAll    bool
+	Communication, Request string
 }
 
 func (p Point) Result(at uint64, value float64, code string) Result {
@@ -50,8 +51,8 @@ func (p Point) Result(at uint64, value float64, code string) Result {
 			s.TransformType = kind
 		}
 	}
-	// 结果携带采样时的配置版本、历史开关和保存精度，后续分别交给实时缓存和历史队列。
-	return Result{Version: p.Version, Sample: s, Store: p.Property.History(), Precision: kind}
+	// 结果携带采样时的配置版本、上报策略，避免配置更新后把旧样点按新规则发送。
+	return Result{Version: p.Version, Sample: s, Priority: p.Property.PriorityReport, ReportAll: p.Property.ReportAllSamples, Communication: p.Communication, Request: p.Request}
 }
 
 func (p Point) Field(payload []byte) (float64, string) {

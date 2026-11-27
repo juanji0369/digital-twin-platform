@@ -45,7 +45,7 @@ func TestConversionPreservesZeroAndQuality(t *testing.T) {
 	value, code = jsonField([]byte(`{"values":[{"n":0},{"n":12}]}`), "$.values[0].n")
 	p := Point{Device: "d", Property: model.Property{ID: "p"}}
 	result := p.Result(model.Now(), value, code)
-	if result.Sample.Value == nil || *result.Sample.Value != 0 || !result.Store {
+	if result.Sample.Value == nil || *result.Sample.Value != 0 {
 		t.Fatalf("zero result %+v", result)
 	}
 	if _, code = jsonField([]byte(`[1,2]`), "$[*]"); code != "DECODE_ERROR" {
