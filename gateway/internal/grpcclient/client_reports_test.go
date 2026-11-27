@@ -3,12 +3,17 @@ package grpcclient
 import (
 	"context"
 	"errors"
+	"io"
+	"slices"
 	"testing"
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type priorityTestClient struct {
@@ -91,5 +96,60 @@ func TestPriorityTimeoutAndLateReceipt(t *testing.T) {
 	stream.receipts <- second
 	if err := <-result; err != nil {
 		t.Fatal(err)
+	}
+}
+
+type replayRuntime struct{ Runtime }
+
+func (replayRuntime) CacheResult(string, error) {}
+
+type failingReplayStream struct {
+	grpc.ClientStreamingClient[pb.CollectionReportReq, emptypb.Empty]
+	ctx  context.Context
+	sent []uint64
+}
+
+func (*failingReplayStream) Header() (metadata.MD, error) { return nil, nil }
+func (s *failingReplayStream) RecvMsg(any) error          { <-s.ctx.Done(); return s.ctx.Err() }
+func (s *failingReplayStream) Send(r *pb.CollectionReportReq) error {
+	s.sent = append(s.sent, r.Timestamp)
+	if r.Timestamp == 2 {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func TestReplayRetainsFailedEntryAndRemainingBatch(t *testing.T) {
+	writes := make(chan error, 3)
+	store := spool.New(t.TempDir(), func(_ spool.Queue, _ int, err error) { writes <- err })
+	if err := store.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for ts := uint64(1); ts <= 3; ts++ {
+		store.Enqueue(spool.Samples, &pb.CollectionReportReq{Timestamp: ts})
+		if err := <-writes; err != nil {
+			t.Fatal(err)
+		}
+	}
+	stream := &failingReplayStream{}
+	open := func(ctx context.Context, _ ...grpc.CallOption) (grpc.ClientStreamingClient[pb.CollectionReportReq, emptypb.Empty], error) {
+		stream.ctx = ctx
+		return stream, nil
+	}
+	client := &Client{Cache: store, Runtime: replayRuntime{}, Timeout: time.Second}
+	err := historical(t.Context(), client, open, spool.Samples)
+	if !errors.Is(err, io.ErrClosedPipe) || !slices.Equal(stream.sent, []uint64{1, 2}) {
+		t.Fatal(err, stream.sent)
+	}
+	rows, err := store.ReadBatch(t.Context(), spool.Samples, nil)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	for i, row := range rows {
+		var r pb.CollectionReportReq
+		if err := proto.Unmarshal(row.Data, &r); err != nil || r.Timestamp != uint64(i+2) {
+			t.Fatal(&r, err)
+		}
 	}
 }

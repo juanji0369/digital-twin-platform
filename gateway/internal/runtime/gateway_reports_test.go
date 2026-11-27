@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
@@ -25,7 +27,9 @@ func (offline) SendPriority(context.Context, *pb.CollectionReportReq) error {
 func (offline) SendSnapshot(context.Context, *pb.StatusReportReq) error { return errors.New("offline") }
 func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
 	ctx := t.Context()
-	g := &Gateway{Reports: offline{}, Cache: spool.New(t.TempDir()), status: status.NewTracker(), samples: make(collection.Buffer), priority: make(collection.Buffer), closing: true}
+	g := &Gateway{Reports: offline{}, status: status.NewTracker(), closing: true}
+	written := make(chan error, 1)
+	g.Cache = spool.New(t.TempDir(), func(_ spool.Queue, _ int, err error) { written <- err })
 	if err := g.Cache.Open(); err != nil {
 		t.Fatal(err)
 	}
@@ -33,17 +37,20 @@ func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
 	point := drivers.Point{Version: 2, Device: "d", Property: model.Property{ID: "p", PriorityReport: true, ReportAllSamples: true}}
 	g.accept(ctx, []drivers.Result{point.Result(11, 1, ""), point.Result(12, 2, ""), point.Result(11, 3, "")})
 	g.reportPriority(ctx)
-	if len(g.downgraded) != 1 {
+	if len(g.downgraded.Pending()) != 1 {
 		t.Fatal("重点批次未降级")
 	}
-	want := g.downgraded[0]
+	want := g.downgraded.Pending()[0]
 	g.reportSamples(ctx)
-	id, raw, err := g.Cache.Head(ctx, spool.Samples)
-	if err != nil || id == 0 {
-		t.Fatal(id, err)
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	entries, err := g.Cache.ReadBatch(ctx, spool.Samples, nil)
+	if err != nil || len(entries) != 1 {
+		t.Fatal(entries, err)
 	}
 	var got pb.CollectionReportReq
-	if err = proto.Unmarshal(raw, &got); err != nil || !proto.Equal(want, &got) {
+	if err = proto.Unmarshal(entries[0].Data, &got); err != nil || !proto.Equal(want, &got) {
 		t.Fatal(err, &got)
 	}
 	values := map[uint64]float32{}
@@ -53,4 +60,66 @@ func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
 	if got.Version != 2 || len(values) != 2 || values[11] != 3 || values[12] != 2 {
 		t.Fatal(&got)
 	}
+}
+
+type waitingPrioritySender struct {
+	offline
+	sent chan *pb.CollectionReportReq
+	ack  chan struct{}
+}
+
+func (s waitingPrioritySender) SendPriority(ctx context.Context, r *pb.CollectionReportReq) error {
+	select {
+	case s.sent <- r:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-s.ack:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestPriorityWakesOnArrivalAndDrainsAfterReceipt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		tasks := scheduler.New(ctx, 1)
+		defer func() { cancel(); tasks.Wait() }()
+		sender := waitingPrioritySender{sent: make(chan *pb.CollectionReportReq, 4), ack: make(chan struct{}, 4)}
+		g := &Gateway{scheduler: tasks, Reports: sender}
+		point := drivers.Point{Version: 1, Device: "d", Property: model.Property{ID: "p", PriorityReport: true}}
+		start := time.Now()
+		g.accept(ctx, []drivers.Result{point.Result(1, 1, "")})
+		synctest.Wait()
+		if len(sender.sent) != 1 {
+			t.Fatal("首个重点样点应立即发送")
+		}
+		first := <-sender.sent
+		point.Version = 2
+		g.accept(ctx, []drivers.Result{point.Result(3, 2, ""), point.Result(2, 1, ""), point.Result(3, 4, "")})
+		point.Version = 3
+		g.accept(ctx, []drivers.Result{point.Result(4, 5, "")})
+		synctest.Wait()
+		if len(sender.sent) != 0 {
+			t.Fatal("上一轮仍在等待回执")
+		}
+		sender.ack <- struct{}{}
+		synctest.Wait()
+		if len(sender.sent) != 1 {
+			t.Fatal("回执后应立即开始下一轮")
+		}
+		second := <-sender.sent
+		if first.Version != 1 || second.Version != 2 || len(second.Devices[0].Samples) != 1 || second.Devices[0].Samples[0].GetTimestamp() != 3 || second.Devices[0].Samples[0].GetValue() != 4 {
+			t.Fatal(first, second)
+		}
+		sender.ack <- struct{}{}
+		synctest.Wait()
+		if len(sender.sent) != 1 || (<-sender.sent).Version != 3 || time.Now() != start {
+			t.Fatal("积压的不同版本应在当前时刻分别发送")
+		}
+		sender.ack <- struct{}{}
+		synctest.Wait()
+	})
 }

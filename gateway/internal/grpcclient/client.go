@@ -22,7 +22,7 @@ type Runtime interface {
 	ApplyConfig(context.Context, model.Configuration, uint64) error
 	Snapshot() model.Snapshot
 	CacheResult(string, error)
-	ReportCurrentSnapshot(context.Context)
+	ReportCurrentSnapshot()
 }
 
 type Client struct {
@@ -86,7 +86,7 @@ func (g *Client) Run(ctx context.Context, c pb.GatewayServiceClient, token strin
 	})
 	reconnect(func(ctx context.Context) error { return g.priorityStream(ctx, c) })
 	reconnect(func(ctx context.Context) error {
-		return live(ctx, c.ReportStatusSnapshots, &g.snapshots, g.Timeout, func() { g.Runtime.ReportCurrentSnapshot(ctx) })
+		return live(ctx, c.ReportStatusSnapshots, &g.snapshots, g.Timeout, g.Runtime.ReportCurrentSnapshot)
 	})
 	reconnect(func(ctx context.Context) error { return g.diagnosticStream(ctx, c) })
 	wg.Wait()

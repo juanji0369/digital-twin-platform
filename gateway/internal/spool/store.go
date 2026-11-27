@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/mattn/go-sqlite3"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/sqlite"
 	"google.golang.org/protobuf/proto"
 )
@@ -36,10 +37,19 @@ type Store struct {
 	db       *sql.DB
 	path     string
 	wake     [2]chan struct{}
+
+	writeMu   sync.Mutex
+	ready     *sync.Cond
+	pending   [2]batch.Buffer[proto.Message]
+	accepting bool
+	done      chan struct{}
+	onWrite   func(Queue, int, error)
 }
 
-func New(dir string) *Store {
-	return &Store{budget: diskBudget, path: filepath.Join(dir, "gateway.sqlite"), wake: [2]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)}}
+func New(dir string, onWrite func(Queue, int, error)) *Store {
+	s := &Store{onWrite: onWrite, budget: diskBudget, path: filepath.Join(dir, "gateway.sqlite"), wake: [2]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)}}
+	s.ready = sync.NewCond(&s.writeMu)
+	return s
 }
 func (s *Store) signal(q Queue) {
 	select {
@@ -52,6 +62,9 @@ func (s *Store) IsOpen() bool                 { s.mu.Lock(); defer s.mu.Unlock()
 func (s *Store) Open() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db != nil {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return err
 	}
@@ -70,11 +83,24 @@ func (s *Store) Open() error {
 		}
 	}
 	s.db = db
+	s.writeMu.Lock()
+	s.accepting = true
+	s.done = make(chan struct{})
+	go s.writePending()
+	s.writeMu.Unlock()
 	s.signal(Samples)
 	s.signal(Snapshots)
 	return nil
 }
 func (s *Store) Close() {
+	s.writeMu.Lock()
+	s.accepting = false
+	done := s.done
+	s.ready.Signal()
+	s.writeMu.Unlock()
+	if done != nil {
+		<-done
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
@@ -84,20 +110,19 @@ func (s *Store) Close() {
 }
 
 // 预留溢出页、B 树更新、WAL 帧和删除队首所需的空间。空间紧张时先回收 WAL，再判断是否接收新批次。
-func (s *Store) fits(n int) (bool, error) {
+func (s *Store) fits(pages int64) (bool, error) {
 	page := s.pageSize
 	var free int64
 	if err := s.db.QueryRow("PRAGMA freelist_count").Scan(&free); err != nil {
 		return false, err
 	}
-	pages := (int64(n)+page-5)/(page-4) + 8
 	used, err := s.occupied(page)
 	if err != nil {
 		return false, err
 	}
 	walBytes := pages*(page+24) + 4096
 	reserve := s.deleteReserve()
-	return walBytes <= reserve && used+max(0, pages-free)*page+walBytes+reserve <= s.budget, nil
+	return used+max(0, pages-free)*page+walBytes+reserve <= s.budget, nil
 }
 
 // 为队首删除预留一次最大消息（32 MiB）和 SQLite 页开销，后到的小批次也不能占用这部分额度。
@@ -121,17 +146,64 @@ func (s *Store) occupied(page int64) (int64, error) {
 	}
 	return used, nil
 }
-func (s *Store) Add(kind Queue, m proto.Message) error {
-	data, err := proto.Marshal(m)
-	if err != nil {
-		return err
+
+// Enqueue 接管消息；发送方此后不再修改它。入队只持有切片锁。
+func (s *Store) Enqueue(kind Queue, m proto.Message) {
+	s.writeMu.Lock()
+	if !s.accepting {
+		s.writeMu.Unlock()
+		s.onWrite(kind, 1, ErrNotOpen)
+		return
 	}
+	s.pending[kind].Append(m)
+	s.ready.Signal()
+	s.writeMu.Unlock()
+}
+
+func (s *Store) writePending() {
+	defer close(s.done)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	for {
+		for len(s.pending[Samples].Pending()) == 0 && len(s.pending[Snapshots].Pending()) == 0 {
+			if !s.accepting {
+				return
+			}
+			s.ready.Wait()
+		}
+		// 每一轮两类各写一批，持续到达的采集数据也要让快照先完成这一轮。
+		for _, kind := range [...]Queue{Samples, Snapshots} {
+			buffer := &s.pending[kind]
+			if len(buffer.Pending()) == 0 {
+				continue
+			}
+			items := buffer.Swap()
+			s.writeMu.Unlock()
+			err := s.writeBatch(kind, items)
+			buffer.Release()
+			s.onWrite(kind, len(items), err)
+			s.writeMu.Lock()
+		}
+	}
+}
+
+func (s *Store) writeBatch(kind Queue, items []proto.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.db == nil {
-		return ErrNotOpen
+	// 小记录共享叶子页，按半页填充估算分裂开销；大记录另计溢出页。
+	page := s.pageSize
+	pages := int64(8)
+	var leafBytes int64
+	for _, item := range items {
+		size := int64(proto.Size(item)) + 32
+		if size <= page-64 {
+			leafBytes += size
+		} else {
+			pages += 1 + (size+page-5)/(page-4)
+		}
 	}
-	fits, err := s.fits(len(data))
+	pages += (2*leafBytes + page - 65) / (page - 64)
+	fits, err := s.fits(pages)
 	if err != nil {
 		return err
 	}
@@ -139,36 +211,67 @@ func (s *Store) Add(kind Queue, m proto.Message) error {
 		if _, err = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 			return err
 		}
-		if fits, err = s.fits(len(data)); err != nil {
+		if fits, err = s.fits(pages); err != nil {
 			return err
 		}
 		if !fits {
 			return ErrCapacity
 		}
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	q := queues[kind]
-	_, err = s.db.Exec("INSERT INTO "+q.table+"("+q.column+") VALUES(?)", data)
-	if err == nil {
+	insert, err := tx.Prepare("INSERT INTO " + q.table + "(" + q.column + ") VALUES(?)")
+	if err != nil {
+		return err
+	}
+	defer insert.Close()
+	for _, item := range items {
+		raw, err := proto.Marshal(item)
+		if err != nil {
+			return err
+		}
+		if _, err = insert.Exec(raw); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err == nil {
 		s.signal(kind)
 	}
 	return err
 }
 
-// 查询仅复制队首数据，网络发送期间不持有 SQLite 读事务。
-func (s *Store) Head(ctx context.Context, kind Queue) (int64, []byte, error) {
+type Entry struct {
+	ID   int64
+	Data []byte
+}
+
+// ReadBatch 复用调用方的发送切片；关闭读游标后才开始网络发送。
+// 条数和字节数同时限制预读，单条较大的合法消息也能独立补传。
+func (s *Store) ReadBatch(ctx context.Context, kind Queue, dst []Entry) ([]Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
-		return 0, nil, nil
+		return dst, nil
 	}
-	var id int64
-	var data []byte
 	q := queues[kind]
-	err := s.db.QueryRowContext(ctx, "SELECT queue_id,"+q.column+" FROM "+q.table+" ORDER BY queue_id LIMIT 1").Scan(&id, &data)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
+	rows, err := s.db.QueryContext(ctx, "SELECT queue_id,"+q.column+" FROM "+q.table+" ORDER BY queue_id LIMIT 64")
+	if err != nil {
+		return dst, err
 	}
-	return id, data, err
+	defer rows.Close()
+	for size := 0; size < 4<<20 && rows.Next(); {
+		var row Entry
+		if err = rows.Scan(&row.ID, &row.Data); err != nil {
+			return dst, err
+		}
+		dst = append(dst, row)
+		size += len(row.Data)
+	}
+	return dst, rows.Err()
 }
 func (s *Store) Remove(ctx context.Context, q Queue, id int64) error {
 	s.mu.Lock()

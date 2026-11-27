@@ -15,6 +15,7 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
@@ -39,12 +40,13 @@ type Gateway struct {
 	beforeApply                                 model.Snapshot
 	applying, closing, debounce, dirty, sending bool
 	latestSnapshot                              model.Snapshot
-	pending                                     []model.Snapshot
+	snapshots                                   batch.Buffer[model.Snapshot]
 
-	samples    collection.Buffer
-	interval   atomic.Uint32
-	priority   collection.Buffer
-	downgraded []*pb.CollectionReportReq
+	samples         collection.Buffer
+	interval        atomic.Uint32
+	priority        collection.Buffer
+	prioritySending bool
+	downgraded      batch.Buffer[*pb.CollectionReportReq]
 }
 
 type Options struct {
@@ -59,7 +61,7 @@ func New(ctx context.Context, opts Options, tasks *scheduler.Scheduler, protocol
 	// 设备使用独立的取消信号，停机时可先停止采集，继续交付已生成的上报。
 	deviceCtx, stopDevices := context.WithCancel(ctx)
 	// 各模块在这里接线。调度器执行采集和周期任务，状态跟踪器、实时缓存和历史队列分别保管自己的数据。
-	return &Gateway{
+	g := &Gateway{
 		id:            opts.ID,
 		configDir:     opts.ConfigDir,
 		retry:         opts.Retry,
@@ -71,9 +73,9 @@ func New(ctx context.Context, opts Options, tasks *scheduler.Scheduler, protocol
 		connections:   map[string]*connection{},
 		active:        map[string]*connection{},
 		status:        status.NewTracker(),
-		samples:       make(collection.Buffer), priority: make(collection.Buffer),
-		Cache: spool.New(opts.BusinessDir),
 	}
+	g.Cache = spool.New(opts.BusinessDir, g.cacheWriteResult)
+	return g
 }
 
 func (g *Gateway) Start() uint64 {

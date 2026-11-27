@@ -151,15 +151,16 @@ func historical[T any, P interface {
 	if q == spool.Snapshots {
 		op = "replay.snapshots"
 	}
+	var entries []spool.Entry
 	for ctx.Err() == nil {
-		id, raw, err := g.Cache.Head(ctx, q)
+		entries, err = g.Cache.ReadBatch(ctx, q, entries[:0])
 		if err != nil {
 			if ctx.Err() == nil {
 				g.Runtime.CacheResult(op, err)
 			}
 			return err
 		}
-		if id == 0 {
+		if len(entries) == 0 {
 			if g.Cache.IsOpen() {
 				g.Runtime.CacheResult(op, nil)
 			}
@@ -172,20 +173,23 @@ func historical[T any, P interface {
 				continue
 			}
 		}
-		v := new(T)
-		if err = proto.Unmarshal(raw, P(v)); err != nil {
-			return err
+		for _, entry := range entries {
+			v := new(T)
+			if err = proto.Unmarshal(entry.Data, P(v)); err != nil {
+				return err
+			}
+			if err = sendWithin(ctx, g.Timeout, cancel, func() error { return st.Send(v) }); err != nil {
+				return err
+			}
+			err = g.Cache.Remove(ctx, q, entry.ID)
+			if ctx.Err() == nil {
+				g.Runtime.CacheResult(op, err)
+			}
+			if err != nil {
+				return err
+			}
 		}
-		if err = sendWithin(ctx, g.Timeout, cancel, func() error { return st.Send(v) }); err != nil {
-			return err
-		}
-		err = g.Cache.Remove(ctx, q, id)
-		if ctx.Err() == nil {
-			g.Runtime.CacheResult(op, err)
-		}
-		if err != nil {
-			return err
-		}
+		clear(entries)
 	}
 	return ctx.Err()
 }

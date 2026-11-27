@@ -34,53 +34,79 @@ func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 			g.samples.Add(r)
 		}
 	}
+	if g.priority.HasSamples() && !g.prioritySending && !g.closing {
+		g.prioritySending = true
+		g.scheduler.Schedule(scheduler.Task{ID: "collection.priority", Run: g.reportPriority}, 0)
+	}
 }
+
 func (g *Gateway) cacheFailed(q spool.Queue, m proto.Message, err error) {
 	if status.Code(err) == codes.InvalidArgument {
 		slog.Error("丢弃格式错误的上报", "error", err)
 		return
 	}
-	err = g.Cache.Add(q, m)
+	g.Cache.Enqueue(q, m)
+}
+
+func (g *Gateway) cacheWriteResult(q spool.Queue, count int, err error) {
 	kind := "普通采集批次"
 	if q == spool.Snapshots {
 		kind = "状态快照"
 	}
 	if errors.Is(err, spool.ErrNotOpen) {
-		slog.Warn("补传缓存尚未打开，丢弃新条目", "type", kind, "count", 1)
+		slog.Warn("补传缓存尚未打开，丢弃新条目", "type", kind, "count", count)
 		return
 	}
 	if errors.Is(err, spool.ErrCapacity) {
-		slog.Warn("补传缓存已满，丢弃新条目", "type", kind, "count", 1)
+		slog.Warn("补传缓存已满，丢弃新条目", "type", kind, "count", count)
 		return
 	}
-	g.CacheResult("write."+kind, err)
+	if err != nil {
+		slog.Error("补传批量写入失败，丢弃本批条目", "type", kind, "count", count, "error", err)
+	}
+	g.updateCacheStatus("write."+kind, err)
 }
 func (g *Gateway) reportSamples(ctx context.Context) {
 	g.mu.Lock()
-	regular, downgraded := g.samples, g.downgraded
-	g.samples, g.downgraded = make(collection.Buffer), nil
+	regular, downgraded := g.samples.Swap(), g.downgraded.Swap()
 	g.mu.Unlock()
-	for _, r := range append(downgraded, regular.Reports(model.Now())...) {
+	send := func(r *pb.CollectionReportReq) {
 		if err := g.Reports.SendSamples(ctx, r); err != nil {
 			g.cacheFailed(spool.Samples, r, err)
 		}
 	}
+	for _, r := range downgraded {
+		send(r)
+	}
+	for _, r := range collection.Reports(regular, model.Now()) {
+		send(r)
+	}
+	g.downgraded.Release()
+	g.samples.Release()
 }
+
 func (g *Gateway) reportPriority(ctx context.Context) {
-	g.mu.Lock()
-	priority := g.priority
-	g.priority = make(collection.Buffer)
-	g.mu.Unlock()
-	for _, r := range priority.Reports(model.Now()) {
-		if err := g.Reports.SendPriority(ctx, r); err != nil {
-			if status.Code(err) == codes.InvalidArgument {
-				slog.Error("丢弃格式错误的重点批次", "error", err)
-				continue
-			}
-			g.mu.Lock()
-			g.downgraded = append(g.downgraded, r)
+	for {
+		g.mu.Lock()
+		if !g.priority.HasSamples() {
+			g.prioritySending = false
 			g.mu.Unlock()
+			return
 		}
+		items := g.priority.Swap()
+		g.mu.Unlock()
+		for _, r := range collection.Reports(items, model.Now()) {
+			if err := g.Reports.SendPriority(ctx, r); err != nil {
+				if status.Code(err) == codes.InvalidArgument {
+					slog.Error("丢弃格式错误的重点批次", "error", err)
+					continue
+				}
+				g.mu.Lock()
+				g.downgraded.Append(r)
+				g.mu.Unlock()
+			}
+		}
+		g.priority.Release()
 	}
 }
 
@@ -94,7 +120,6 @@ func (g *Gateway) updateInterval(milliseconds uint32) {
 	}
 	interval := time.Duration(milliseconds) * time.Millisecond
 	g.scheduler.Schedule(scheduler.Task{ID: "collection.report", Interval: interval, Run: g.reportSamples}, interval)
-	g.scheduler.Schedule(scheduler.Task{ID: "collection.priority", Interval: interval, Run: g.reportPriority}, interval)
 }
 
 func (g *Gateway) setConnection(id string, co *connection, device, code string) {
@@ -110,12 +135,15 @@ func (g *Gateway) setConnection(id string, co *connection, device, code string) 
 }
 
 func (g *Gateway) CacheResult(operation string, err error) {
+	if err != nil {
+		slog.Error("补传缓存操作失败", "operation", operation, "error", err)
+	}
+	g.updateCacheStatus(operation, err)
+}
+func (g *Gateway) updateCacheStatus(operation string, err error) {
 	fallback := "COLLECTION_DB_WRITE_ERROR"
 	if operation == "open" {
 		fallback = "COLLECTION_DB_OPEN_ERROR"
-	}
-	if err != nil {
-		slog.Error("补传缓存操作失败", "operation", operation, "error", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -126,6 +154,10 @@ func (g *Gateway) CacheResult(operation string, err error) {
 func (g *Gateway) Snapshot() model.Snapshot {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.snapshotLocked()
+}
+
+func (g *Gateway) snapshotLocked() model.Snapshot {
 	// 配置应用期间对外返回上一份完整快照，响应仍使用当前时间戳。
 	if g.applying {
 		s := g.beforeApply
@@ -138,12 +170,12 @@ func (g *Gateway) Snapshot() model.Snapshot {
 func (g *Gateway) changedLocked() {
 	// 先记录状态待处理。配置切换期间暂缓生成快照，停机时由收尾流程处理队列。
 	g.dirty = true
-	if g.closing || g.applying {
+	if g.applying {
 		return
 	}
 	g.latestSnapshot = g.status.Snapshot(g.version)
 	// 窗口内每次变化都会更新快照，只有第一次安排定时任务。到期时取窗口内最新值。
-	if g.debounce {
+	if g.closing || g.debounce {
 		return
 	}
 	g.debounce = true
@@ -164,7 +196,11 @@ func (g *Gateway) takeSnapshotLocked() {
 	if snapshot.Timestamp == 0 {
 		snapshot = g.status.Snapshot(g.version)
 	}
-	g.pending = append(g.pending, snapshot)
+	g.enqueueSnapshotLocked(snapshot)
+}
+
+func (g *Gateway) enqueueSnapshotLocked(snapshot model.Snapshot) {
+	g.snapshots.Append(snapshot)
 	// 始终只安排一个任务消费待发状态，避免多个任务竞争同一队列。
 	if !g.sending && !g.closing {
 		g.sending = true
@@ -175,17 +211,17 @@ func (g *Gateway) takeSnapshotLocked() {
 func (g *Gateway) sendStates(ctx context.Context) {
 	for {
 		g.mu.Lock()
-		if ctx.Err() != nil || len(g.pending) == 0 || g.closing {
+		if len(g.snapshots.Pending()) == 0 {
 			g.sending = false
 			g.mu.Unlock()
 			return
 		}
-		// 先从队头取走快照并释放锁，再交给上报逻辑。清空旧槽位可释放其中持有的引用。
-		s := g.pending[0]
-		g.pending[0] = model.Snapshot{}
-		g.pending = g.pending[1:]
+		items := g.snapshots.Swap()
 		g.mu.Unlock()
-		g.reportState(ctx, s)
+		for _, s := range items {
+			g.reportState(ctx, s)
+		}
+		g.snapshots.Release()
 	}
 }
 
@@ -202,20 +238,15 @@ func (g *Gateway) finishStates(ctx context.Context) {
 	if g.dirty {
 		g.takeSnapshotLocked()
 	}
-	items := g.pending
-	g.pending = nil
 	g.mu.Unlock()
-	for _, s := range items {
-		g.reportState(ctx, s)
-	}
+	g.sendStates(ctx)
 }
 
-func (g *Gateway) ReportCurrentSnapshot(ctx context.Context) {
+func (g *Gateway) ReportCurrentSnapshot() {
 	g.mu.Lock()
-	s := g.latestSnapshot
-	if s.Timestamp == 0 {
-		s = g.status.Snapshot(g.version)
+	defer g.mu.Unlock()
+	if g.closing {
+		return
 	}
-	g.mu.Unlock()
-	g.reportState(ctx, s)
+	g.enqueueSnapshotLocked(g.snapshotLocked())
 }
