@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/messaging"
+	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
 type GatewayRegistered struct {
@@ -19,6 +20,7 @@ type GatewayConfigPublished struct {
 	VersionAdvanced bool
 	GatewayID       string
 	Version         uint64
+	Config          model.Configuration
 }
 
 // 写库提交后才发布，登记和凭据变更在订阅者完成内存更新后返回给管理端。

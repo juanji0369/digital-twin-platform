@@ -34,7 +34,7 @@ import (
 )
 
 func TestGatewayManagementAndDraftState(t *testing.T) {
-	events, err := storage.Open(t.Context(), testpostgres.URL(t), 7, 1000000)
+	events, err := storage.Open(t.Context(), testpostgres.URL(t), 7, 1000000, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auditing := audit.New(events)
+	auditing := audit.New(events, 3*time.Second)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
 	sessions := connectivity.New(time.Second, auditing.PublishDevice, nil)
@@ -52,7 +52,7 @@ func TestGatewayManagementAndDraftState(t *testing.T) {
 	configEvents := &domain.ConfigurationEvents{}
 	configService := application.New(repo, configEvents, auditing.Publish)
 	defer configService.Close()
-	sessions.SubscribeConfiguration(configEvents, configService.Published)
+	sessions.SubscribeConfiguration(configEvents)
 	mux := http.NewServeMux()
 	New(configService, sessions, auditing, testAccounts(t), events).Register(mux)
 	request := func(method, path, body string, cookie *http.Cookie, want int, data any) *httptest.ResponseRecorder {

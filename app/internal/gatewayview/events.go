@@ -1,8 +1,6 @@
 package gatewayview
 
 import (
-	"context"
-
 	"github.com/yuzhiyi520/digital-twin-platform/app/internal/messaging"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
@@ -14,7 +12,6 @@ type SampleBatch struct {
 }
 
 type SnapshotReport struct {
-	Context  context.Context
 	Gateway  *Gateway
 	Snapshot model.Snapshot
 }

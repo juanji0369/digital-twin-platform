@@ -175,19 +175,6 @@ func (h *Hub) subscriptionProcessor(key [3]string) func(model.Sample) liveSample
 	return sampleProcessor(scale)
 }
 
-// 与浏览器的全量订阅命令共用队列，使旧订阅的刷新不会覆盖用户刚修改的选择。
-func (h *Hub) RefreshSubscriptions(id string) {
-	h.enqueue(func() {
-		for b := range h.clients {
-			for key := range b.subs {
-				if key[0] == id {
-					b.subs[key] = h.subscriptionProcessor(key)
-				}
-			}
-		}
-	})
-}
-
 func sampleProcessor(scale float64) func(model.Sample) liveSample {
 	return func(r model.Sample) liveSample {
 		s := liveSample{r.Timestamp, r.DeviceID, r.PropertyID, nil, r.Code, r.TransformType}
@@ -210,7 +197,15 @@ func sampleProcessor(scale float64) func(model.Sample) liveSample {
 }
 
 func (h *Hub) setScales(id string, scales map[model.Key]float64) {
+	// 在 Hub 队列中一次更新乘数及现有订阅，使下一批样点使用同一份配置。
 	h.scales[id] = scales
+	for b := range h.clients {
+		for key := range b.subs {
+			if key[0] == id {
+				b.subs[key] = h.subscriptionProcessor(key)
+			}
+		}
+	}
 }
 
 func (h *Hub) samples(id string, at uint64, items []model.Sample) {

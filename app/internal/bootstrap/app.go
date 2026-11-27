@@ -63,7 +63,7 @@ func Run(ctx context.Context) error {
 	if _, err = os.Stat(filepath.Join(static, "index.html")); err != nil {
 		return fmt.Errorf("读取 Web 构建：%w", err)
 	}
-	events, err := storage.Open(ctx, os.Getenv("APP_DATABASE_URL"), days, limit)
+	events, err := storage.Open(ctx, os.Getenv("APP_DATABASE_URL"), days, limit, timeout)
 	if err != nil {
 		return err
 	}
@@ -81,16 +81,16 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	auditing := audit.New(events)
+	auditing := audit.New(events, timeout)
 	defer auditing.Close()
 	queries := application.NewQueries(repo)
 	logger := exceptions.NewLogger()
 	defer logger.Close()
 	sessions := connectivity.New(timeout, auditing.PublishDevice, logger.Publish)
-	writes := gatewayview.SubscribeHistory(&sessions.Events, events)
+	receiver := gatewayview.NewReceiver(&sessions.Events, auditing)
+	writes := gatewayview.SubscribeHistory(&sessions.Events, events, timeout)
 	defer writes()
 	sessions.Events.Diagnostics.Subscribe(func(l gatewayview.DiagnosticLog) { auditing.Diagnostic(l.Gateway, l.Timestamp, l.Line) })
-	receiver := gatewayview.NewReceiver(&sessions.Events, auditing)
 	// 重建每个已登记网关的凭据摘要和大屏视图，使 App 重启后也能列出尚未重连的网关。
 	for _, item := range registry {
 		v, _, e := queries.PublishedSnapshot(ctx, item.ID)
@@ -102,7 +102,7 @@ func Run(ctx context.Context) error {
 	configEvents := &domain.ConfigurationEvents{}
 	config := application.New(repo, configEvents, auditing.Publish)
 	defer config.Close()
-	sessions.SubscribeConfiguration(configEvents, config.Published)
+	sessions.SubscribeConfiguration(configEvents)
 	mux := http.NewServeMux()
 	httpapi.New(config, sessions, auditing, users, events).Register(mux)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })

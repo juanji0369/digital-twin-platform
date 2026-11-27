@@ -1,7 +1,6 @@
 package connectivity
 
 import (
-	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
@@ -42,26 +41,11 @@ func New(timeout time.Duration, publish PublishEvent, onDelta func(gatewayview.S
 	return service
 }
 
-func (s *Service) SubscribeConfiguration(events *domain.ConfigurationEvents, published func(context.Context, string) (domain.View, error)) {
+func (s *Service) SubscribeConfiguration(events *domain.ConfigurationEvents) {
 	events.Registered.Subscribe(func(r domain.GatewayRegistered) { s.Register(r.ID, r.View, r.Digest) })
 	events.Rotated.Subscribe(func(r domain.TokenRotated) { s.Rotate(r.ID, r.Digest) })
 	events.Deleted.Subscribe(s.Remove)
-	applyView := func(p domain.View) {
-		if view := s.View(p.Config.GatewayID); view != nil {
-			view.SetConfig(p.Version, p.Config)
-		}
-	}
-
-	events.Published.Subscribe(func(p domain.GatewayConfigPublished) {
-		// 发布事务已经提交；配置写请求串行，读取到的是这次通知对应的已发布视图。
-		view, err := published(context.Background(), p.GatewayID)
-		if err != nil {
-			return
-		}
-		applyView(view)
-		s.Dashboard.RefreshSubscriptions(p.GatewayID)
-	})
-	events.Published.Subscribe(s.notifyVersion)
+	events.Published.Subscribe(s.applyPublished)
 }
 
 func (s *Service) View(id string) *gatewayview.Gateway {
@@ -78,14 +62,16 @@ func (s *Service) Register(id string, view domain.View, digest [sha256.Size]byte
 	s.tokens[id] = digest
 }
 
-func (s *Service) notifyVersion(p domain.GatewayConfigPublished) {
-	if !p.VersionAdvanced {
+func (s *Service) applyPublished(p domain.GatewayConfigPublished) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	view := s.views[p.GatewayID]
+	if view == nil {
 		return
 	}
-	s.mu.Lock()
-	st := s.streams[streamKey{p.GatewayID, Versions}]
-	s.mu.Unlock()
-	if st != nil {
+	// 先用已提交的配置更新历史和展示索引，再通知网关切换版本。
+	view.SetConfig(p.Version, p.Config)
+	if st := s.streams[streamKey{p.GatewayID, Versions}]; p.VersionAdvanced && st != nil {
 		st.queueVersion(p.Version)
 	}
 }
@@ -137,10 +123,12 @@ func (s *Service) authenticated(id, token string) bool {
 }
 
 // 在流登记锁内提交消息，使替换、撤销和上报具有确定的先后顺序。
-func (s *Service) WithCurrent(st *Stream, accept func()) {
+func (s *Service) WithCurrent(st *Stream, accept func()) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.streams[st.key] == st && st.Context.Err() == nil {
-		accept()
+	if s.streams[st.key] != st || st.Context.Err() != nil {
+		return false
 	}
+	accept()
+	return true
 }

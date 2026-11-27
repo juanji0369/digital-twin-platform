@@ -75,12 +75,8 @@ func (s *Server) acceptSamples(st *connectivity.Stream, r *pb.CollectionReportRe
 	if !domain.ValidBatch(st.Gateway, r.GetTimestamp(), items) {
 		return status.Error(codes.InvalidArgument, "采集批次非法")
 	}
-	var err error
-	if ack != nil {
-		err = ack()
-	}
-	s.sessions.WithCurrent(st, func() {
-		b := gatewayview.SampleBatch{Gateway: st.View, Version: r.Version, Timestamp: r.Timestamp, Samples: items}
+	b := gatewayview.SampleBatch{Gateway: st.View, Version: r.Version, Timestamp: r.Timestamp, Samples: items}
+	accepted := s.sessions.WithCurrent(st, func() {
 		s.sessions.Record("gRPC.CollectionReportReq", st.Gateway, "", map[string]any{"timestamp": r.Timestamp, "version": r.Version, "sampleCount": len(items)})
 		if historical {
 			s.sessions.Events.HistoricalSamples.Publish(b)
@@ -88,7 +84,14 @@ func (s *Server) acceptSamples(st *connectivity.Stream, r *pb.CollectionReportRe
 			s.sessions.Events.Samples.Publish(b)
 		}
 	})
-	return err
+	if !accepted {
+		return status.Error(codes.Canceled, "流已结束")
+	}
+	// 回执可能等待网络发送。在流登记锁外发送，其他网关仍可接入和上报。
+	if ack != nil {
+		return ack()
+	}
+	return nil
 }
 func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionReportReq, emptypb.Empty]) error {
 	return consume(s, raw, connectivity.Samples, func(st *connectivity.Stream, r *pb.CollectionReportReq) error {
@@ -125,10 +128,14 @@ func (s *Server) snapshots(raw grpc.ClientStreamingServer[pb.StatusReportReq, em
 		if r.GatewayId != st.Gateway {
 			return status.Error(codes.PermissionDenied, "网关归属错误")
 		}
+		snapshot := model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.Status)}
 		var err error
-		s.sessions.WithCurrent(st, func() {
-			err = s.receiver.Snapshot(st.Context, st.View, model.Snapshot{Timestamp: r.Timestamp, Version: r.Version, Status: wire.RuntimeModel(r.Status)}, historical)
+		accepted := s.sessions.WithCurrent(st, func() {
+			err = s.receiver.Snapshot(st.View, snapshot, historical)
 		})
+		if !accepted {
+			return status.Error(codes.Canceled, "流已结束")
+		}
 		if err != nil {
 			return status.Error(codes.InvalidArgument, err.Error())
 		}

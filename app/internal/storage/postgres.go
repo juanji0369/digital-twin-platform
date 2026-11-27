@@ -18,11 +18,11 @@ type Store struct {
 	limit uint64
 }
 
-func Open(ctx context.Context, url string, days, limit uint64) (*Store, error) {
+func Open(ctx context.Context, url string, days, limit uint64, timeout time.Duration) (*Store, error) {
 	if url == "" {
 		return nil, fmt.Errorf("需要 APP_DATABASE_URL")
 	}
-	db, err := sql.Open("postgres", url)
+	db, err := openDatabase(url, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -89,57 +89,105 @@ func (s *Store) Maintain(ctx context.Context) error {
 }
 func at(ms uint64) time.Time { return time.UnixMilli(int64(ms)).UTC() }
 
-func (s *Store) AppendEvent(ctx context.Context, e records.Event) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO events(event_id,type,gateway_id,device_id,property_id,occurred_at,received_at,details)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`, e.ID, e.Type, e.GatewayID, e.DeviceID, e.PropertyID, at(e.OccurredAt), at(e.ReceivedAt), string(e.Details))
-	return err
-}
-func (s *Store) WriteSamples(ctx context.Context, id string, version uint64, items []model.Sample) error {
-	if len(items) == 0 {
+func (s *Store) AppendEvents(ctx context.Context, events []records.Event) error {
+	if len(events) == 0 {
 		return nil
 	}
-	// 一批一次往返。各列按相同样点顺序展开，数值和错误码使用 SQL NULL 区分。
-	devices := make([]string, len(items))
-	properties := make([]string, len(items))
-	times := make([]time.Time, len(items))
-	low := make([]*float32, len(items))
-	high := make([]*float64, len(items))
-	codes := make([]*string, len(items))
-	for i, p := range items {
-		devices[i], properties[i], times[i] = p.DeviceID, p.PropertyID, at(p.Timestamp)
-		switch {
-		case p.Value == nil:
-			codes[i] = &p.Code
-		case p.TransformType == "float64":
-			high[i] = p.Value
-		default:
-			n := float32(*p.Value)
-			low[i] = &n
-		}
+	ids, kinds, details := make([]string, len(events)), make([]string, len(events)), make([]string, len(events))
+	gateways, devices, properties := make([]*string, len(events)), make([]*string, len(events)), make([]*string, len(events))
+	occurred, received := make([]time.Time, len(events)), make([]time.Time, len(events))
+	for i, e := range events {
+		ids[i], kinds[i], details[i] = e.ID, e.Type, string(e.Details)
+		gateways[i], devices[i], properties[i] = e.GatewayID, e.DeviceID, e.PropertyID
+		occurred[i], received[i] = at(e.OccurredAt), at(e.ReceivedAt)
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO sample_history(gateway_id,version,device_id,property_id,collected_at,value_float32,value_float64,code)
- SELECT $1,$2,s.* FROM unnest($3::text[],$4::text[],$5::timestamptz[],$6::real[],$7::double precision[],$8::text[]) AS s
- ON CONFLICT(gateway_id,device_id,collected_at,property_id) DO UPDATE SET version=excluded.version,
- value_float32=excluded.value_float32,value_float64=excluded.value_float64,code=excluded.code`, id, version, pq.Array(devices), pq.Array(properties), pq.Array(times), pq.Array(low), pq.Array(high), pq.Array(codes))
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO events(event_id,type,gateway_id,device_id,property_id,occurred_at,received_at,details)
+ SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::timestamptz[],$7::timestamptz[],$8::jsonb[])
+ ON CONFLICT DO NOTHING`, pq.Array(ids), pq.Array(kinds), pq.Array(gateways), pq.Array(devices), pq.Array(properties), pq.Array(occurred), pq.Array(received), pq.Array(details))
 	return err
 }
 
-func (s *Store) WriteSnapshot(ctx context.Context, r records.StatusRecord) error {
-	raw, err := json.Marshal(r.Status)
-	if err != nil {
-		return err
+type SampleHistoryBatch struct {
+	GatewayID string
+	Version   uint64
+	Samples   []model.Sample
+}
+
+func (s *Store) WriteSamples(ctx context.Context, batches []SampleHistoryBatch) error {
+	count := 0
+	for _, batch := range batches {
+		count += len(batch.Samples)
+	}
+	if count == 0 {
+		return nil
+	}
+	gateways, devices, properties := make([]string, count), make([]string, count), make([]string, count)
+	versions := make([]uint64, count)
+	times := make([]time.Time, count)
+	low, high, codes := make([]*float32, count), make([]*float64, count), make([]*string, count)
+	i := 0
+	for _, batch := range batches {
+		for _, p := range batch.Samples {
+			gateways[i], versions[i] = batch.GatewayID, batch.Version
+			devices[i], properties[i], times[i] = p.DeviceID, p.PropertyID, at(p.Timestamp)
+			switch {
+			case p.Value == nil:
+				codes[i] = &p.Code
+			case p.TransformType == "float64":
+				high[i] = p.Value
+			default:
+				n := float32(*p.Value)
+				low[i] = &n
+			}
+			i++
+		}
+	}
+	// 同一写入切片可能包含实时和补传的同一条样点。按接收顺序保留最后一条，避免同一条 SQL 重复更新同一个键。
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO sample_history(gateway_id,version,device_id,property_id,collected_at,value_float32,value_float64,code)
+ SELECT DISTINCT ON (gateway_id,device_id,collected_at,property_id)
+ gateway_id,version,device_id,property_id,collected_at,value_float32,value_float64,code
+ FROM unnest($1::text[],$2::bigint[],$3::text[],$4::text[],$5::timestamptz[],$6::real[],$7::double precision[],$8::text[])
+ WITH ORDINALITY AS s(gateway_id,version,device_id,property_id,collected_at,value_float32,value_float64,code,position)
+ ORDER BY gateway_id,device_id,collected_at,property_id,position DESC
+ ON CONFLICT(gateway_id,device_id,collected_at,property_id) DO UPDATE SET version=excluded.version,
+ value_float32=excluded.value_float32,value_float64=excluded.value_float64,code=excluded.code`,
+		pq.Array(gateways), pq.Array(versions), pq.Array(devices), pq.Array(properties), pq.Array(times), pq.Array(low), pq.Array(high), pq.Array(codes))
+	return err
+}
+
+func (s *Store) WriteSnapshots(ctx context.Context, snapshots []records.StatusRecord) error {
+	if len(snapshots) == 0 {
+		return nil
+	}
+	gateways, statuses := make([]string, len(snapshots)), make([]string, len(snapshots))
+	times, versions := make([]time.Time, len(snapshots)), make([]uint64, len(snapshots))
+	for i, r := range snapshots {
+		raw, err := json.Marshal(r.Status)
+		if err != nil {
+			return err
+		}
+		gateways[i], times[i], versions[i], statuses[i] = r.GatewayID, at(r.Timestamp), r.Version, string(raw)
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	// 实时快照和补传可能同时到达，按网关串行检查完整 JSON，避免重复入库。
-	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", r.GatewayID); err != nil {
+	// 各事务按相同顺序锁定网关，后续查询能看到先提交的快照。
+	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(lock_id) FROM (
+ SELECT DISTINCT hashtextextended(gateway_id,0) AS lock_id FROM unnest($1::text[]) AS g(gateway_id) ORDER BY lock_id
+ ) AS locks`, pq.Array(gateways)); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO status_snapshot_history(gateway_id,snapshot_at,version,status)
- SELECT $1,$2,$3,$4 WHERE NOT EXISTS(SELECT FROM status_snapshot_history WHERE gateway_id=$1 AND snapshot_at=$2 AND version=$3 AND status=$4)`, r.GatewayID, at(r.Timestamp), r.Version, string(raw))
+ SELECT s.gateway_id,s.snapshot_at,s.version,s.status FROM (
+ SELECT gateway_id,snapshot_at,version,status,min(position) AS position
+ FROM unnest($1::text[],$2::timestamptz[],$3::bigint[],$4::jsonb[])
+ WITH ORDINALITY AS b(gateway_id,snapshot_at,version,status,position)
+ GROUP BY gateway_id,snapshot_at,version,status
+ ) AS s WHERE NOT EXISTS(
+ SELECT FROM status_snapshot_history h WHERE h.gateway_id=s.gateway_id AND h.snapshot_at=s.snapshot_at AND h.version=s.version AND h.status=s.status
+ ) ORDER BY s.position`, pq.Array(gateways), pq.Array(times), pq.Array(versions), pq.Array(statuses))
 	if err != nil {
 		return err
 	}

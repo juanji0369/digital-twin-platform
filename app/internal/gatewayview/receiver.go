@@ -1,7 +1,6 @@
 package gatewayview
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 
@@ -12,7 +11,7 @@ import (
 var ErrInvalidSnapshot = errors.New("状态快照非法")
 
 type ReportAudit interface {
-	Snapshot(context.Context, string, model.Snapshot) error
+	Snapshot(string, model.Snapshot) error
 }
 
 type Receiver struct {
@@ -21,7 +20,7 @@ type Receiver struct {
 
 func NewReceiver(events *GatewayEvents, audit ReportAudit) *Receiver {
 	save := func(r SnapshotReport) {
-		if err := audit.Snapshot(r.Context, r.Gateway.id, r.Snapshot); err != nil {
+		if err := audit.Snapshot(r.Gateway.id, r.Snapshot); err != nil {
 			slog.Error("状态事件写入失败", "gateway", r.Gateway.id, "error", err)
 		}
 	}
@@ -30,13 +29,13 @@ func NewReceiver(events *GatewayEvents, audit ReportAudit) *Receiver {
 	return &Receiver{events}
 }
 
-func (r *Receiver) Snapshot(ctx context.Context, gateway *Gateway, snapshot model.Snapshot, historical bool) error {
+func (r *Receiver) Snapshot(gateway *Gateway, snapshot model.Snapshot, historical bool) error {
 	canonical, valid := domain.NormalizeSnapshot(snapshot)
 	if !valid {
 		return ErrInvalidSnapshot
 	}
 	// 实时视图会过滤过期快照。审计仍接收每份合法上报，重复记录由事件库识别。
-	event := SnapshotReport{ctx, gateway, canonical}
+	event := SnapshotReport{Gateway: gateway, Snapshot: canonical}
 	if historical {
 		r.events.HistoricalSnapshots.Publish(event)
 	} else {

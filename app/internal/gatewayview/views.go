@@ -59,9 +59,12 @@ func (g *Gateway) refreshViewFromPublishedConfig(version uint64, config model.Co
 			}
 		}
 	}
-	g.summary.Devices = uint32(len(config.Devices))
-	g.summary.Connections = uint32(len(g.channels))
-	g.summary.Properties = uint32(len(g.configPoints))
+	// 同版本发布只调整 App 使用的字段，保留已确认快照的统计。
+	if !g.track.matched {
+		g.summary.Devices = uint32(len(config.Devices))
+		g.summary.Connections = uint32(len(g.channels))
+		g.summary.Properties = uint32(len(g.configPoints))
+	}
 }
 
 func (g *Gateway) SetConfig(version uint64, config model.Configuration) {

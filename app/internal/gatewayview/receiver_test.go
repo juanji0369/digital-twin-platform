@@ -1,7 +1,6 @@
 package gatewayview
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -16,7 +15,7 @@ type reportLog struct {
 	snapshots []model.Snapshot
 }
 
-func (a *reportLog) Snapshot(_ context.Context, _ string, snapshot model.Snapshot) error {
+func (a *reportLog) Snapshot(_ string, snapshot model.Snapshot) error {
 	if a.failure != nil {
 		return a.failure
 	}
@@ -44,11 +43,11 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 			{DeviceID: "d", CommunicationID: "c", State: issue},
 		},
 	}}
-	if err := receiver.Snapshot(t.Context(), gateway, snapshot, false); err != nil || gateway.Status().Collection != "ok" {
+	if err := receiver.Snapshot(gateway, snapshot, false); err != nil || gateway.Status().Collection != "ok" {
 		t.Fatalf("audit failure must allow projection to update: %v", err)
 	}
 	log.failure = nil
-	if err := receiver.Snapshot(t.Context(), gateway, snapshot, false); err != nil {
+	if err := receiver.Snapshot(gateway, snapshot, false); err != nil {
 		t.Fatal(err)
 	}
 	issues := log.snapshots[0].Status.ConnectionIssues
@@ -59,14 +58,14 @@ func TestReceiverAuditsSnapshotsBeforeReplacingProjection(t *testing.T) {
 		t.Fatal("status summary must count all reported issues")
 	}
 	snapshot.Timestamp--
-	if err := receiver.Snapshot(t.Context(), gateway, snapshot, false); err != nil {
+	if err := receiver.Snapshot(gateway, snapshot, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(log.snapshots) != 2 || gateway.snapshotAt != 10 {
 		t.Fatal("an older snapshot must be audited without replacing the projection")
 	}
 	snapshot.Status.CollectionDatabase = ""
-	if err := receiver.Snapshot(t.Context(), gateway, snapshot, false); !errors.Is(err, ErrInvalidSnapshot) || len(log.snapshots) != 2 {
+	if err := receiver.Snapshot(gateway, snapshot, false); !errors.Is(err, ErrInvalidSnapshot) || len(log.snapshots) != 2 {
 		t.Fatalf("invalid snapshot must be rejected before audit: %v", err)
 	}
 }
@@ -138,12 +137,10 @@ func TestSubscriptionCapturesPublishedScale(t *testing.T) {
 	key := model.Key{Device: "d", Property: "p"}
 	value := 3.0
 	subscribe()
-	hub.setScales("g", map[model.Key]float64{key: 2})
 	if got := sample(&value, ""); *got.Value != 3 {
 		t.Fatal(got)
 	}
-	hub.RefreshSubscriptions("g")
-	hub.runInOrder(func() {})
+	hub.setScales("g", map[model.Key]float64{key: 2})
 	if got := sample(&value, ""); *got.Value != 6 || value != 3 {
 		t.Fatal(got)
 	}
