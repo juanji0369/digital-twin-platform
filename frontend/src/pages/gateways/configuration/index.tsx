@@ -203,7 +203,7 @@ function DraftEditor({
             <form.Field name="config.reportInterval">
               {(field) => (
                 <Label>
-                  <FieldLabel required>上报间隔 (ms)</FieldLabel>
+                  <FieldLabel required>普通采集上报间隔 (ms)</FieldLabel>
                   <Input
                     name="report-interval"
                     type="number"

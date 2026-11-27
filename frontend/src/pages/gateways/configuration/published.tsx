@@ -216,7 +216,7 @@ export function PublishedConfiguration({ view }: { view: ConfigView }) {
             </dd>
           </div>
           <div className="flex items-baseline gap-2 px-3">
-            <dt className="text-xs text-(--muted)">上报间隔</dt>
+            <dt className="text-xs text-(--muted)">普通采集上报间隔</dt>
             <dd className="text-sm font-semibold tabular-nums">
               {number.format(config.reportInterval)}&nbsp;ms
             </dd>
