@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -122,9 +121,9 @@ func (g *Gateway) Drain(ctx, network context.Context) error {
 	g.scheduler.Shutdown(network)
 	g.stopDevices()
 	g.reportPriority(network)
-	tailErr := g.finishSamples(network)
+	g.finishSamples(network)
 	g.finishStates(network)
-	return errors.Join(tailErr, g.Cache.Close(ctx))
+	return g.Cache.Close(ctx)
 }
 
 // Close 在平台查询和配置同步退出后释放设备连接。

@@ -134,11 +134,22 @@ type tailResponse struct {
 	offline
 	err     error
 	reports []*pb.CollectionReportReq
+	calls   int
 }
 
 func (s *tailResponse) FinishSamples(_ context.Context, tail []*pb.CollectionReportReq) error {
+	s.calls++
 	s.reports = append(s.reports, tail...)
 	return s.err
+}
+
+func TestDrainSkipsSampleStreamWhenTailIsEmpty(t *testing.T) {
+	g := New(t.Context(), Options{BusinessDir: t.TempDir()}, scheduler.New(t.Context(), 1), nil)
+	sender := &tailResponse{}
+	g.Reports = sender
+	if err := g.Drain(t.Context(), t.Context()); err != nil || sender.calls != 0 {
+		t.Fatalf("空尾批调用普通流收尾 %d 次，排空错误 %v", sender.calls, err)
+	}
 }
 
 func TestDrainDeliversOrPersistsWholeTail(t *testing.T) {
@@ -150,7 +161,7 @@ func TestDrainDeliversOrPersistsWholeTail(t *testing.T) {
 		wantErr    error
 	}{
 		{name: "confirmed", openCache: true},
-		{name: "invalid", response: grpcstatus.Error(codes.InvalidArgument, "bad format"), openCache: true},
+		{name: "RPC failed", response: grpcstatus.Error(codes.InvalidArgument, "stream rejected"), openCache: true, wantCached: 2},
 		{name: "lost reply", response: context.DeadlineExceeded, openCache: true, wantCached: 2},
 		{name: "cache unavailable", response: context.DeadlineExceeded, wantErr: spool.ErrNotOpen},
 	} {
@@ -170,11 +181,7 @@ func TestDrainDeliversOrPersistsWholeTail(t *testing.T) {
 			p := drivers.Point{Version: 3, Device: "d", Property: model.Property{ID: "p", ReportAllSamples: true}}
 			g.accept(t.Context(), []drivers.Result{p.Result(21, 2, ""), p.Result(22, 3, "")})
 			err := g.Drain(t.Context(), t.Context())
-			if grpcstatus.Code(tc.response) == codes.InvalidArgument {
-				if err == nil || !strings.Contains(err.Error(), "2 批、3 个样点") || grpcstatus.Code(err) != codes.InvalidArgument {
-					t.Fatal(err)
-				}
-			} else if !errors.Is(err, tc.wantErr) {
+			if !errors.Is(err, tc.wantErr) {
 				t.Fatal(err)
 			}
 			if tc.wantErr != nil && !strings.Contains(err.Error(), "2 批、3 个样点") {

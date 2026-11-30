@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 )
 
 type ReportSender interface {
@@ -45,14 +43,6 @@ func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 		g.prioritySending = true
 		g.scheduler.Schedule(scheduler.Task{ID: "collection.priority", Run: g.reportPriority}, 0)
 	}
-}
-
-func (g *Gateway) cacheFailed(q spool.Queue, m proto.Message, err error) {
-	if status.Code(err) == codes.InvalidArgument {
-		slog.Error("丢弃格式错误的上报", "error", err)
-		return
-	}
-	g.Cache.Enqueue(q, m)
 }
 
 func (g *Gateway) cacheWriteResult(q spool.Queue, count int, err error) {
@@ -89,33 +79,24 @@ func (g *Gateway) takeSampleReports() []*pb.CollectionReportReq {
 func (g *Gateway) reportSamples(ctx context.Context) {
 	for _, r := range g.takeSampleReports() {
 		if err := g.Reports.SendSamples(ctx, r); err != nil {
-			g.cacheFailed(spool.Samples, r, err)
+			g.Cache.Enqueue(spool.Samples, r)
 		}
 	}
 	g.downgraded.Release()
 }
 
-func (g *Gateway) finishSamples(ctx context.Context) error {
+func (g *Gateway) finishSamples(ctx context.Context) {
 	tail := g.takeSampleReports()
 	defer g.downgraded.Release()
-	// 即使没有新尾批，也半关闭现有流，让 App 处理完此前的周期上报。
-	err := g.Reports.FinishSamples(ctx, tail)
-	if err == nil || len(tail) == 0 {
-		return nil
+	if len(tail) == 0 {
+		return
 	}
-	if status.Code(err) == codes.InvalidArgument {
-		points := 0
-		for _, report := range tail {
-			for _, d := range report.Devices {
-				points += len(d.Samples)
-			}
+	if err := g.Reports.FinishSamples(ctx, tail); err != nil {
+		// 最终响应失败时无法区分哪些尾批已送达，整组保留供下次补传。
+		for _, r := range tail {
+			g.Cache.Enqueue(spool.Samples, r)
 		}
-		return fmt.Errorf("App 拒绝采集格式，丢弃全部未确认尾批，共 %d 批、%d 个样点: %w", len(tail), points, err)
 	}
-	for _, r := range tail {
-		g.Cache.Enqueue(spool.Samples, r)
-	}
-	return nil
 }
 
 func (g *Gateway) reportPriority(ctx context.Context) {
@@ -261,7 +242,11 @@ func (g *Gateway) sendStates(ctx context.Context) {
 func (g *Gateway) reportState(parent context.Context, s model.Snapshot) {
 	m := &pb.StatusReportReq{GatewayId: g.id, Timestamp: s.Timestamp, Version: s.Version, Status: wire.Runtime(s.Status)}
 	if err := g.Reports.SendSnapshot(parent, m); err != nil {
-		g.cacheFailed(spool.Snapshots, m, err)
+		if status.Code(err) == codes.InvalidArgument {
+			slog.Error("丢弃格式错误的状态快照", "error", err)
+			return
+		}
+		g.Cache.Enqueue(spool.Snapshots, m)
 	}
 }
 
