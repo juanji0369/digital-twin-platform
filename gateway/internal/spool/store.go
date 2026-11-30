@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
 
 	"github.com/mattn/go-sqlite3"
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
 	"google.golang.org/protobuf/proto"
 )
@@ -38,13 +40,16 @@ type Store struct {
 	path     string
 	wake     [2]chan struct{}
 
-	writeMu     sync.Mutex
-	ready       *sync.Cond
-	pending     [2]batch.Buffer[proto.Message]
-	accepting   bool
-	cancelWrite context.CancelFunc
-	done        chan struct{}
-	onWrite     func(Queue, int, error)
+	writeMu                            sync.Mutex
+	ready                              *sync.Cond
+	pending                            [2]batch.Buffer[proto.Message]
+	accepting                          bool
+	draining                           bool
+	unwrittenBatches, unwrittenSamples int
+	drainErr                           error
+	cancelWrite                        context.CancelFunc
+	done                               chan struct{}
+	onWrite                            func(Queue, int, error)
 }
 
 func New(life context.Context, dir string, onWrite func(Queue, int, error)) *Store {
@@ -81,7 +86,7 @@ func (s *Store) Open() error {
 		return err
 	}
 	for _, q := range queues {
-		if _, err = db.ExecContext(s.life, "CREATE TABLE IF NOT EXISTS " + q.table + "(queue_id INTEGER PRIMARY KEY AUTOINCREMENT," + q.column + " BLOB NOT NULL)"); err != nil {
+		if _, err = db.ExecContext(s.life, "CREATE TABLE IF NOT EXISTS "+q.table+"(queue_id INTEGER PRIMARY KEY AUTOINCREMENT,"+q.column+" BLOB NOT NULL)"); err != nil {
 			db.Close()
 			return err
 		}
@@ -89,6 +94,12 @@ func (s *Store) Open() error {
 	s.db = db
 	s.writeMu.Lock()
 	s.accepting = true
+	if s.done != nil {
+		// 上一次打开的写协程已退出，这次重开从新的写入周期开始计数。
+		s.draining = false
+		s.unwrittenBatches, s.unwrittenSamples = 0, 0
+		s.drainErr = nil
+	}
 	s.done = make(chan struct{})
 	writeCtx, cancel := context.WithCancel(s.life)
 	s.cancelWrite = cancel
@@ -98,20 +109,54 @@ func (s *Store) Open() error {
 	s.signal(Snapshots)
 	return nil
 }
-func (s *Store) Close(ctx context.Context) {
+
+// BeginDrain 停止历史流领取新条目，停机期间提交的尾批留到下次接入。
+func (s *Store) BeginDrain() {
+	s.writeMu.Lock()
+	s.draining = true
+	s.writeMu.Unlock()
+}
+
+func (s *Store) Close(ctx context.Context) error {
 	s.writeMu.Lock()
 	s.accepting = false
 	done, cancel := s.done, s.cancelWrite
 	s.ready.Signal()
 	s.writeMu.Unlock()
-	if done == nil {
-		return
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			cancel()
+			return s.DrainError(ctx.Err())
+		}
 	}
-	select {
-	case <-done:
-	case <-ctx.Done():
-		cancel()
+	return s.DrainError(nil)
+}
+
+// 只读取写队列的记账，不等待 SQLite 锁或磁盘同步。
+func (s *Store) DrainError(cause error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if s.drainErr == nil && s.unwrittenBatches == 0 {
+		return cause
 	}
+	if err := errors.Join(s.drainErr, cause); err != nil {
+		return fmt.Errorf("补传缓存排空失败，未交付 %d 批、%d 个样点: %w", s.unwrittenBatches, s.unwrittenSamples, err)
+	}
+	return nil
+}
+
+func sampleCounts(m proto.Message) (int, int) {
+	r, ok := m.(*pb.CollectionReportReq)
+	if !ok {
+		return 0, 0
+	}
+	points := 0
+	for _, d := range r.Devices {
+		points += len(d.GetSamples())
+	}
+	return 1, points
 }
 
 // 预留溢出页、B 树更新、WAL 帧和删除队首所需的空间。空间紧张时先回收 WAL，再判断是否接收新批次。
@@ -154,12 +199,20 @@ func (s *Store) occupied(ctx context.Context, page int64) (int64, error) {
 
 // Enqueue 接管消息；发送方此后不再修改它。入队只持有切片锁。
 func (s *Store) Enqueue(kind Queue, m proto.Message) {
+	batches, points := sampleCounts(m)
 	s.writeMu.Lock()
 	if !s.accepting {
+		if s.draining {
+			s.drainErr = ErrNotOpen
+			s.unwrittenBatches += batches
+			s.unwrittenSamples += points
+		}
 		s.writeMu.Unlock()
 		s.onWrite(kind, 1, ErrNotOpen)
 		return
 	}
+	s.unwrittenBatches += batches
+	s.unwrittenSamples += points
 	s.pending[kind].Append(m)
 	s.ready.Signal()
 	s.writeMu.Unlock()
@@ -207,7 +260,21 @@ func (s *Store) writePending(ctx context.Context) {
 			items := buffer.Swap()
 			s.writeMu.Unlock()
 			err := s.writeBatch(ctx, kind, items)
+			batches, points := 0, 0
+			for _, item := range items {
+				b, p := sampleCounts(item)
+				batches += b
+				points += p
+			}
 			buffer.Release()
+			s.writeMu.Lock()
+			if err != nil && s.draining {
+				s.drainErr = err
+			} else {
+				s.unwrittenBatches -= batches
+				s.unwrittenSamples -= points
+			}
+			s.writeMu.Unlock()
 			s.onWrite(kind, len(items), err)
 			s.writeMu.Lock()
 		}
@@ -287,7 +354,10 @@ type Entry struct {
 func (s *Store) ReadBatch(ctx context.Context, kind Queue, dst []Entry) ([]Entry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.db == nil {
+	s.writeMu.Lock()
+	draining := s.draining
+	s.writeMu.Unlock()
+	if s.db == nil || draining {
 		return dst, nil
 	}
 	q := queues[kind]

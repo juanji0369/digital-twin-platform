@@ -102,3 +102,5 @@ func (ch testReports) SendSamples(ctx context.Context, r *pb.CollectionReportReq
 }
 func (testReports) SendPriority(context.Context, *pb.CollectionReportReq) error { return nil }
 func (testReports) SendSnapshot(context.Context, *pb.StatusReportReq) error     { return nil }
+
+func (testReports) FinishSamples(context.Context, []*pb.CollectionReportReq) error { return nil }

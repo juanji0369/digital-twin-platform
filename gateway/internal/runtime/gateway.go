@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -112,29 +113,26 @@ func (g *Gateway) Start() uint64 {
 }
 
 // Drain 在平台流仍可用时停止设备和调度，交付最后一批采集与状态。
-func (g *Gateway) Drain(ctx context.Context) {
+func (g *Gateway) Drain(ctx, network context.Context) error {
 	g.mu.Lock()
 	g.closing = true
 	g.mu.Unlock()
-	// 设备先停止产生新结果，再等待调度任务退出，最后交付剩余上报。
+	g.Cache.BeginDrain()
+	// 先停止派发，让在途读取沿用原连接收尾，再关闭设备上下文。
+	g.scheduler.Shutdown(network)
 	g.stopDevices()
-	g.retries.Wait()
-	g.scheduler.Shutdown(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	g.reportPriority(ctx)
-	// 最后一轮重点上报失败时，也交付降级后的普通批次。
-	g.reportSamples(ctx)
-	g.finishStates(ctx)
+	g.reportPriority(network)
+	tailErr := g.finishSamples(network)
+	g.finishStates(network)
+	return errors.Join(tailErr, g.Cache.Close(ctx))
 }
 
-// Close 在平台查询和配置同步退出后释放设备连接与补传缓存。
+// Close 在平台查询和配置同步退出后释放设备连接。
 func (g *Gateway) Close(ctx context.Context) {
-	// 驱动收尾和缓存排空可以同时进行，慢设备不会占用 SQLite 的剩余写入时间。
 	driversDone := make(chan struct{})
 	go func() {
 		defer close(driversDone)
+		g.retries.Wait()
 		for _, co := range g.connections {
 			co.cancel()
 			if co.driver != nil {
@@ -142,7 +140,6 @@ func (g *Gateway) Close(ctx context.Context) {
 			}
 		}
 	}()
-	g.Cache.Close(ctx)
 	select {
 	case <-driversDone:
 	case <-ctx.Done():

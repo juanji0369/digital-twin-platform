@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,12 +14,17 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
 type offline struct{}
 
 func (offline) SendSamples(context.Context, *pb.CollectionReportReq) error {
+	return errors.New("offline")
+}
+func (offline) FinishSamples(context.Context, []*pb.CollectionReportReq) error {
 	return errors.New("offline")
 }
 func (offline) SendPriority(context.Context, *pb.CollectionReportReq) error {
@@ -34,7 +40,7 @@ func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Cache.Close(t.Context())
-	point := drivers.Point{Version: 2, Device: "d", Property: model.Property{ID: "p", PriorityReport: true, ReportAllSamples: true}}
+	point := drivers.Point{Request: "read", Version: 2, Device: "d", Property: model.Property{ID: "p", PriorityReport: true, ReportAllSamples: true}}
 	g.accept(ctx, []drivers.Result{point.Result(11, 1, ""), point.Result(12, 2, ""), point.Result(11, 3, "")})
 	g.reportPriority(ctx)
 	if len(g.downgraded.Pending()) != 1 {
@@ -122,4 +128,76 @@ func TestPriorityWakesOnArrivalAndDrainsAfterReceipt(t *testing.T) {
 		sender.ack <- struct{}{}
 		synctest.Wait()
 	})
+}
+
+type tailResponse struct {
+	offline
+	err     error
+	reports []*pb.CollectionReportReq
+}
+
+func (s *tailResponse) FinishSamples(_ context.Context, tail []*pb.CollectionReportReq) error {
+	s.reports = append(s.reports, tail...)
+	return s.err
+}
+
+func TestDrainDeliversOrPersistsWholeTail(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		response   error
+		openCache  bool
+		wantCached int
+		wantErr    error
+	}{
+		{name: "confirmed", openCache: true},
+		{name: "invalid", response: grpcstatus.Error(codes.InvalidArgument, "bad format"), openCache: true},
+		{name: "lost reply", response: context.DeadlineExceeded, openCache: true, wantCached: 2},
+		{name: "cache unavailable", response: context.DeadlineExceeded, wantErr: spool.ErrNotOpen},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			g := New(t.Context(), Options{BusinessDir: dir}, scheduler.New(t.Context(), 1), nil)
+			if tc.openCache {
+				if err := g.Cache.Open(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sender := &tailResponse{err: tc.response}
+			g.Reports = sender
+			// 一份已成形的降级批次和仍在收集的样点同时进入最后一条普通流。
+			first := &pb.CollectionReportReq{Version: 2, Timestamp: 17, Devices: []*pb.DeviceSamples{{DeviceId: "d", Samples: []*pb.ReportSample{{PropertyId: "p"}}}}}
+			g.downgraded.Append(first)
+			p := drivers.Point{Version: 3, Device: "d", Property: model.Property{ID: "p", ReportAllSamples: true}}
+			g.accept(t.Context(), []drivers.Result{p.Result(21, 2, ""), p.Result(22, 3, "")})
+			err := g.Drain(t.Context(), t.Context())
+			if grpcstatus.Code(tc.response) == codes.InvalidArgument {
+				if err == nil || !strings.Contains(err.Error(), "2 批、3 个样点") || grpcstatus.Code(err) != codes.InvalidArgument {
+					t.Fatal(err)
+				}
+			} else if !errors.Is(err, tc.wantErr) {
+				t.Fatal(err)
+			}
+			if tc.wantErr != nil && !strings.Contains(err.Error(), "2 批、3 个样点") {
+				t.Fatal("丢失计数", err)
+			}
+			if len(sender.reports) != 2 || !proto.Equal(first, sender.reports[0]) || sender.reports[1].Version != 3 {
+				t.Fatal(sender.reports)
+			}
+			store := spool.New(t.Context(), dir, func(spool.Queue, int, error) {})
+			if err := store.Open(); err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close(t.Context())
+			rows, err := store.ReadBatch(t.Context(), spool.Samples, nil)
+			if err != nil || len(rows) != tc.wantCached {
+				t.Fatal(rows, err)
+			}
+			for i, row := range rows {
+				var got pb.CollectionReportReq
+				if err := proto.Unmarshal(row.Data, &got); err != nil || !proto.Equal(sender.reports[i], &got) {
+					t.Fatal(i, err, &got)
+				}
+			}
+		})
+	}
 }

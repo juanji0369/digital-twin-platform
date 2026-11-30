@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
@@ -167,7 +169,11 @@ func TestShutdownCancelsBlockedWriteAndDiscardsBacklog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	s.Enqueue(Samples, wrapperspb.String("blocked"))
+	s.BeginDrain()
+	if got, err := s.ReadBatch(t.Context(), Samples, nil); err != nil || len(got) != 0 {
+		t.Fatal("停机时历史流不应继续领取条目", got, err)
+	}
+	s.Enqueue(Samples, &pb.CollectionReportReq{Devices: []*pb.DeviceSamples{{Samples: []*pb.ReportSample{{}, {}}}}})
 	until := time.Now().Add(2 * time.Second)
 	for s.db.Stats().WaitCount == 0 {
 		if time.Now().After(until) {
@@ -178,12 +184,12 @@ func TestShutdownCancelsBlockedWriteAndDiscardsBacklog(t *testing.T) {
 	s.Enqueue(Snapshots, wrapperspb.String("pending"))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 	defer cancel()
-	closed := make(chan struct{})
-	go func() { s.Close(ctx); close(closed) }()
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close(ctx) }()
 	select {
-	case <-closed:
-		if ctx.Err() != context.DeadlineExceeded {
-			t.Fatal("尚有待写批次时提前结束排空")
+	case err := <-closed:
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "1 批、2 个样点") {
+			t.Fatal("排空超时应包含未提交的批次和样点数", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("停机超时后仍在等待写入")

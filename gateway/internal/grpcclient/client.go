@@ -28,9 +28,9 @@ type Runtime interface {
 type Client struct {
 	ID             string
 	Retry, Timeout time.Duration
-	samples        outlet[pb.CollectionReportReq]
+	samples        liveOutlet[pb.CollectionReportReq]
 	priority       outlet[pb.CollectionReportReq]
-	snapshots      outlet[pb.StatusReportReq]
+	snapshots      liveOutlet[pb.StatusReportReq]
 	Logs           chan *pb.DiagnosticLog
 	Scheduler      *scheduler.Scheduler
 	Runtime        Runtime

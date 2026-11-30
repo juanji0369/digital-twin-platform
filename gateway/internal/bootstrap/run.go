@@ -12,6 +12,7 @@ import (
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/diagnostics"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/grpcclient"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/statushttp"
 )
@@ -26,25 +27,29 @@ func Run(ctx context.Context) error {
 	defer requestStop()
 	life, forceStop := context.WithCancel(context.WithoutCancel(ctx))
 	defer forceStop()
+	tasks := scheduler.New(life, int(c.concurrency))
+	g := newGateway(life, c, tasks)
+	shutdown := make(chan context.Context, 1)
 	done := make(chan error, 1)
-	go func() { done <- serve(requested, requestStop, life, c) }()
+	go func() { done <- serve(requestStop, shutdown, life, c, tasks, g) }()
 	select {
 	case err := <-done:
 		return err
 	case <-requested.Done():
 	}
-	timer := time.NewTimer(c.shutdown)
-	defer timer.Stop()
+	drain, cancel := context.WithTimeout(life, c.shutdown)
+	defer cancel()
+	shutdown <- drain
 	select {
 	case err := <-done:
 		return err
-	case <-timer.C:
+	case <-drain.Done():
 		// 驱动关闭或磁盘同步可能阻塞在系统调用中。到期后取消后台工作，主流程直接返回。
-		return fmt.Errorf("网关停机超过 %s: %w", c.shutdown, context.DeadlineExceeded)
+		return fmt.Errorf("网关停机超过 %s: %w", c.shutdown, g.Cache.DrainError(drain.Err()))
 	}
 }
 
-func serve(requested context.Context, requestStop context.CancelFunc, life context.Context, c config) error {
+func serve(requestStop context.CancelFunc, shutdown <-chan context.Context, life context.Context, c config, tasks *scheduler.Scheduler, g *runtime.Gateway) error {
 	conn, err := grpcclient.Dial(c.platform, c.caCert, c.keepalive, c.timeout)
 	if err != nil {
 		return err
@@ -59,8 +64,6 @@ func serve(requested context.Context, requestStop context.CancelFunc, life conte
 	// 退出信号触发分阶段停机，平台连接要等运行时交付最后一批上报再关闭。
 	platformCtx, stopPlatform := context.WithCancel(life)
 	defer stopPlatform()
-	tasks := scheduler.New(life, int(c.concurrency))
-	g := newGateway(life, c, tasks)
 	client := grpcclient.Client{ID: c.id, Timeout: c.timeout, Retry: c.retry, Scheduler: tasks, Runtime: g, Cache: g.Cache, Logs: make(chan *pb.DiagnosticLog)}
 	g.Reports = &client
 	stopLogging := diagnostics.StartLogging(c.logDir, client.Diagnostic)
@@ -76,20 +79,33 @@ func serve(requested context.Context, requestStop context.CancelFunc, life conte
 	webDone := make(chan error, 1)
 	go func() { webDone <- web.Serve(listener) }()
 	slog.Info("Gateway 已启动", "gateway", c.id, "status", listener.Addr(), "version", version)
+	var drain context.Context
 	select {
-	case <-requested.Done():
+	case drain = <-shutdown:
 	case err = <-webDone:
 		requestStop()
+		drain = <-shutdown
 	}
-	// 先停止本地 HTTP 请求，再用仍可用的平台流交付最后一批上报。
-	_ = web.Shutdown(life)
-	g.Drain(life)
-	// 运行时交付完上报后取消平台流，并等配置同步和远程查询退出再关闭本地资源。
+	// 本机只提供状态查询，HTTP 收尾与采集排空可并行，共用总期限。
+	httpDone := make(chan struct{})
+	go func() {
+		defer close(httpDone)
+		_ = web.Shutdown(drain)
+	}()
+	deadline, _ := drain.Deadline()
+	// 网络收尾最多用剩余时间的一半，另一半留给补传事务。
+	network, cancelNetwork := context.WithTimeout(drain, time.Until(deadline)/2)
+	defer cancelNetwork()
+	drainErr := g.Drain(drain, network)
+	if drainErr != nil {
+		slog.Error("网关排空失败", "error", drainErr)
+	}
 	stopPlatform()
 	<-platformDone
-	g.Close(life)
+	g.Close(drain)
+	<-httpDone
 	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+		err = nil
 	}
-	return err
+	return errors.Join(err, drainErr)
 }

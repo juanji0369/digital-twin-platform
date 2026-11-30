@@ -3,7 +3,9 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
@@ -20,6 +22,7 @@ import (
 
 type ReportSender interface {
 	SendSamples(context.Context, *pb.CollectionReportReq) error
+	FinishSamples(context.Context, []*pb.CollectionReportReq) error
 	SendPriority(context.Context, *pb.CollectionReportReq) error
 	SendSnapshot(context.Context, *pb.StatusReportReq) error
 }
@@ -28,6 +31,10 @@ func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, r := range batch {
+		// 停机只接收已派发轮询的结果，设备主动推送在此截断。
+		if g.closing && r.Request == "" {
+			continue
+		}
 		if r.Priority {
 			g.priority.Add(r)
 		} else {
@@ -66,23 +73,49 @@ func (g *Gateway) cacheWriteResult(q spool.Queue, count int, err error) {
 	}
 	g.updateCacheStatus("write."+kind, err)
 }
-func (g *Gateway) reportSamples(ctx context.Context) {
+func (g *Gateway) takeSampleReports() []*pb.CollectionReportReq {
 	g.mu.Lock()
 	regular, downgraded := g.samples.Swap(), g.downgraded.Swap()
 	g.mu.Unlock()
-	send := func(r *pb.CollectionReportReq) {
+	// 批次独立持有样点，可以立即复用接收原始结果的切片。
+	reports := collection.Reports(regular, model.Now())
+	g.samples.Release()
+	if len(downgraded) == 0 {
+		return reports
+	}
+	return slices.Concat(downgraded, reports)
+}
+
+func (g *Gateway) reportSamples(ctx context.Context) {
+	for _, r := range g.takeSampleReports() {
 		if err := g.Reports.SendSamples(ctx, r); err != nil {
 			g.cacheFailed(spool.Samples, r, err)
 		}
 	}
-	for _, r := range downgraded {
-		send(r)
-	}
-	for _, r := range collection.Reports(regular, model.Now()) {
-		send(r)
-	}
 	g.downgraded.Release()
-	g.samples.Release()
+}
+
+func (g *Gateway) finishSamples(ctx context.Context) error {
+	tail := g.takeSampleReports()
+	defer g.downgraded.Release()
+	// 即使没有新尾批，也半关闭现有流，让 App 处理完此前的周期上报。
+	err := g.Reports.FinishSamples(ctx, tail)
+	if err == nil || len(tail) == 0 {
+		return nil
+	}
+	if status.Code(err) == codes.InvalidArgument {
+		points := 0
+		for _, report := range tail {
+			for _, d := range report.Devices {
+				points += len(d.Samples)
+			}
+		}
+		return fmt.Errorf("App 拒绝采集格式，丢弃全部未确认尾批，共 %d 批、%d 个样点: %w", len(tail), points, err)
+	}
+	for _, r := range tail {
+		g.Cache.Enqueue(spool.Samples, r)
+	}
+	return nil
 }
 
 func (g *Gateway) reportPriority(ctx context.Context) {

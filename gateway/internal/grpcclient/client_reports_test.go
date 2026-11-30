@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"slices"
 	"testing"
 	"time"
@@ -11,7 +12,11 @@ import (
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
@@ -151,5 +156,117 @@ func TestReplayRetainsFailedEntryAndRemainingBatch(t *testing.T) {
 		if err := proto.Unmarshal(row.Data, &r); err != nil || r.Timestamp != uint64(i+2) {
 			t.Fatal(&r, err)
 		}
+	}
+}
+
+type tailServer struct {
+	pb.UnimplementedGatewayServiceServer
+	received chan []uint64
+	reply    chan error
+}
+
+func (s *tailServer) ReportSamples(stream pb.GatewayService_ReportSamplesServer) error {
+	if err := stream.SendHeader(metadata.MD{}); err != nil {
+		return err
+	}
+	var batches []uint64
+	for {
+		r, err := stream.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		batches = append(batches, r.Timestamp)
+	}
+	s.received <- batches
+	select {
+	case err := <-s.reply:
+		if err != nil {
+			return err
+		}
+		return stream.SendAndClose(new(emptypb.Empty))
+	case <-stream.Context().Done():
+		return stream.Context().Err()
+	}
+}
+
+func TestFinishSamplesWaitsForSameStreamResult(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		reject, timeout bool
+	}{
+		{name: "confirmed"}, {name: "rejected", reject: true}, {name: "timeout", timeout: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			listener := bufconn.Listen(1 << 20)
+			server := grpc.NewServer()
+			service := &tailServer{received: make(chan []uint64, 1), reply: make(chan error, 1)}
+			pb.RegisterGatewayServiceServer(server, service)
+			go server.Serve(listener)
+			defer server.Stop()
+			conn, err := grpc.NewClient("passthrough:///gateway", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			client := &Client{}
+			ready := make(chan struct{})
+			ended := make(chan error, 1)
+			go func() {
+				ended <- live(ctx, pb.NewGatewayServiceClient(conn).ReportSamples, &client.samples, time.Second, func() { close(ready) })
+			}()
+			select {
+			case <-ready:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if err = client.SendSamples(ctx, &pb.CollectionReportReq{Timestamp: 1}); err != nil {
+				t.Fatal(err)
+			}
+			drain := ctx
+			if tc.timeout {
+				var stop context.CancelFunc
+				drain, stop = context.WithTimeout(ctx, 250*time.Millisecond)
+				defer stop()
+			}
+			result := make(chan error, 1)
+			go func() {
+				result <- client.FinishSamples(drain, []*pb.CollectionReportReq{{Timestamp: 2}, {Timestamp: 3}})
+			}()
+			select {
+			case got := <-service.received:
+				if !slices.Equal(got, []uint64{1, 2, 3}) {
+					t.Fatal("同一条流收到的批次", got)
+				}
+			case <-ctx.Done():
+				t.Fatal("App 未收到半关闭")
+			}
+			select {
+			case err := <-result:
+				t.Fatal("在 App 最终响应前返回", err)
+			default:
+			}
+			switch {
+			case tc.reject:
+				service.reply <- status.Error(codes.InvalidArgument, "格式错误")
+			case tc.timeout: // App 保持流打开，直到客户端达到排空时限。
+			default:
+				service.reply <- nil
+			}
+			err = <-result
+			switch {
+			case tc.reject && status.Code(err) != codes.InvalidArgument:
+				t.Fatal(err)
+			case tc.timeout && !errors.Is(err, context.DeadlineExceeded):
+				t.Fatal(err)
+			case !tc.reject && !tc.timeout && err != nil:
+				t.Fatal(err)
+			}
+			<-ended
+		})
 	}
 }
