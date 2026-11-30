@@ -1,14 +1,12 @@
-package sqlite
+package spool
 
 import (
 	"database/sql"
 	"net/url"
 	"path/filepath"
-
-	_ "github.com/mattn/go-sqlite3"
 )
 
-func Open(path string) (*sql.DB, error) {
+func openSQLite(path string) (*sql.DB, error) {
 	// file URI 需要绝对路径，否则相对目录的第一段会被解释为主机名。
 	absolute, err := filepath.Abs(path)
 	if err != nil {

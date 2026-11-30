@@ -11,7 +11,6 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/sqlite"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -73,7 +72,7 @@ func (s *Store) Open() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
 		return err
 	}
-	db, err := sqlite.Open(s.path)
+	db, err := openSQLite(s.path)
 	if err != nil {
 		return err
 	}
