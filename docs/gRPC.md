@@ -50,9 +50,15 @@ service GatewayService {
 
 仅请求侧有 `stream` 是客户端流，仅响应侧有 `stream` 是服务端流。两侧都有 `stream` 是双向流，两侧都没有是 unary。 [Protobuf 服务定义规范](https://protobuf.dev/reference/protobuf/proto3-spec/#service-definition)
 
+### 客户端流结束
+
+网关调用 `CloseSend()` 时，grpc-go 在当前 RPC 上发送一个负载长度为 0、带 `END_STREAM` 标志的 HTTP/2 `DATA` 帧。这个帧只结束网关的发送方向，App 仍可在同一条流上返回结果。
+
+App 按顺序读取前面的 Protobuf 消息，读到发送结束时 `Recv()` 返回 `io.EOF`。客户端流成功结束时，App 返回一次 `google.protobuf.Empty`，并在尾部元数据中携带 `grpc-status: 0`（`OK`）。网关通过接收这个最终结果确认 RPC 成功。
+
 ### 响应与状态码
 
-unary 直接返回业务响应。服务端流连续返回版本通知。客户端流在网关结束发送后返回一次 RPC 结果，成功响应为 `google.protobuf.Empty`。调用或流结束的结果使用 gRPC 状态。
+unary 直接返回业务响应。服务端流连续返回版本通知。调用或流结束的结果使用 gRPC 状态。
 
 运行状态查询的响应使用以下字段。
 
@@ -217,7 +223,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。客户�
 
 ### 上报普通采集批次
 
-`ReportSamples` 使用客户端流。上报周期到期时，网关将普通样本按设备分组，发送非空的 [`CollectionReportReq`](structure/gateway-sample.md#采集数据上报结构)。网关以 `Send()` 成功作为发送完成的依据。App 在流结束时返回 RPC 结果。
+`ReportSamples` 使用客户端流。上报周期到期时，网关将普通样本按设备分组，发送非空的 [`CollectionReportReq`](structure/gateway-sample.md#采集数据上报结构)。App 按顺序接收和分发各批次，读到客户端发送结束后返回 `Empty`。成功响应确认该流的批次已完成接收和分发，采集历史由 App 异步写入。网关等待流结束响应的时机见[停机排空](gateway.md#停机排空)。
 
 ### 上报重点采集批次
 
