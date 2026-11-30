@@ -20,6 +20,13 @@ export function Select({ className = '', ...props }: ComponentProps<'select'>) {
   return <select {...props} className={`${control} ${className}`} />
 }
 
+export function Textarea({
+  className = '',
+  ...props
+}: ComponentProps<'textarea'>) {
+  return <textarea {...props} className={`${control} ${className}`} />
+}
+
 export function Checkbox({
   className = '',
   ...props

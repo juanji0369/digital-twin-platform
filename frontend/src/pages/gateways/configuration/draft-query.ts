@@ -6,7 +6,7 @@ import {
 import { api, pathFor } from '@/lib/api'
 import type { Configuration, ConfigView, DraftView } from '@/types/api'
 
-import { communicationId } from './protocol'
+import { communicationId, requestForSave } from './protocol'
 
 type DraftCommand =
   { type: 'save'; config: Configuration } | { type: 'publish' | 'discard' }
@@ -50,6 +50,10 @@ export function useSaveDraft(gateway: string) {
               communication: device.communication.map((channel) => ({
                 ...channel,
                 id: communicationId(channel),
+                requests:
+                  channel.protocol === 'TCP_CLIENT'
+                    ? channel.requests?.map(requestForSave)
+                    : channel.requests,
               })),
             })),
           }),

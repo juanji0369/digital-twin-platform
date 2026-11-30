@@ -98,7 +98,7 @@ export function requestFields(protocol: Protocol): Field[] {
   if (protocol === 'TCP_CLIENT')
     return [
       interval,
-      { key: 'requestHex', label: '请求字节（十六进制）', required: true },
+      { key: 'requestHex', label: '请求字节', required: true },
       ...framingFields,
     ]
   if (protocol === 'MODBUS_TCP')
@@ -149,6 +149,22 @@ export function newRequest(protocol: Protocol, id: string): CollectionRequest {
     }
   return request
 }
+
+export function requestForSave(request: CollectionRequest): CollectionRequest {
+  const { requestText, ...config } = request
+  if (typeof requestText !== 'string') return config
+
+  // 输入方式仅用于编辑，配置始终以十六进制保存请求字节。
+  const hex = Array.from(new TextEncoder().encode(requestText), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  )
+    .join('')
+    .toUpperCase()
+  if (hex) config.requestHex = hex
+  else delete config.requestHex
+  return config
+}
+
 export function allPoints(channel: Channel) {
   return [
     ...(channel.requests ?? []).flatMap((r) => r.properties),

@@ -5,6 +5,7 @@ import {
   Input,
   Label,
   Select,
+  Textarea,
 } from '@/components/ui'
 import type { Channel, Fields, Point } from '@/types/api'
 import { display, points, read, visible, write } from './protocol'
@@ -24,6 +25,16 @@ export function ProtocolFields({
       {fields
         .filter((f) => visible(f, values))
         .map((f) => {
+          if (f.key === 'requestHex') {
+            return (
+              <RequestBytesFields
+                key={f.key}
+                label={f.label}
+                values={values}
+                change={change}
+              />
+            )
+          }
           const value = display(read(values, f.key))
           const required =
             typeof f.required === 'function' ? f.required(values) : f.required
@@ -82,6 +93,66 @@ export function ProtocolFields({
           )
         })}
     </FieldGrid>
+  )
+}
+
+function RequestBytesFields({
+  label,
+  values,
+  change,
+}: {
+  label: string
+  values: Fields
+  change: (value: Fields) => void
+}) {
+  const requestText =
+    typeof values.requestText === 'string' ? values.requestText : undefined
+
+  return (
+    <>
+      <Label>
+        请求字节输入方式
+        <Select
+          value={requestText === undefined ? 'hex' : 'utf8'}
+          onChange={(e) =>
+            change(
+              write(
+                values,
+                'requestText',
+                e.target.value === 'utf8' ? '' : undefined,
+              ),
+            )
+          }
+        >
+          <option value="hex">十六进制</option>
+          <option value="utf8">UTF-8 文本</option>
+        </Select>
+      </Label>
+      <Label className="col-span-2">
+        <FieldLabel required>{label}</FieldLabel>
+        {requestText === undefined ? (
+          <Input
+            required
+            monospace
+            spellCheck={false}
+            value={display(values.requestHex)}
+            onChange={(e) =>
+              change(write(values, 'requestHex', e.target.value || undefined))
+            }
+          />
+        ) : (
+          <Textarea
+            required
+            rows={2}
+            spellCheck={false}
+            value={requestText}
+            onChange={(e) =>
+              change(write(values, 'requestText', e.target.value))
+            }
+          />
+        )}
+      </Label>
+    </>
   )
 }
 

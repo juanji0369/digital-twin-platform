@@ -3,7 +3,15 @@ export { Dialog } from './dialog'
 export type { DialogHandle } from './dialog'
 export { Alert, EmptyState } from './feedback'
 export { FieldLabel } from './field-label'
-export { Checkbox, FieldGrid, Input, Label, SearchField, Select } from './form'
+export {
+  Checkbox,
+  FieldGrid,
+  Input,
+  Label,
+  SearchField,
+  Select,
+  Textarea,
+} from './form'
 export {
   Brand,
   DataTable,
