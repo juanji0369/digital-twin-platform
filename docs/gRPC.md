@@ -223,7 +223,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。调用�
 
 ### 上报普通采集批次
 
-`ReportSamples` 使用客户端流。上报周期到期时，网关将普通样本按设备分组，发送非空的 [`CollectionReportReq`](structure/gateway-sample.md#采集数据上报结构)。App 按顺序接收和分发各批次，读到客户端发送结束后返回 `Empty`。成功响应确认该流的批次已完成接收和分发，采集历史由 App 异步写入。网关等待流结束响应的时机见[停机排空](gateway.md#停机排空)。
+`ReportSamples` 使用客户端流。上报周期到期时，网关将普通样本按设备分组，发送非空的 [`CollectionReportReq`](structure/gateway-sample.md#采集数据上报结构)。App 顺序接收各批次，分发通过校验的批次，记录并丢弃格式校验失败的批次后继续接收。App 读到客户端发送结束后返回 `Empty`，确认流已读完。采集历史由 App 异步写入。网关等待流结束响应的时机见[停机排空](gateway.md#停机排空)。
 
 ### 上报重点采集批次
 
@@ -240,7 +240,7 @@ unary 直接返回业务响应。服务端流连续返回版本通知。调用�
 
 ### 补传历史采集批次
 
-`ReportHistoricalSamples` 使用客户端流。网关逐批发送 本地补传缓存中的 [`CollectionReportReq`](structure/gateway-sample.md#采集数据上报结构)，保留原采集时间及配置版本。网关以 `Send()` 成功作为删除对应缓存条目的依据。App 在流结束时返回 RPC 结果。
+`ReportHistoricalSamples` 使用客户端流。网关逐批发送本地补传缓存中的 [`CollectionReportReq`](structure/gateway-sample.md#采集数据上报结构)，保留原采集时间及配置版本。网关以 `Send()` 成功作为删除对应缓存条目的依据。App 沿用[普通采集批次的接收规则](#上报普通采集批次)，记录并丢弃格式校验失败的批次后继续接收，读到客户端发送结束后返回 `Empty`。
 
 ## 状态快照上报
 

@@ -127,9 +127,9 @@ App 在内存中按 `(gatewayId, deviceId, propertyId)` 维护当前已发布的
 | --- | --- |
 | `WatchConfigVersion` | 登记版本通知流。收到 `versionAdvanced` 为 `true` 的 `GatewayConfigPublished` 时，向目标网关发送 `ConfigVersionNotification`。 |
 | `GetConfigDelta` | 按请求版本返回全量或增量运行配置。 |
-| `ReportSamples` | 校验普通采集批次，交给实时处理和历史存储。 |
+| `ReportSamples` | 校验普通采集批次，将有效批次分发给实时处理和历史存储。记录并丢弃格式校验失败的批次后继续接收。 |
 | `ReportPrioritySamples` | 校验批次格式，确认该流仍为当前流，将批次分发给实时处理和历史存储订阅者，再在流登记锁外发送回执。回执仅确认 App 已接收该批次。 |
-| `ReportHistoricalSamples` | 校验并写入待处理的历史采集样本。 |
+| `ReportHistoricalSamples` | 沿用普通上报的校验和丢弃规则，将有效批次分发给历史存储。 |
 | `ReportStatusSnapshots` | 校验后分发实时快照，更新运行视图并写入历史和快照审计。 |
 | `ReportHistoricalStatusSnapshots` | 校验后分发补传快照，写入状态历史和快照审计。 |
 | `SyncStatus` | 发布当前流的上线、离线变化。订阅运行状态代理请求并发送 `StatusReq`，用对应的 `StatusResp` 完成查询。 |
