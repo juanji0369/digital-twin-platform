@@ -121,11 +121,11 @@ func (s *failingReplayStream) Send(r *pb.CollectionReportReq) error {
 
 func TestReplayRetainsFailedEntryAndRemainingBatch(t *testing.T) {
 	writes := make(chan error, 3)
-	store := spool.New(t.TempDir(), func(_ spool.Queue, _ int, err error) { writes <- err })
+	store := spool.New(t.Context(), t.TempDir(), func(_ spool.Queue, _ int, err error) { writes <- err })
 	if err := store.Open(); err != nil {
 		t.Fatal(err)
 	}
-	defer store.Close()
+	defer store.Close(t.Context())
 	for ts := uint64(1); ts <= 3; ts++ {
 		store.Enqueue(spool.Samples, &pb.CollectionReportReq{Timestamp: ts})
 		if err := <-writes; err != nil {

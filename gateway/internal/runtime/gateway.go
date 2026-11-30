@@ -74,7 +74,7 @@ func New(ctx context.Context, opts Options, tasks *scheduler.Scheduler, protocol
 		active:        map[string]*connection{},
 		status:        status.NewTracker(),
 	}
-	g.Cache = spool.New(opts.BusinessDir, g.cacheWriteResult)
+	g.Cache = spool.New(ctx, opts.BusinessDir, g.cacheWriteResult)
 	return g
 }
 
@@ -120,6 +120,9 @@ func (g *Gateway) Drain(ctx context.Context) {
 	g.stopDevices()
 	g.retries.Wait()
 	g.scheduler.Shutdown(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	g.reportPriority(ctx)
 	// 最后一轮重点上报失败时，也交付降级后的普通批次。
 	g.reportSamples(ctx)
@@ -128,12 +131,20 @@ func (g *Gateway) Drain(ctx context.Context) {
 
 // Close 在平台查询和配置同步退出后释放设备连接与补传缓存。
 func (g *Gateway) Close(ctx context.Context) {
-	// 关闭每个驱动并等待其后台读取结束，再关闭 SQLite 补传缓存。
-	for _, co := range g.connections {
-		co.cancel()
-		if co.driver != nil {
-			co.driver.Close()
+	// 驱动收尾和缓存排空可以同时进行，慢设备不会占用 SQLite 的剩余写入时间。
+	driversDone := make(chan struct{})
+	go func() {
+		defer close(driversDone)
+		for _, co := range g.connections {
+			co.cancel()
+			if co.driver != nil {
+				co.driver.Close()
+			}
 		}
+	}()
+	g.Cache.Close(ctx)
+	select {
+	case <-driversDone:
+	case <-ctx.Done():
 	}
-	g.Cache.Close()
 }

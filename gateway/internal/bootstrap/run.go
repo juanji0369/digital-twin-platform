@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,6 +21,30 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// 停机信号开始计时。平台流、补传写入和日志关闭共用这段宽限时间。
+	requested, requestStop := context.WithCancel(ctx)
+	defer requestStop()
+	life, forceStop := context.WithCancel(context.WithoutCancel(ctx))
+	defer forceStop()
+	done := make(chan error, 1)
+	go func() { done <- serve(requested, requestStop, life, c) }()
+	select {
+	case err := <-done:
+		return err
+	case <-requested.Done():
+	}
+	timer := time.NewTimer(c.shutdown)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		// 驱动关闭或磁盘同步可能阻塞在系统调用中。到期后取消后台工作，主流程直接返回。
+		return fmt.Errorf("网关停机超过 %s: %w", c.shutdown, context.DeadlineExceeded)
+	}
+}
+
+func serve(requested context.Context, requestStop context.CancelFunc, life context.Context, c config) error {
 	conn, err := grpcclient.Dial(c.platform, c.caCert, c.keepalive, c.timeout)
 	if err != nil {
 		return err
@@ -32,8 +57,6 @@ func Run(ctx context.Context) error {
 	}
 	defer listener.Close()
 	// 退出信号触发分阶段停机，平台连接要等运行时交付最后一批上报再关闭。
-	life, stopLife := context.WithCancel(context.WithoutCancel(ctx))
-	defer stopLife()
 	platformCtx, stopPlatform := context.WithCancel(life)
 	defer stopPlatform()
 	tasks := scheduler.New(life, int(c.concurrency))
@@ -54,19 +77,17 @@ func Run(ctx context.Context) error {
 	go func() { webDone <- web.Serve(listener) }()
 	slog.Info("Gateway 已启动", "gateway", c.id, "status", listener.Addr(), "version", version)
 	select {
-	case <-ctx.Done():
+	case <-requested.Done():
 	case err = <-webDone:
+		requestStop()
 	}
-	// 原上下文已可能被信号取消，另起一个带超时的上下文给清理操作。
-	shutdown, complete := context.WithTimeout(context.Background(), c.shutdown)
-	defer complete()
 	// 先停止本地 HTTP 请求，再用仍可用的平台流交付最后一批上报。
-	_ = web.Shutdown(shutdown)
-	g.Drain(shutdown)
+	_ = web.Shutdown(life)
+	g.Drain(life)
 	// 运行时交付完上报后取消平台流，并等配置同步和远程查询退出再关闭本地资源。
 	stopPlatform()
 	<-platformDone
-	g.Close(shutdown)
+	g.Close(life)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

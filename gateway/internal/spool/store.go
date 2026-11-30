@@ -31,6 +31,7 @@ var ErrNotOpen = errors.New("补传缓存尚未打开")
 var ErrCapacity = errors.New("补传缓存额度不足")
 
 type Store struct {
+	life     context.Context
 	budget   int64
 	pageSize int64
 	mu       sync.Mutex
@@ -38,16 +39,17 @@ type Store struct {
 	path     string
 	wake     [2]chan struct{}
 
-	writeMu   sync.Mutex
-	ready     *sync.Cond
-	pending   [2]batch.Buffer[proto.Message]
-	accepting bool
-	done      chan struct{}
-	onWrite   func(Queue, int, error)
+	writeMu     sync.Mutex
+	ready       *sync.Cond
+	pending     [2]batch.Buffer[proto.Message]
+	accepting   bool
+	cancelWrite context.CancelFunc
+	done        chan struct{}
+	onWrite     func(Queue, int, error)
 }
 
-func New(dir string, onWrite func(Queue, int, error)) *Store {
-	s := &Store{onWrite: onWrite, budget: diskBudget, path: filepath.Join(dir, "gateway.sqlite"), wake: [2]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)}}
+func New(life context.Context, dir string, onWrite func(Queue, int, error)) *Store {
+	s := &Store{life: life, onWrite: onWrite, budget: diskBudget, path: filepath.Join(dir, "gateway.sqlite"), wake: [2]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)}}
 	s.ready = sync.NewCond(&s.writeMu)
 	return s
 }
@@ -62,6 +64,9 @@ func (s *Store) IsOpen() bool                 { s.mu.Lock(); defer s.mu.Unlock()
 func (s *Store) Open() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.life.Err(); err != nil {
+		return err
+	}
 	if s.db != nil {
 		return nil
 	}
@@ -72,12 +77,12 @@ func (s *Store) Open() error {
 	if err != nil {
 		return err
 	}
-	if err = db.QueryRow("PRAGMA page_size").Scan(&s.pageSize); err != nil {
+	if err = db.QueryRowContext(s.life, "PRAGMA page_size").Scan(&s.pageSize); err != nil {
 		db.Close()
 		return err
 	}
 	for _, q := range queues {
-		if _, err = db.Exec("CREATE TABLE IF NOT EXISTS " + q.table + "(queue_id INTEGER PRIMARY KEY AUTOINCREMENT," + q.column + " BLOB NOT NULL)"); err != nil {
+		if _, err = db.ExecContext(s.life, "CREATE TABLE IF NOT EXISTS " + q.table + "(queue_id INTEGER PRIMARY KEY AUTOINCREMENT," + q.column + " BLOB NOT NULL)"); err != nil {
 			db.Close()
 			return err
 		}
@@ -86,37 +91,38 @@ func (s *Store) Open() error {
 	s.writeMu.Lock()
 	s.accepting = true
 	s.done = make(chan struct{})
-	go s.writePending()
+	writeCtx, cancel := context.WithCancel(s.life)
+	s.cancelWrite = cancel
+	go s.writePending(writeCtx)
 	s.writeMu.Unlock()
 	s.signal(Samples)
 	s.signal(Snapshots)
 	return nil
 }
-func (s *Store) Close() {
+func (s *Store) Close(ctx context.Context) {
 	s.writeMu.Lock()
 	s.accepting = false
-	done := s.done
+	done, cancel := s.done, s.cancelWrite
 	s.ready.Signal()
 	s.writeMu.Unlock()
-	if done != nil {
-		<-done
+	if done == nil {
+		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.db != nil {
-		s.db.Close()
-		s.db = nil
+	select {
+	case <-done:
+	case <-ctx.Done():
+		cancel()
 	}
 }
 
 // 预留溢出页、B 树更新、WAL 帧和删除队首所需的空间。空间紧张时先回收 WAL，再判断是否接收新批次。
-func (s *Store) fits(pages int64) (bool, error) {
+func (s *Store) fits(ctx context.Context, pages int64) (bool, error) {
 	page := s.pageSize
 	var free int64
-	if err := s.db.QueryRow("PRAGMA freelist_count").Scan(&free); err != nil {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&free); err != nil {
 		return false, err
 	}
-	used, err := s.occupied(page)
+	used, err := s.occupied(ctx, page)
 	if err != nil {
 		return false, err
 	}
@@ -127,10 +133,10 @@ func (s *Store) fits(pages int64) (bool, error) {
 
 // 为队首删除预留一次最大消息（32 MiB）和 SQLite 页开销，后到的小批次也不能占用这部分额度。
 func (s *Store) deleteReserve() int64 { return min(40<<20, s.budget/3) }
-func (s *Store) occupied(page int64) (int64, error) {
+func (s *Store) occupied(ctx context.Context, page int64) (int64, error) {
 	// 未 checkpoint 的新页尚未反映在主文件长度中，以逻辑页数预留其落盘空间。
 	var count int64
-	if err := s.db.QueryRow("PRAGMA page_count").Scan(&count); err != nil {
+	if err := s.db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&count); err != nil {
 		return 0, err
 	}
 	main, err := os.Stat(s.path)
@@ -160,26 +166,48 @@ func (s *Store) Enqueue(kind Queue, m proto.Message) {
 	s.writeMu.Unlock()
 }
 
-func (s *Store) writePending() {
-	defer close(s.done)
+func (s *Store) writePending(ctx context.Context) {
+	// 停机可能在其他阶段就耗尽时限，空闲的写协程也要能收到取消信号。
+	stopWake := context.AfterFunc(ctx, func() {
+		s.writeMu.Lock()
+		s.ready.Signal()
+		s.writeMu.Unlock()
+	})
 	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	defer func() {
+		s.accepting = false
+		for i := range s.pending {
+			s.pending[i].DiscardPending()
+		}
+		s.writeMu.Unlock()
+		stopWake()
+		s.cancelWrite()
+		// 写协程负责关闭数据库。即使 SQLite 正在同步磁盘，调用方也只等到停机时限。
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.db.Close()
+		s.db = nil
+		close(s.done)
+	}()
 	for {
 		for len(s.pending[Samples].Pending()) == 0 && len(s.pending[Snapshots].Pending()) == 0 {
-			if !s.accepting {
+			if !s.accepting || ctx.Err() != nil {
 				return
 			}
 			s.ready.Wait()
 		}
 		// 每一轮两类各写一批，持续到达的采集数据也要让快照先完成这一轮。
 		for _, kind := range [...]Queue{Samples, Snapshots} {
+			if ctx.Err() != nil {
+				return
+			}
 			buffer := &s.pending[kind]
 			if len(buffer.Pending()) == 0 {
 				continue
 			}
 			items := buffer.Swap()
 			s.writeMu.Unlock()
-			err := s.writeBatch(kind, items)
+			err := s.writeBatch(ctx, kind, items)
 			buffer.Release()
 			s.onWrite(kind, len(items), err)
 			s.writeMu.Lock()
@@ -187,7 +215,7 @@ func (s *Store) writePending() {
 	}
 }
 
-func (s *Store) writeBatch(kind Queue, items []proto.Message) error {
+func (s *Store) writeBatch(ctx context.Context, kind Queue, items []proto.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// 小记录共享叶子页，按半页填充估算分裂开销；大记录另计溢出页。
@@ -195,6 +223,9 @@ func (s *Store) writeBatch(kind Queue, items []proto.Message) error {
 	pages := int64(8)
 	var leafBytes int64
 	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		size := int64(proto.Size(item)) + 32
 		if size <= page-64 {
 			leafBytes += size
@@ -203,38 +234,41 @@ func (s *Store) writeBatch(kind Queue, items []proto.Message) error {
 		}
 	}
 	pages += (2*leafBytes + page - 65) / (page - 64)
-	fits, err := s.fits(pages)
+	fits, err := s.fits(ctx, pages)
 	if err != nil {
 		return err
 	}
 	if !fits {
-		if _, err = s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		if _, err = s.db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 			return err
 		}
-		if fits, err = s.fits(pages); err != nil {
+		if fits, err = s.fits(ctx, pages); err != nil {
 			return err
 		}
 		if !fits {
 			return ErrCapacity
 		}
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	q := queues[kind]
-	insert, err := tx.Prepare("INSERT INTO " + q.table + "(" + q.column + ") VALUES(?)")
+	insert, err := tx.PrepareContext(ctx, "INSERT INTO "+q.table+"("+q.column+") VALUES(?)")
 	if err != nil {
 		return err
 	}
 	defer insert.Close()
 	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		raw, err := proto.Marshal(item)
 		if err != nil {
 			return err
 		}
-		if _, err = insert.Exec(raw); err != nil {
+		if _, err = insert.ExecContext(ctx, raw); err != nil {
 			return err
 		}
 	}
@@ -276,7 +310,10 @@ func (s *Store) ReadBatch(ctx context.Context, kind Queue, dst []Entry) ([]Entry
 func (s *Store) Remove(ctx context.Context, q Queue, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	used, err := s.occupied(s.pageSize)
+	if s.db == nil {
+		return ErrNotOpen
+	}
+	used, err := s.occupied(ctx, s.pageSize)
 	if err != nil {
 		return err
 	}

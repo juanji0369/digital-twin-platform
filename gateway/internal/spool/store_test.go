@@ -2,10 +2,12 @@ package spool
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -14,13 +16,13 @@ import (
 func TestBudgetKeepsOldestAndReusesFreedPages(t *testing.T) {
 	t.Chdir(t.TempDir())
 	committed := make(chan error, 1)
-	s := New("./data/gateway/business", func(_ Queue, _ int, err error) { committed <- err })
+	s := New(t.Context(), "./data/gateway/business", func(_ Queue, _ int, err error) { committed <- err })
 	add := func(q Queue, m proto.Message) error { s.Enqueue(q, m); return <-committed }
 	s.budget = 1 << 20
 	if err := s.Open(); err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Close(t.Context())
 	checkFiles := func() {
 		t.Helper()
 		var total int64
@@ -83,7 +85,7 @@ func TestPendingWritesAlternateAndCommitBeforeReplay(t *testing.T) {
 	writes := make(chan outcome, 4)
 	resume := make(chan struct{})
 	first := true
-	s := New(t.TempDir(), func(q Queue, n int, err error) {
+	s := New(t.Context(), t.TempDir(), func(q Queue, n int, err error) {
 		writes <- outcome{q, n, err}
 		if first {
 			first = false
@@ -93,7 +95,7 @@ func TestPendingWritesAlternateAndCommitBeforeReplay(t *testing.T) {
 	if err := s.Open(); err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Close(t.Context())
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
 	<-s.Wake(Samples)
@@ -132,7 +134,7 @@ func TestPendingWritesAlternateAndCommitBeforeReplay(t *testing.T) {
 		}
 	}
 	// 第二条记录编码失败，事务必须连同已插入的第一条一起回滚。
-	err = s.writeBatch(Samples, []proto.Message{wrapperspb.String("fourth"), wrapperspb.String(string([]byte{0xff}))})
+	err = s.writeBatch(t.Context(), Samples, []proto.Message{wrapperspb.String("fourth"), wrapperspb.String(string([]byte{0xff}))})
 	if err == nil {
 		t.Fatal("非法字符串应导致写入失败")
 	}
@@ -144,5 +146,66 @@ func TestPendingWritesAlternateAndCommitBeforeReplay(t *testing.T) {
 	case <-s.Wake(Samples):
 		t.Fatal("回滚后唤醒了补传")
 	default:
+	}
+}
+
+func TestShutdownCancelsBlockedWriteAndDiscardsBacklog(t *testing.T) {
+	writes := make(chan error, 3)
+	s := New(t.Context(), t.TempDir(), func(_ Queue, _ int, err error) { writes <- err })
+	if err := s.Open(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(t.Context())
+	s.Enqueue(Samples, wrapperspb.String("committed"))
+	if err := <-writes; err != nil {
+		t.Fatal(err)
+	}
+
+	// 占住唯一的数据库连接，使第二批确定停在 SQL 调用中，快照随后积压在接收切片。
+	conn, err := s.db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	s.Enqueue(Samples, wrapperspb.String("blocked"))
+	until := time.Now().Add(2 * time.Second)
+	for s.db.Stats().WaitCount == 0 {
+		if time.Now().After(until) {
+			t.Fatal("待写批次未进入数据库等待")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	s.Enqueue(Snapshots, wrapperspb.String("pending"))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	closed := make(chan struct{})
+	go func() { s.Close(ctx); close(closed) }()
+	select {
+	case <-closed:
+		if ctx.Err() != context.DeadlineExceeded {
+			t.Fatal("尚有待写批次时提前结束排空")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("停机超时后仍在等待写入")
+	}
+	select {
+	case <-s.done:
+	case <-time.After(time.Second):
+		t.Fatal("写入没有响应取消")
+	}
+	if err := <-writes; !errors.Is(err, context.Canceled) {
+		t.Fatal("在途 SQL 应返回取消错误", err)
+	}
+	// 重开数据库，验证仅保留超时前已提交的记录。
+	if err := s.Open(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ReadBatch(t.Context(), Samples, nil)
+	if err != nil || len(rows) != 1 || !bytes.Contains(rows[0].Data, []byte("committed")) {
+		t.Fatal("已提交的采集批次应保留", rows, err)
+	}
+	rows, err = s.ReadBatch(t.Context(), Snapshots, nil)
+	if err != nil || len(rows) != 0 {
+		t.Fatal("积压的快照不应继续落盘", rows, err)
 	}
 }

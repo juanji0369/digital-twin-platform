@@ -29,11 +29,11 @@ func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
 	ctx := t.Context()
 	g := &Gateway{Reports: offline{}, status: status.NewTracker(), closing: true}
 	written := make(chan error, 1)
-	g.Cache = spool.New(t.TempDir(), func(_ spool.Queue, _ int, err error) { written <- err })
+	g.Cache = spool.New(t.Context(), t.TempDir(), func(_ spool.Queue, _ int, err error) { written <- err })
 	if err := g.Cache.Open(); err != nil {
 		t.Fatal(err)
 	}
-	defer g.Cache.Close()
+	defer g.Cache.Close(t.Context())
 	point := drivers.Point{Version: 2, Device: "d", Property: model.Property{ID: "p", PriorityReport: true, ReportAllSamples: true}}
 	g.accept(ctx, []drivers.Result{point.Result(11, 1, ""), point.Result(12, 2, ""), point.Result(11, 3, "")})
 	g.reportPriority(ctx)
