@@ -2,8 +2,10 @@ import { createElement } from 'react'
 import type { ComponentProps } from 'react'
 
 const alertTones = {
-  error: 'border-red-200 bg-red-50 text-red-900',
-  info: 'border-blue-200 bg-blue-50 text-blue-950',
+  error:
+    'border-[color-mix(in_srgb,var(--danger)_28%,transparent)] bg-(--danger-soft) text-(--danger)',
+  info:
+    'border-[color-mix(in_srgb,var(--info)_28%,transparent)] bg-(--info-soft) text-(--info)',
 }
 
 export function Alert({
@@ -15,7 +17,7 @@ export function Alert({
     <p
       role={tone === 'error' ? 'alert' : 'status'}
       {...props}
-      className={`rounded-md border px-3 py-2 text-sm ${alertTones[tone]} ${className}`}
+      className={`rounded-lg border px-3.5 py-2.5 text-sm leading-relaxed ${alertTones[tone]} ${className}`}
     />
   )
 }
@@ -27,6 +29,6 @@ export function EmptyState<TTag extends 'div' | 'p' = 'div'>({
 }: ComponentProps<TTag> & { as?: TTag }) {
   return createElement(as ?? 'div', {
     ...props,
-    className: `grid justify-items-center gap-2 p-8 text-center text-sm text-(--muted) [&>svg]:text-(--accent) [&>h3]:text-(--ink) ${className}`,
+    className: `grid justify-items-center gap-2.5 px-6 py-10 text-center text-sm text-(--muted) [&>svg]:text-(--accent) [&>h3]:text-base [&>h3]:font-semibold [&>h3]:text-(--ink) ${className}`,
   })
 }

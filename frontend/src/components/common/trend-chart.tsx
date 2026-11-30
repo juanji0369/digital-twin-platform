@@ -26,7 +26,7 @@ export const TrendChart = memo(function TrendChart({
       timestamp,
       value: value ?? null,
     }))
-    const stroke = variant === 'history' ? '#00695f' : '#61dfcc'
+    const stroke = variant === 'history' ? '#006d62' : '#38e8f5'
     return defineChart({
       theme: { foreground: 'var(--muted)', grid: 'var(--line)' },
       marks: [
@@ -37,7 +37,7 @@ export const TrendChart = memo(function TrendChart({
           strokeWidth: 2,
         }),
         ...(data.filter((point) => point.value !== null).length === 1
-          ? [dot(data, { x: 'timestamp', y: 'value', fill: stroke, r: 3 })]
+          ? [dot(data, { x: 'timestamp', y: 'value', fill: stroke, r: 3.5 })]
           : []),
       ],
       scales: {
@@ -66,7 +66,7 @@ export const TrendChart = memo(function TrendChart({
   return (
     <Chart
       definition={definition}
-      height={live ? 190 : 240}
+      height={live ? 196 : 240}
       ariaLabel={variant === 'history' ? '历史趋势' : '实时趋势'}
     />
   )

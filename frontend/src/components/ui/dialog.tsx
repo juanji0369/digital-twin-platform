@@ -52,7 +52,7 @@ export function Dialog({
     <dialog
       {...props}
       ref={element}
-      className={`m-auto max-h-[calc(100dvh-2rem)] overscroll-contain rounded-lg border border-(--line) bg-(--paper) wrap-anywhere ${widths[size]} ${backdrop === 'soft' ? 'backdrop:bg-black/40' : 'backdrop:bg-slate-950/70'} ${className}`}
+      className={`m-auto max-h-[calc(100dvh-2rem)] overscroll-contain rounded-xl border border-(--line) bg-(--paper) text-(--ink) shadow-(--shadow-floating) wrap-anywhere ${widths[size]} ${backdrop === 'soft' ? 'backdrop:bg-slate-950/45 backdrop:backdrop-blur-[2px]' : 'backdrop:bg-slate-950/75 backdrop:backdrop-blur-xs'} ${className}`}
     />
   )
 }

@@ -36,12 +36,17 @@ export function LoginPage({
   })
 
   return (
-    <main className="grid min-h-dvh grid-cols-[minmax(260px,1fr)_1.65fr] bg-(--paper)">
-      <aside className="flex flex-col items-start justify-between gap-4 bg-(--rail) p-[clamp(1.5rem,5vw,4.75rem)] text-[#edf5fc] [--accent:#61dfcc] [--canvas:#243b4a] [--line:#5f7385] [--paper:#182838]">
-        <Brand>
-          <Icon name="activity" size={24} />
-          工业监控
-        </Brand>
+    <main className="grid min-h-dvh grid-cols-1 bg-(--paper) md:grid-cols-[minmax(280px,1fr)_1.65fr]">
+      <aside className="flex flex-col items-start justify-between gap-6 border-b border-white/10 bg-(--rail) bg-[radial-gradient(circle_at_1px_1px,rgb(56_232_245/0.08)_1px,transparent_0)] bg-[length:24px_24px] p-[clamp(1.5rem,5vw,4.75rem)] text-[#edf5fc] [--accent:#38e8f5] [--canvas:rgb(255_255_255/0.08)] [--ink:#edf5fc] [--line:rgb(255_255_255/0.16)] [--paper:#162433] [--surface-elevated:#162433] md:border-e md:border-b-0">
+        <div className="space-y-3">
+          <Brand className="text-lg">
+            <Icon name="activity" size={24} />
+            工业监控
+          </Brand>
+          <p className="max-w-xs text-sm leading-relaxed text-[#9fb4c8]">
+            网关采集配置、实时遥测与设备历史管理平台
+          </p>
+        </div>
         <ButtonLink to="/dashboard">
           <Icon name="grid" size={16} />
           查看监控大屏

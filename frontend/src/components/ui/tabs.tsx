@@ -2,12 +2,12 @@ import type { KeyboardEvent } from 'react'
 
 const styles = {
   line: {
-    list: 'flex flex-wrap gap-1 border-b border-(--line) pb-2',
-    tab: 'min-h-10 cursor-pointer rounded-md px-3 py-2 text-sm hover:bg-(--canvas) aria-selected:bg-(--accent-soft) aria-selected:text-(--accent)',
+    list: 'flex flex-wrap gap-1.5 border-b border-(--line) pb-2.5',
+    tab: 'min-h-9.5 cursor-pointer rounded-lg px-3.5 py-2 text-sm font-medium text-(--muted) transition-colors duration-150 hover:bg-(--surface-sunken) hover:text-(--ink) aria-selected:bg-(--accent-soft) aria-selected:text-(--accent)',
   },
   segmented: {
-    list: 'flex gap-1 rounded-lg border border-(--line) bg-slate-200/55 p-1',
-    tab: 'min-h-10 min-w-18 cursor-pointer rounded-md px-3 text-sm font-medium text-(--muted) hover:bg-(--paper) hover:text-(--ink) aria-selected:bg-(--paper) aria-selected:text-(--accent) aria-selected:shadow-sm',
+    list: 'inline-flex gap-1 rounded-xl border border-(--line) bg-(--surface-sunken) p-1',
+    tab: 'min-h-9 min-w-18 cursor-pointer rounded-lg px-3.5 text-sm font-medium text-(--muted) transition-all duration-150 hover:text-(--ink) aria-selected:bg-(--paper) aria-selected:text-(--accent) aria-selected:shadow-xs',
   },
 }
 

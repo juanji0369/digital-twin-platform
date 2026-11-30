@@ -32,14 +32,17 @@ export function Navigation() {
     }
   }
   return (
-    <header className="border-b border-(--line) bg-(--paper) px-[clamp(1.5rem,3vw,2.625rem)]">
-      <div className="flex min-h-[65px] items-center justify-between gap-4 py-2">
-        <ButtonLink to="/dashboard">
+    <header className="sticky top-0 z-20 border-b border-(--line) bg-(--paper)/92 px-[clamp(1.25rem,3vw,2.5rem)] backdrop-blur-sm">
+      <div className="flex min-h-[60px] items-center justify-between gap-4 py-2">
+        <ButtonLink to="/dashboard" variant="secondary">
           <Icon name="grid" size={16} />
           监控大屏
         </ButtonLink>
-        <div className="flex min-w-0 items-center gap-3.5 text-sm wrap-anywhere">
-          <span className="text-(--muted)" translate="no">
+        <div className="flex min-w-0 items-center gap-3 text-sm wrap-anywhere">
+          <span
+            className="rounded-full border border-(--line) bg-(--canvas) px-3 py-1 text-xs font-medium text-(--muted)"
+            translate="no"
+          >
             {username}
           </span>
           <Button variant="ghost" disabled={busy} onClick={() => void logout()}>

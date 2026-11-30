@@ -167,22 +167,33 @@ export function GatewaysPage({
       render: (_, { status }) => <StatusLabel state={status.connection} />,
     },
     {
-      title: '设备数',
-      dataIndex: ['status', 'device_total'],
-      width: 80,
-      align: 'right',
+      title: '设备 / 连接 / 功能',
+      key: 'scale',
+      width: 168,
+      render: (_, { status }) => {
+        const issues = status.connection_issues + status.property_issues
+        return (
+          <div className="flex items-center gap-2 text-xs">
+            <MonoText className="text-(--ink)">
+              {status.device_total} / {status.connection_total} /{' '}
+              {status.property_total}
+            </MonoText>
+            {issues > 0 && (
+              <span className="rounded-full bg-amber-500/12 px-1.5 py-0.5 font-medium text-(--warning)">
+                异常 {issues}
+              </span>
+            )}
+          </div>
+        )
+      },
     },
     {
-      title: '连接数',
-      dataIndex: ['status', 'connection_total'],
-      width: 80,
-      align: 'right',
-    },
-    {
-      title: '功能数',
-      dataIndex: ['status', 'property_total'],
-      width: 80,
-      align: 'right',
+      title: '补传缓存',
+      key: 'cache',
+      width: 112,
+      render: (_, { status }) => (
+        <StatusLabel state={status.collection_database} compact />
+      ),
     },
     {
       title: '操作',
@@ -216,13 +227,43 @@ export function GatewaysPage({
       )}
     </EmptyState>
   )
+  const onlineOnPage = visible.filter(
+    (item) => item.status.connection === 'online',
+  ).length
+  const issuesOnPage = visible.filter(
+    (item) =>
+      item.status.connection === 'offline' ||
+      item.status.connection_issues > 0 ||
+      item.status.property_issues > 0,
+  ).length
+
   return (
     <section className="space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="space-y-1">
           <h1 className="text-3xl font-semibold tracking-tight wrap-anywhere">
             网关管理
           </h1>
+          <p className="text-sm text-(--muted)">
+            共 <MonoText className="font-semibold text-(--ink)">{total}</MonoText>{' '}
+            个已登记网关
+            {visible.length > 0 && (
+              <>
+                {' · '}本页在线{' '}
+                <MonoText className="font-semibold text-(--good)">
+                  {onlineOnPage}
+                </MonoText>
+                {issuesOnPage > 0 && (
+                  <>
+                    {' · '}异常告警{' '}
+                    <MonoText className="font-semibold text-(--warning)">
+                      {issuesOnPage}
+                    </MonoText>
+                  </>
+                )}
+              </>
+            )}
+          </p>
         </div>
         <Button variant="primary" onClick={() => setAction({ type: 'create' })}>
           <Icon name="plus" size={17} />

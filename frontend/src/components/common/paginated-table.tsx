@@ -6,13 +6,26 @@ import { pageSizeOptions } from '@/lib/pagination'
 
 const tableTheme: ThemeConfig = {
   token: {
-    colorPrimary: '#00695f',
-    colorLink: '#00695f',
-    colorLinkHover: '#004e46',
-    colorText: '#152535',
+    colorPrimary: '#006d62',
+    colorLink: '#006d62',
+    colorLinkHover: '#00584f',
+    colorText: '#0f1e2e',
+    colorTextSecondary: '#52677d',
+    colorBorderSecondary: '#d6e0ea',
+    colorBgContainer: '#ffffff',
+    borderRadius: 8,
+    fontFamily:
+      "'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Inter', system-ui, -apple-system, sans-serif",
   },
   components: {
-    Table: { cellPaddingInlineSM: 16 },
+    Table: {
+      cellPaddingInlineSM: 16,
+      cellPaddingBlockSM: 11,
+      headerBg: '#f5f8fb',
+      headerColor: '#52677d',
+      rowHoverBg: '#f4f9f8',
+      borderColor: '#d6e0ea',
+    },
   },
 }
 
@@ -55,7 +68,7 @@ export function PaginatedTable<TRow extends object>({
         loading={loading}
         locale={{ emptyText: empty }}
       />
-      <div className="border-t border-(--line) px-4 py-3">
+      <div className="border-t border-(--line) bg-(--paper) px-4 py-3">
         <Pagination
           aria-label={paginationLabel}
           align="end"
@@ -67,7 +80,7 @@ export function PaginatedTable<TRow extends object>({
           pageSizeOptions={pageSizeOptions}
           showSizeChanger={{ 'aria-label': '每页条数' }}
           showTotal={(count) => (
-            <span role="status">
+            <span role="status" className="text-xs text-(--muted)">
               共 {count} {countUnit}
             </span>
           )}

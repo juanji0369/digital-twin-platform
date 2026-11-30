@@ -184,7 +184,7 @@ function DraftEditor({
         <Alert tone={notice.bad ? 'error' : 'info'}>{notice.text}</Alert>
       )}
       <fieldset disabled={busy} className="min-w-0 space-y-4">
-        <Panel className="flex flex-wrap items-end justify-between gap-4 p-4">
+        <Panel className="sticky top-[61px] z-10 flex flex-wrap items-end justify-between gap-4 bg-(--paper)/95 p-4 backdrop-blur-sm">
           <div className="grid min-w-0 max-w-xl flex-1 basis-[min(100%,20rem)] grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3">
             <form.Field name="config.name">
               {(field) => (
@@ -219,7 +219,9 @@ function DraftEditor({
             </form.Field>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-(--muted) mr-2 text-sm">
+            <span
+              className={`mr-1 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${dirty ? 'border-amber-500/30 bg-amber-500/10 text-(--warning)' : 'border-(--line) bg-(--canvas) text-(--muted)'}`}
+            >
               {dirty ? '有未保存修改' : `发布版本 ${saved.version}`}
             </span>
             {dirty && (

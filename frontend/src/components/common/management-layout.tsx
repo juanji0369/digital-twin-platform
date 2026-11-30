@@ -5,32 +5,34 @@ import { Icon } from '@/components/common/icons'
 
 export function Management({ children }: { children: ReactNode }) {
   return (
-    <div className="grid min-h-dvh grid-cols-[212px_minmax(0,1fr)] bg-(--canvas)">
+    <div className="grid min-h-dvh grid-cols-1 bg-(--canvas) md:grid-cols-[224px_minmax(0,1fr)]">
       <SkipLink href="#management-main">跳到主要内容</SkipLink>
-      <aside className="bg-(--rail) px-3.5 pb-5 text-[#eef6fe] [--accent:#61dfcc] [--muted:#bfd0df]">
-        <Brand className="mx-3 min-h-[70px]">
-          <Icon name="activity" size={23} />
-          工业监控
-        </Brand>
-        <nav
-          aria-label="管理菜单"
-          className="grid gap-1.5 [--accent-soft:#243b4a] [--canvas:#243b4a]"
-        >
-          <ButtonLink to="/management/gateways" variant="navigation">
-            <Icon name="cpu" size={17} />
-            网关管理
-          </ButtonLink>
-          <ButtonLink to="/management/events" variant="navigation">
-            <Icon name="history" size={17} />
-            平台事件
-          </ButtonLink>
-        </nav>
+      <aside className="flex flex-col border-b border-white/10 bg-(--rail) px-3.5 py-3 text-[#eef6fe] [--accent:#38e8f5] [--muted:#9fb4c8] md:border-e md:border-b-0 md:pt-0 md:pb-6">
+        <div className="flex items-center justify-between gap-4 md:block">
+          <Brand className="mx-2 min-h-12 text-base md:mx-2.5 md:min-h-[68px]">
+            <Icon name="activity" size={22} />
+            工业监控
+          </Brand>
+          <nav
+            aria-label="管理菜单"
+            className="flex gap-1.5 [--accent-soft:rgb(56_232_245/0.12)] [--canvas:rgb(255_255_255/0.06)] md:mt-2 md:grid"
+          >
+            <ButtonLink to="/management/gateways" variant="navigation">
+              <Icon name="cpu" size={17} />
+              网关管理
+            </ButtonLink>
+            <ButtonLink to="/management/events" variant="navigation">
+              <Icon name="history" size={17} />
+              平台事件
+            </ButtonLink>
+          </nav>
+        </div>
       </aside>
       <div className="min-w-0">
         <Navigation />
         <main
           id="management-main"
-          className="mx-auto max-w-[1600px] p-[clamp(1.5rem,3vw,2.625rem)]"
+          className="mx-auto max-w-[1600px] p-[clamp(1.25rem,3vw,2.5rem)]"
           tabIndex={-1}
         >
           {children}

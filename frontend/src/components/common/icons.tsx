@@ -13,6 +13,11 @@ const paths: Record<string, ReactNode> = {
       <rect x="14" y="14" width="7" height="7" rx="1" />
     </>
   ),
+  list: (
+    <>
+      <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+    </>
+  ),
   edit: (
     <>
       <path d="M12 20H4V4h12v5m-2 13 2.5-.5 6-6-2-2-6 6L14 22Z" />
@@ -23,6 +28,12 @@ const paths: Record<string, ReactNode> = {
     <>
       <path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7" />
       <path d="M12 7v5l3 2" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M21 12a9 9 0 0 0-15.5-6.3L3 8m0-5v5h5" />
+      <path d="M3 12a9 9 0 0 0 15.5 6.3L21 16m0 5v-5h-5" />
     </>
   ),
   cpu: (
@@ -61,6 +72,18 @@ const paths: Record<string, ReactNode> = {
       <path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4" />
     </>
   ),
+  maximize: (
+    <>
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </>
+  ),
+  minimize: (
+    <>
+      <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" />
+    </>
+  ),
+  close: <path d="M18 6 6 18M6 6l12 12" />,
+  check: <path d="m5 12 5 5L20 7" />,
 }
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
   return (
