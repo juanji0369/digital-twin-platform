@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
@@ -93,15 +94,21 @@ func (s *Server) acceptSamples(st *connectivity.Stream, r *pb.CollectionReportRe
 	}
 	return nil
 }
-func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionReportReq, emptypb.Empty]) error {
-	return consume(s, raw, connectivity.Samples, func(st *connectivity.Stream, r *pb.CollectionReportReq) error {
-		return s.acceptSamples(st, r, false, nil)
+func (s *Server) consumeSamples(raw grpc.ClientStreamingServer[pb.CollectionReportReq, emptypb.Empty], method connectivity.Method) error {
+	return consume(s, raw, method, func(st *connectivity.Stream, r *pb.CollectionReportReq) error {
+		err := s.acceptSamples(st, r, method == connectivity.HistoricalSamples, nil)
+		if status.Code(err) == codes.InvalidArgument {
+			slog.Warn("丢弃格式错误的采集批次", "gatewayId", st.Gateway, "rpc", method, "timestamp", r.GetTimestamp(), "version", r.GetVersion(), "error", err)
+			return nil
+		}
+		return err
 	})
 }
+func (s *Server) ReportSamples(raw grpc.ClientStreamingServer[pb.CollectionReportReq, emptypb.Empty]) error {
+	return s.consumeSamples(raw, connectivity.Samples)
+}
 func (s *Server) ReportHistoricalSamples(raw grpc.ClientStreamingServer[pb.CollectionReportReq, emptypb.Empty]) error {
-	return consume(s, raw, connectivity.HistoricalSamples, func(st *connectivity.Stream, r *pb.CollectionReportReq) error {
-		return s.acceptSamples(st, r, true, nil)
-	})
+	return s.consumeSamples(raw, connectivity.HistoricalSamples)
 }
 func (s *Server) ReportPrioritySamples(raw grpc.BidiStreamingServer[pb.PrioritySampleReport, pb.PrioritySampleReceipt]) error {
 	return s.reporting(raw, connectivity.PrioritySamples, func(st *connectivity.Stream) error {
