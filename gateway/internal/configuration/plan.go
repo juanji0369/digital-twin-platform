@@ -54,14 +54,15 @@ func Prepare(c model.Configuration, version uint64) (map[string]Plan, error) {
 						return nil, err
 					}
 					parsed = append(parsed, drivers.Point{
-						SampleMeta: drivers.SampleMeta{
-							Version: version, Communication: comm.ID, Request: request,
-							PriorityReport: property.PriorityReport, ReportAllSamples: property.ReportAllSamples,
-						},
-						Device:        device.ID,
-						PropertyID:    property.ID,
-						TransformType: property.TransformType,
-						Options:       options,
+						Version:          version,
+						Communication:    comm.ID,
+						Request:          request,
+						PriorityReport:   property.PriorityReport,
+						ReportAllSamples: property.ReportAllSamples,
+						Device:           device.ID,
+						PropertyID:       property.ID,
+						TransformType:    property.TransformType,
+						Options:          options,
 					})
 				}
 				return parsed, nil
