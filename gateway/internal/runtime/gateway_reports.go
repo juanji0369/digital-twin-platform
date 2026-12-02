@@ -33,7 +33,7 @@ func (g *Gateway) accept(ctx context.Context, batch []drivers.Result) {
 		if g.closing && r.Request == "" {
 			continue
 		}
-		if r.Priority {
+		if r.PriorityReport {
 			g.priority.Add(r)
 		} else {
 			g.samples.Add(r)
@@ -140,7 +140,7 @@ func (g *Gateway) setConnection(id string, co *connection, device, code string) 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	// 重建连接后，同标识旧驱动的迟到回调应被丢弃。
-	if g.active[id] != co || co.ctx.Err() != nil {
+	if co.ctx.Err() != nil {
 		return
 	}
 	if g.status.SetConnection(id, device, code) {

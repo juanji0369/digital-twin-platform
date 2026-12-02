@@ -20,7 +20,7 @@ type RequestPlan struct {
 	Points  []drivers.Point
 }
 
-func Prepare(c model.Configuration) (map[string]Plan, error) {
+func Prepare(c model.Configuration, version uint64) (map[string]Plan, error) {
 	// 先把整份配置验证并转换为按连接组织的运行计划，再由调用方接触现有驱动。
 	plans := map[string]Plan{}
 	devices := map[string]bool{}
@@ -54,10 +54,14 @@ func Prepare(c model.Configuration) (map[string]Plan, error) {
 						return nil, err
 					}
 					parsed = append(parsed, drivers.Point{
-						Communication: comm.ID, Request: request, Device: device.ID,
-						PropertyID: property.ID, TransformType: property.TransformType,
-						PriorityReport: property.PriorityReport, ReportAllSamples: property.ReportAllSamples,
-						Options: options,
+						SampleMeta: drivers.SampleMeta{
+							Version: version, Communication: comm.ID, Request: request,
+							PriorityReport: property.PriorityReport, ReportAllSamples: property.ReportAllSamples,
+						},
+						Device:        device.ID,
+						PropertyID:    property.ID,
+						TransformType: property.TransformType,
+						Options:       options,
 					})
 				}
 				return parsed, nil

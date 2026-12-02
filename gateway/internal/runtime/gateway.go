@@ -36,7 +36,6 @@ type Gateway struct {
 	mu                                          sync.Mutex
 	config                                      model.Configuration
 	version                                     uint64
-	active                                      map[string]*connection
 	beforeApply                                 model.Snapshot
 	applying, closing, debounce, dirty, sending bool
 	latestSnapshot                              model.Snapshot
@@ -71,7 +70,6 @@ func New(ctx context.Context, opts Options, tasks *scheduler.Scheduler, protocol
 		scheduler:     tasks,
 		drivers:       protocols,
 		connections:   map[string]*connection{},
-		active:        map[string]*connection{},
 		status:        status.NewTracker(),
 	}
 	g.Cache = spool.New(ctx, opts.BusinessDir, g.cacheWriteResult)
@@ -80,7 +78,7 @@ func New(ctx context.Context, opts Options, tasks *scheduler.Scheduler, protocol
 
 func (g *Gateway) Start() uint64 {
 	cfg, version, readErr := configuration.Load(g.configDir, g.id)
-	plans, err := configuration.Prepare(cfg)
+	plans, err := configuration.Prepare(cfg, version)
 	// 本地配置校验失败时以空配置启动，等待平台重新下发。
 	if err != nil {
 		readErr = fmt.Errorf("%w: %v", configuration.ErrInvalid, err)

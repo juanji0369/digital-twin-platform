@@ -26,7 +26,7 @@ func (b *Buffer) Add(r drivers.Result) {
 		b.positions = make(map[sampleKey]int)
 	}
 	key := sampleKey{version: r.Version, device: r.Sample.DeviceID, communication: r.Communication, request: r.Request, property: r.Sample.PropertyID}
-	if r.ReportAll {
+	if r.ReportAllSamples {
 		key.timestamp = r.Sample.Timestamp
 	}
 	items := b.items.Pending()

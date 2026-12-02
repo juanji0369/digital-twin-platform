@@ -16,7 +16,7 @@ func TestPrepareMQTTBytePoint(t *testing.T) {
 		ID: "mqtt", Protocol: "MQTT", Config: json.RawMessage(`{"broker":"tcp://broker:1883","clientId":"gateway","timeout":1000}`),
 		Subscriptions: []model.Property{property},
 	}
-	plans, err := Prepare(model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{comm}}}})
+	plans, err := Prepare(model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{comm}}}}, 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestPrepareMQTTBytePoint(t *testing.T) {
 	}
 	v, code := point.Field([]byte("1.001"))
 	r := point.Result(1, v, code)
-	if r.Sample.PropertyID != property.ID || r.Sample.Value == nil || *r.Sample.Value != 1.001 || r.Sample.TransformType != "float64" || !r.Priority || !r.ReportAll {
+	if r.Sample.PropertyID != property.ID || r.Sample.Value == nil || *r.Sample.Value != 1.001 || r.Sample.TransformType != "float64" || r.Version != 7 || r.Communication != comm.ID || r.Request != "" || !r.PriorityReport || !r.ReportAllSamples {
 		t.Fatalf("样点或上报策略有误: %+v", r)
 	}
 	if r := point.Result(1, 3, ""); r.Sample.Code != "OUT_OF_RANGE" {

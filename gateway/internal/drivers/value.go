@@ -11,20 +11,21 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
-type Point struct {
-	Communication, Request           string
+type SampleMeta struct {
 	Version                          uint64
-	Device                           string
-	PropertyID, TransformType        string
+	Communication, Request           string
 	PriorityReport, ReportAllSamples bool
-	Options                          model.PointOptions
+}
+
+type Point struct {
+	SampleMeta
+	Device, PropertyID, TransformType string
+	Options                           model.PointOptions
 }
 
 type Result struct {
-	Version                uint64
-	Sample                 model.Sample
-	Priority, ReportAll    bool
-	Communication, Request string
+	SampleMeta
+	Sample model.Sample
 }
 
 func (p Point) Result(at uint64, value float64, code string) Result {
@@ -53,7 +54,7 @@ func (p Point) Result(at uint64, value float64, code string) Result {
 		}
 	}
 	// 结果携带采样时的配置版本、上报策略，避免配置更新后把旧样点按新规则发送。
-	return Result{Version: p.Version, Sample: s, Priority: p.PriorityReport, ReportAll: p.ReportAllSamples, Communication: p.Communication, Request: p.Request}
+	return Result{SampleMeta: p.SampleMeta, Sample: s}
 }
 
 func (p Point) Field(payload []byte) (float64, string) {

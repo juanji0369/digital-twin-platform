@@ -104,3 +104,45 @@ func (testReports) SendPriority(context.Context, *pb.CollectionReportReq) error 
 func (testReports) SendSnapshot(context.Context, *pb.StatusReportReq) error     { return nil }
 
 func (testReports) FinishSamples(context.Context, []*pb.CollectionReportReq) error { return nil }
+
+func TestRebuiltConnectionIgnoresOldStateCallback(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	tasks := scheduler.New(ctx, 1)
+	defer func() { cancel(); tasks.Wait() }()
+
+	var callbacks []drivers.Callbacks
+	g := runtime.New(ctx, runtime.Options{ConfigDir: t.TempDir(), DebounceDelay: time.Hour}, tasks, map[string]drivers.Constructor{
+		"MQTT": func(_ context.Context, _ model.ConnectionOptions, cb drivers.Callbacks) (drivers.Driver, error) {
+			callbacks = append(callbacks, cb)
+			cb.State("OK")
+			return constantDriver{cb}, nil
+		},
+	})
+	cfg := configuration.Empty("g")
+	cfg.Devices = []model.Device{{ID: "d", Communication: []model.Communication{{
+		ID: "MQTT:tcp://broker:1883:gateway", Protocol: "MQTT",
+		Subscriptions: []model.Property{{ID: "p", Config: json.RawMessage(`{"topic":"sensor","payloadType":"json","valuePath":"$.value"}`)}},
+	}}}}
+	comm := &cfg.Devices[0].Communication[0]
+	comm.Config = json.RawMessage(`{"broker":"tcp://broker:1883","clientId":"gateway","timeout":1000}`)
+	if err := g.ApplyConfig(ctx, cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+	// 修改认证会重建会话，通信 ID 仍相同。
+	comm.Config = json.RawMessage(`{"broker":"tcp://broker:1883","clientId":"gateway","timeout":1000,"username":"sensor"}`)
+	if err := g.ApplyConfig(ctx, cfg, 2); err != nil {
+		t.Fatal(err)
+	}
+	if len(callbacks) != 2 {
+		t.Fatalf("驱动创建次数 = %d，期望 2", len(callbacks))
+	}
+	callbacks[0].State("CONNECTION_ERROR")
+	if s := g.Snapshot(); s.Version != 2 || s.Status.ConnectionTotal != 1 || len(s.Status.ConnectionIssues) != 0 {
+		t.Fatalf("旧驱动的迟到故障影响了新连接: %+v", s)
+	}
+	callbacks[1].State("TIMEOUT")
+	callbacks[0].State("OK")
+	if issues := g.Snapshot().Status.ConnectionIssues; len(issues) != 1 || issues[0].Status != "TIMEOUT" {
+		t.Fatalf("新驱动的故障应保留: %+v", issues)
+	}
+}

@@ -41,7 +41,6 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			old.cancel()
 			delete(g.connections, id)
 			g.mu.Lock()
-			delete(g.active, id)
 			g.status.RemoveConnection(id)
 			g.mu.Unlock()
 			if old.driver != nil {
@@ -56,14 +55,8 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 	// 按新计划创建或复用连接，并为后续采集绑定新版本。
 	var total uint32
 	for id, p := range plans {
-		for i := range p.Subscriptions {
-			p.Subscriptions[i].Version = version
-		}
 		total += uint32(len(p.Subscriptions))
 		for _, r := range p.Requests {
-			for i := range r.Points {
-				r.Points[i].Version = version
-			}
 			total += uint32(len(r.Points))
 		}
 		co := g.connections[id]
@@ -73,7 +66,6 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			co = &connection{ctx: ctx, cancel: cancel, plan: p}
 			g.connections[id] = co
 			g.mu.Lock()
-			g.active[id] = co
 			g.status.SetConnection(id, p.Device, "UNKNOWN")
 			g.mu.Unlock()
 			g.openConnection(id, co, p)
@@ -128,7 +120,7 @@ func (g *Gateway) CurrentConfig() (model.Configuration, uint64) {
 
 func (g *Gateway) ApplyConfig(ctx context.Context, c model.Configuration, version uint64) error {
 	// 准备阶段只解析和校验配置，全部通过后才修改连接和调度。
-	plans, err := configuration.Prepare(c)
+	plans, err := configuration.Prepare(c, version)
 	if err != nil {
 		return err
 	}
