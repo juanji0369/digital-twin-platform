@@ -1,182 +1,469 @@
-# App 前端接口
+# 中心平台浏览器接口
 
-本文定义前端调用的 App HTTP 接口及 WebSocket 消息。请求和响应使用 JSON，时间为 Unix 毫秒，业务字段使用 camelCase。
-接口使用平台身份认证，并检查目标网关及数据的访问权限。网关通信使用 gRPC 双向流。
+HTTP 业务消息和 WebSocket 消息使用 JSON。时间戳使用 Unix 毫秒。
 
-## 通用结果
+## HTTP
 
-响应体使用以下联合结构：
+### 媒体类型与响应
 
-```typescript
-type ApiResult<T> =
-  | { code: 200; data: T }
-  | { code: number; message: string };
-```
+HTTP JSON 消息的媒体类型为 `application/json`。
 
-成功 code 固定为 200；失败 code 及含义见下表。HTTP 状态码表达请求处理结果。
-
-| code | 含义 |
-| --- | --- |
-| 200 | 查询、草稿保存或发布提交成功 |
-| 400 | 字段、参数或配置非法 |
-| 401 | 未认证 |
-| 403 | 无目标访问权限 |
-| 404 | 网关或查询目标不存在 |
-| 409 | 当前状态不支持操作 |
-| 429 | 处理资源不足 |
-| 500 | 平台处理或存储失败 |
-| 503 | 目标网关离线或服务暂不可用 |
-| 504 | 等待网关结果超时 |
-
-## 配置接口
-
-路径前缀为 `/api/gateway/{gatewayId}/config`。
-
-| 方法与路径 | 请求 | 成功响应 data |
-| --- | --- | --- |
-| GET `/draft` | 无 | DraftView |
-| PUT `/draft` | 完整 GatewayConfiguration | 保存后的 DraftView |
-| POST `/publish` | 无；提交当前已保存草稿 | PublishedView |
-| GET 空路径 | 无 | PublishedView |
-
-无独立草稿时，GET /draft 返回当前已发布配置。PUT 保存当前网关的完整草稿，devices、communication、properties 数组表示完整集合，不是增量；遗漏的对象从草稿中移除。配置编辑及按钮流程见[前端设计](./frontend.md#配置编辑)。
-发布时比较完整草稿与已发布配置；发布成功后保留对应草稿内容，失败时保留草稿供修改。
-App 发布时校验通信配置至少包含一个功能；存在空 properties 的通信配置时返回 400，保持已发布版本不变。删除或迁移最后一个功能时须同时移除空通信配置，Gateway 直接应用 App 已校验的配置。
-发布结果表示配置已提交，网关离线仍可发布；版本通知及等待由 App 配置发布流程处理。
-
-| 结构 | 字段 |
-| --- | --- |
-| GatewayConfiguration | gatewayId：字符串；reportInterval：正整数，默认 1000；devices：完整设备配置数组 |
-| DraftView | version：当前发布版本；config：GatewayConfiguration |
-| PublishedView | version：发布版本；config：GatewayConfiguration |
-
-设备、通信和功能字段遵循设备模型。HTTP 配置包含 remark、unit 等展示字段；生效版本由 App 管理。
-草稿中新建的设备或通信配置省略 id 时，由 App 保存时分配并在响应中返回；功能 id 必须由前端生成并随完整配置提交，缺失或同设备内重复时返回 400。App 保存草稿时校验标识及结构，发布时校验完整业务配置。ID 的唯一范围遵循设备模型。
-同设备内迁移通信配置时必须携带已有功能 ID。尚未发布配置时 version=0，首次发布为 1。
-
-## 运行状态
-
-`GET /api/gateway/{gatewayId}/status`
-
-| StatusView 字段 | 含义 |
-| --- | --- |
-| gatewayId | 网关 ID |
-| connection | online、offline、unknown；表示当前网关流连接状态 |
-| version | 当前发布版本 |
-| runtime | 最近网关状态快照，包含 timestamp、version、status；status 与 StatusResp 相同，含设备、连接、功能总数及非正常连接及存储状态；尚未收到时为空 |
-| deviceTotal | 当前配置中的设备总数 |
-
-runtime.status.connectionIssues 按当前配置提供 deviceId、communicationId、status、timestamp，包含 UNKNOWN 或异常连接，正常连接省略；runtime.status.storage 始终包含 configDatabase、collectionDatabase，每项提供 status 和 timestamp。字段含义与 StatusResp 一致。connection 为当前流状态，runtime 为最近快照，离线时保留快照及其生成时间。
-功能读数由最新记录的 value/code 独立派生，连接异常变化保持功能最新记录。
-
-## 采集历史
-
-`GET /api/gateway/{gatewayId}/history`
-
-| 查询参数 | 规则 |
-| --- | --- |
-| deviceId | 必填，设备 ID |
-| propertyId | 可重复传入；省略时查询该设备全部功能 |
-| from、to | 必填，左闭右开的采集时间范围，from < to |
-| pageSize | 必填，正整数 |
-| cursor | 首次省略，续页原样携带上一页 nextCursor |
-
-成功响应 data 为 HistoryPage：
-
-| 字段 | 含义 |
-| --- | --- |
-| data | HistoryRecord 数组，每项包含 recordId、sample、storedAt |
-| nextCursor | 下一页游标；空字符串表示结束 |
-
-sample 包含 deviceId、propertyId、timestamp、value、transformType 及 code；value 为零时保留零值。
-数值存在时输出 value，float32 可省略 transformType，float64 提供 transformType=float64；异常仅输出 code，不输出 value 和 transformType。
-历史不存在匹配记录时返回空数组，错误结果按通用状态码返回。续页保持筛选条件一致。
-同毫秒的多条历史记录分别返回。查询以 deviceId、propertyId 定位，功能在同设备内迁移通信配置时无需调整查询参数。
-
-## 网关状态变动历史
-
-`GET /api/gateway/{gatewayId}/status-history`
-
-App 校验访问权限后，通过当前网关流代理 StatusHistoryReq，查询 Gateway 本地已入库的状态变动历史。状态内容是查询主体，上报成功或失败仅为附带属性。
-
-| 查询参数 | 规则 |
-| --- | --- |
-| from、to | 必填，左闭右开的状态历史时间 occurredAt 范围，from < to |
-| pageSize | 必填，正整数 |
-| cursor | 首次省略，续页原样携带上一页 nextCursor，保持时间范围一致 |
-
-成功响应 data 为 StatusHistoryPage，包含 data：StatusHistoryRecord 数组及 nextCursor：字符串。主体字段为 eventId、gatewayId、occurredAt、version、connectionIssues、storageIssues、storedAt；附带的上报属性为 requestId、completedAt、success、failureReason。字段含义见[持久化结构](./database.md#gateway-状态变动历史)。
-occurredAt 为状态快照生成时间，具体状态项保留其状态开始时间。connectionIssues、storageIssues 保存快照的非正常部分，正常快照对应 [] 和 {}；恢复可从后续快照中对应异常消失判断。success 仅表示上报是否确认成功，与状态是否正常分别展示。
-记录按 occurredAt、eventId 稳定排序，空 nextCursor 表示结束；待写缓存不进入查询。App 直接转交网关查询结果，网关离线返回 503，超时返回 504，本地查询失败按业务结果映射。
-success 始终输出布尔值，失败时明确返回 false。
-
-## 业务事件
-
-`GET /api/gateway/{gatewayId}/events`
-
-| 查询参数 | 规则 |
-| --- | --- |
-| from、to | 必填，左闭右开的事件发生时间范围，from < to |
-| deviceId、propertyId、type | 可选筛选 |
-| pageSize | 必填，正整数 |
-| cursor | 首次省略，续页原样携带上一页 nextCursor |
-
-成功响应 data 为 EventPage，包含 data：EventRecord 数组及 nextCursor：字符串。
-EventRecord 按持久化事件结构输出 camelCase 字段；无关联对象时对应 ID 为 null，details 为结构化业务字段。
-事件按 occurredAt、eventId 稳定排序。空 nextCursor 表示结束，续页保持筛选条件一致。
-
-## WebSocket 实时订阅
-
-连接入口为同源 `/api/ws`，HTTPS 页面使用 wss。连接复用平台登录凭证，App 校验连接身份及每次订阅的网关访问权限。WebSocket 提供当前状态、最新读数及配置变化通知；配置保存、发布和历史查询使用上述 HTTP 接口。
-
-### 订阅与取消
-
-客户端连接成功后发送订阅请求，每个订阅对应一个网关，subscriptionId 在当前连接内唯一：
-
-```json
-{"type":"subscribe","subscriptionId":"sub_001","gatewayId":"gateway_001"}
-```
-
-取消时使用原标识：
-
-```json
-{"type":"unsubscribe","subscriptionId":"sub_001","gatewayId":"gateway_001"}
-```
-
-App 注册订阅后，先发送该订阅的 snapshot，再发送后续变化。注册、捕获当前视图和登记后续变化需要衔接，初始快照发送期间产生的变化保留到快照之后发送。取消后停止投递，客户端忽略已取消或旧连接的在途消息。
-
-### 服务端消息
-
-所有消息包含 type、subscriptionId、gatewayId 和 data，按同一连接的发送顺序处理。subscriptionId 和 gatewayId 对应原订阅，标识失效时不更新页面。
-
-| type | data | 含义 |
-| --- | --- | --- |
-| snapshot | status：StatusView；records：LatestRecordView[] | 初次订阅的当前运行状态及全部现有最新记录，无记录的功能不进入 records |
-| recordsChanged | records：LatestRecordView[] | 实际更新的功能最新记录，按功能标识更新对应项 |
-| runtimeChanged | runtime：StatusView.runtime | 完整替换网关运行快照及连接问题，包括异常恢复后的移除 |
-| connectionChanged | connection：online、offline 或 unknown | 网关与 App 的当前流连接状态变化 |
-| configChanged | version：当前发布版本 | 已发布配置变化，客户端重新读取已发布配置及运行状态；仅展示字段变化时也通知，version 可以不变 |
-| unsubscribed | 空对象 | 对应订阅已取消 |
-| error | code：数字；message：字符串 | 订阅或消息处理错误，错误码含义与 HTTP 通用结果一致 |
-
-LatestRecordView 包含 deviceId、propertyId、timestamp、reportedAt，及互斥的 value 或 code。timestamp 为采集时间，reportedAt 为批次上报时间；数值精度使用 transformType，float32 可省略，float64 显式提供，异常不提供数值及精度字段。正常零值照常传递。
-
-snapshot 替换对应网关的运行状态和最新记录集合，recordsChanged 只更新消息中的功能。配置删除后的当前功能集合由已发布配置决定，前端读取配置后清除已删除功能的当前记录；HTTP 返回的草稿不参与运行视图过滤。
+成功响应包含 `code` 和 `data`。以下为删除网关成功的响应示例。
 
 ```json
 {
-  "type": "recordsChanged",
-  "subscriptionId": "sub_001",
-  "gatewayId": "gateway_001",
+  "code": 200,
+  "data": {}
+}
+```
+
+失败响应包含状态码和错误说明。`code` 与 HTTP 状态码一致。
+
+```json
+{
+  "code": 400,
+  "message": "参数无效"
+}
+```
+
+### HTTP 状态码
+
+- `200` 请求成功
+- `400` 参数、字段或配置无效
+- `401` 登录凭据错误，或管理接口的登录 Cookie 缺失、无效或过期
+- `403` 来源不受信任
+- `404` 请求的资源不存在
+- `409` 网关 ID 重复或发布时无草稿
+- `429` 处理资源不足
+- `500` 服务端处理失败
+- `503` 网关离线或暂不可用
+- `504` 等待网关超时
+
+### 分页响应
+
+分页接口的响应 `data` 包含以下字段。
+
+- `list`（数组）。当前页记录。没有匹配记录或请求的页码超出范围时为 `[]`。
+- `page`（`integer`）。请求页码，从 1 开始。
+- `pageSize`（`integer`）。每页最多返回的记录数。
+- `total`（`integer`）。符合查询条件的记录总数。
+
+以下是采集历史第一页的响应示例。
+
+```json
+{
+  "code": 200,
   "data": {
-    "records": [
-      {"deviceId":"device_001","propertyId":"property_001","timestamp":1794355200000,"reportedAt":1794355200100,"value":0}
-    ]
+    "list": [],
+    "page": 1,
+    "pageSize": 1,
+    "total": 2
   }
 }
 ```
 
-### 断线与恢复
+### 管理端认证
 
-WebSocket 连接断开后，该连接上的订阅全部结束。重新连接使用新的 subscriptionId 建立订阅，通过 snapshot 重新获取当前视图；服务端不回放断线期间的历史消息。发送队列有界，按对象合并当前变化，慢连接无法继续消费时关闭连接，由重新订阅恢复。
-未认证时拒绝连接或结束已有会话，订阅无权限时返回 403 错误且不建立该订阅；错误消息关联原订阅标识。认证失效后客户端停止自动重连，登录恢复后重新建立连接。
+#### 登录
+
+`POST /api/management/login`。校验管理员账号和密码。
+
+**请求**
+
+- 请求体字段 `username`（`string`，必填）。管理员账号。
+- 请求体字段 `password`（`string`，必填）。管理员密码。
+
+**响应 `200 OK`**。`data` 为 `{}`。响应头 `Set-Cookie` 将签名后的 JWT 写入 `admin_token`，属性为 `Path=/api`、`HttpOnly`、`Secure`、`SameSite=Lax`，有效期与 JWT 一致。
+
+**错误响应**
+
+- `401` 账号或密码错误。
+
+#### 检查登录状态
+
+`GET /api/management/session`。返回当前登录的管理员账号。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+
+**响应 `200 OK`**。`data.username`（`string`）为当前管理员账号。
+
+#### 退出登录
+
+`POST /api/management/logout`。清除当前浏览器的管理员登录 Cookie。
+
+**请求**。请求体为空。
+
+**响应 `200 OK`**。`data` 为 `{}`。响应头 `Set-Cookie` 使用与登录时相同的名称及属性，将 `admin_token` 的 `Max-Age` 设为 `0`。
+
+### 网关登记
+
+#### 列出网关
+
+`GET /api/gateways`。分页返回 App 内存中的网关状态摘要，按网关 ID 升序排列。摘要由网关上报和 gRPC 流状态更新。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 查询参数 `page`（`integer`，可选）。页码，从 1 开始，默认 1。
+- 查询参数 `pageSize`（`integer`，必填）。每页记录数，范围为 1–1000。
+- 查询参数 `keyword`（`string`，可选）。匹配网关名称或 ID 中包含的文本。
+
+**响应 `200 OK`**。采用[分页响应](#分页响应)，`data.list` 每项为[网关状态摘要](structure/gateway-snapshot.md#网关状态app推送前端结构)。
+
+#### 创建网关
+
+`POST /api/gateways`。登记网关并返回接入凭据。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 请求体字段 `gatewayId`（`string`，必填）。1–64 字符。首字符为字母或数字，其余允许字母、数字、下划线和连字符。
+- 请求体字段 `name`（`string`，可选）。初始网关名称。
+
+**响应 `200 OK`**。以下字段位于 `data`。
+
+- `gatewayId`（`string`）。网关 ID。
+- `name`（`string`）。网关名称。
+- `token`（`string`）。接入凭据。
+
+**错误响应**
+
+- `409` 网关 ID 已登记。
+
+#### 轮换网关凭据
+
+`POST /api/gateways/{gatewayId}/token`。签发新凭据。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+
+**响应 `200 OK`**。以下字段位于 `data`。
+
+- `gatewayId`（`string`）。网关 ID。
+- `token`（`string`）。新接入凭据。
+
+**错误响应**
+
+- `404` 网关 ID 未找到。
+
+#### 删除网关
+
+`DELETE /api/gateways/{gatewayId}`。删除指定网关登记。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+
+**响应 `200 OK`**。`data` 为 `{}`。
+
+**错误响应**
+
+- `404` 网关 ID 未找到。
+
+### 配置
+
+请求体和响应中的 `GatewayConfiguration` 见[网关配置结构](structure/gateway-configuration.md)。
+
+#### 读取发布配置
+
+`GET /api/gateway/{gatewayId}/config`。读取平台当前发布的配置。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+
+**响应 `200 OK`**。以下字段位于 `data`。
+
+- `version`（`integer`）。平台发布版本。
+- `config`（`GatewayConfiguration`）。完整网关配置。
+
+#### 读取配置草稿
+
+`GET /api/gateway/{gatewayId}/config/draft`。读取已保存的草稿。无草稿时返回发布配置，`hasDraft` 为 `false`。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+
+**响应 `200 OK`**。以下字段位于 `data`。
+
+- `version`（`integer`）。平台发布版本。
+- `config`（`GatewayConfiguration`）。完整网关配置。
+- `hasDraft`（`boolean`）。是否存在已保存的草稿。
+
+#### 保存配置草稿
+
+`PUT /api/gateway/{gatewayId}/config/draft`。用请求中的完整配置覆盖该网关的草稿。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+- 请求体为 `GatewayConfiguration`。已有的设备、通信配置、采集请求和功能 ID 必填。
+
+**响应 `200 OK`**。以下字段位于 `data`。
+
+- `version`（`integer`）。平台发布版本。
+- `hasDraft`（`boolean`）。是否存在已保存的草稿。
+
+**错误响应**
+
+- `404` 网关未找到。
+
+#### 删除配置草稿
+
+`DELETE /api/gateway/{gatewayId}/config/draft`。删除草稿并返回当前发布配置。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+
+**响应 `200 OK`**。以下字段位于 `data`。
+
+- `version`（`integer`）。平台发布版本。
+- `config`（`GatewayConfiguration`）。完整网关配置。
+- `hasDraft`（`boolean`）。固定为 `false`。
+
+**错误响应**
+
+- `404` 网关未找到。
+
+#### 发布配置
+
+`POST /api/gateway/{gatewayId}/config/publish`。发布当前已保存的草稿。每台设备至少有一个通信配置，每个通信配置至少有一个功能，每条轮询请求至少有一个功能。成功后清除该网关的草稿，此时读取草稿返回已发布配置，`hasDraft` 为 `false`。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+
+**响应 `200 OK`**。以下字段位于 `data`。
+
+- `version`（`integer`）。平台发布版本。
+
+**错误响应**
+
+- `400` 配置校验失败，草稿可继续编辑。
+- `404` 网关未找到。
+- `409` 该网关没有已保存的草稿。
+
+### 网关查询
+
+App 通过 `SyncStatus` 代理当前运行状态查询。采集历史和状态快照历史直接查询 App 历史库。 [gRPC 接口](gRPC.md#rpc-一览)
+
+App 解析网关的 gRPC Protobuf 消息，将返回给浏览器的网关快照转换为 camelCase JSON。
+
+#### 查询网关运行状态
+
+`GET /api/gateway/{gatewayId}/status`。通过 `StatusReq` 读取网关当前运行快照。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+
+**响应 `200 OK`**。`data` 为 App 从 `StatusResp` 取得的[网关快照](structure/gateway-snapshot.md)，顶层字段为 `gatewayId`、`timestamp`、`version` 和 `status`。
+
+**错误响应**
+
+- `503` 网关离线或暂不可用。
+- `504` 等待网关超时。
+
+#### 查询状态变动历史
+
+`GET /api/gateway/{gatewayId}/status-history`。查询 App 已接收并保存的网关状态快照，按快照生成时间和记录标识排序。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+- 查询参数 `from`（`integer`，必填）。快照生成时间起点，包含。
+- 查询参数 `to`（`integer`，必填）。快照生成时间终点，排除。须大于 `from`。
+- 查询参数 `page`（`integer`，可选）。页码，从 1 开始，默认 1。
+- 查询参数 `pageSize`（`integer`，必填）。每页记录数，范围为 1–1000。
+
+**响应 `200 OK`**。采用[分页响应](#分页响应)，`data.list` 为[网关快照](structure/gateway-snapshot.md)列表，每项与运行状态接口的 `data` 结构一致。
+
+**错误响应**
+
+- `500` 历史查询失败。
+
+#### 查询采集历史
+
+`GET /api/gateway/{gatewayId}/history`。按设备查询 App 保存的采集记录，结果按采集时间和功能 ID 排序。同一功能在同一毫秒内只返回最后收到的采集结果。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+- 查询参数 `deviceId`（`string`，必填）。设备 ID。
+- 查询参数 `propertyId`（`string[]`，可选）。每项使用同名参数，例如 `propertyId=p1&propertyId=p2`。省略时查询该设备的全部功能。
+- 查询参数 `from`（`integer`，必填）。采集时间起点，包含。
+- 查询参数 `to`（`integer`，必填）。采集时间终点，排除。须大于 `from`。
+- 查询参数 `page`（`integer`，可选）。页码，从 1 开始，默认 1。
+- 查询参数 `pageSize`（`integer`，必填）。每页记录数，范围为 1–1000。
+
+**响应 `200 OK`**。采用[分页响应](#分页响应)，`data.list` 为 [`Sample[]`](structure/gateway-sample.md#采集数据结构)。
+
+查询示例
+
+`GET /api/gateway/gateway_001/history?deviceId=device_001&propertyId=property_001&from=1794355200000&to=1794358800000&page=1&pageSize=1`
+
+**错误响应**
+
+- `500` 历史查询失败。
+
+### App 业务事件
+
+#### 列出事件类型
+
+`GET /api/events/types`。一次返回 [App 事件结构](structure/app-event.md#事件类型)定义的全部类型，按类型名称升序排列。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+
+**响应 `200 OK`**。`data.list` 为 `string[]`。
+
+#### 查询业务事件
+
+`GET /api/events`。从 App 事件库按时间范围查询业务事件，按事件发生时间和事件 ID 排序。
+
+**请求**
+
+- Cookie `admin_token`（必填）。管理员登录凭据。
+- 查询参数 `type`（`string`，可选）。按完整的[事件类型](#列出事件类型)筛选。
+- 查询参数 `from`（`integer`，必填）。事件发生时间起点，包含。
+- 查询参数 `to`（`integer`，必填）。事件发生时间终点，排除。须大于 `from`。
+- 查询参数 `page`（`integer`，可选）。页码，从 1 开始，默认 1。
+- 查询参数 `pageSize`（`integer`，必填）。每页记录数，范围为 1–1000。
+
+**响应 `200 OK`**。采用[分页响应](#分页响应)，`data.list` 为 [`EventRecord[]`](structure/app-event.md)。
+
+### 大屏功能目录
+
+#### 列出可订阅功能
+
+`GET /api/dashboard/gateways/{gatewayId}/properties`。按设备列出网关已发布的采集功能，供大屏配置曲线。
+
+**请求**
+
+- 路径参数 `gatewayId`（`string`，必填）。目标网关 ID。
+
+**响应 `200 OK`**。以下字段位于 `data`。
+
+- `devices`（数组）。已有可订阅功能的设备列表，未发布配置或无可订阅功能时为 `[]`。
+  - `deviceId`（`string`）。设备 ID。
+  - `name`（`string`）。设备的展示备注，未填写时使用 `deviceId`。
+  - `properties`（数组）。该设备下各通信配置的采集功能。
+    - `propertyId`（`string`）。功能 ID。
+    - `name`（`string`）。功能的展示备注，未填写时使用 `propertyId`。
+
+**错误响应**
+
+- `404` 网关未登记。
+
+## WebSocket 实时推送
+
+### 连接握手
+
+浏览器通过同源 `wss` 连接 `/api/ws`，握手请求为 `GET /api/ws`。HTTP/1.1 握手成功返回 `101 Switching Protocols`。 [RFC 6455 §4](https://www.rfc-editor.org/rfc/rfc6455.html#section-4)
+
+### 消息格式
+
+客户端发送采集订阅，服务端推送网关登记、删除、采集批次和运行快照。每条 JSON 文本消息包含 `type`（`string`）和 `data`。客户端订阅消息的 `data` 为数组。服务端推送消息的 `data` 为对象。
+
+### 客户端发送
+
+#### 设置采集订阅（setSampleSubscriptions）
+
+每次发送当前连接的完整采集订阅列表。App 用新列表整体替换已有订阅，移除的网关或功能随即取消订阅，发送空数组取消全部采集订阅。App 在设置订阅时读取各订阅项的已发布展示乘数。网关的已发布配置内容变化后，App 自动刷新该网关现有订阅的展示乘数。后续匹配的上报使用当前订阅的乘数生成推送值。
+
+- `data`（数组，必填）。按网关分组的完整订阅列表。
+  - `gatewayId`（非空 `string`，必填）。网关 ID。
+  - `devices`（非空数组，必填）。该网关下的订阅设备列表。
+    - `deviceId`（非空 `string`，必填）。设备 ID。
+    - `properties`（非空 `string[]`，必填）。该设备下的功能 ID 列表，每项为非空字符串。
+
+```json
+{
+  "type": "setSampleSubscriptions",
+  "data": [
+    {
+      "gatewayId": "gateway_001",
+      "devices": [
+        {
+          "deviceId": "device_001",
+          "properties": ["property_001", "property_002"]
+        }
+      ]
+    }
+  ]
+}
+```
+
+### 服务端发送
+
+#### 网关运行快照（snapshot）
+
+连接建立时，App 逐条发送当前登记网关的状态摘要。新网关登记成功后，App 向所有已连接客户端推送该网关的初始摘要，连接及存储状态为 `unknown`，各项计数为 0。网关状态摘要更新时，App 向所有连接推送该网关的新摘要。客户端按 `gatewayId` 更新或新增网关项。消息字段和示例见[网关状态app推送前端结构](structure/gateway-snapshot.md#网关状态app推送前端结构)。
+
+#### 网关登记（gatewayCreated）
+
+网关登记成功后推送。
+
+```json
+{
+  "type": "gatewayCreated",
+  "gatewayId": "gateway_001",
+  "data": {}
+}
+```
+
+#### 网关删除（gatewayDeleted）
+
+网关删除成功后推送。客户端移除该网关及其缓存数据。
+
+```json
+{
+  "type": "gatewayDeleted",
+  "gatewayId": "gateway_001",
+  "data": {}
+}
+```
+
+#### 采集上报（samplesReported）
+
+`data` 包含网关上报批次的 `timestamp` 和当前连接订阅的 `samples` 数组。每条推送样本包含所属设备的 `deviceId`、功能的 `propertyId`、App 解析后的样点 `timestamp` 和[上报结果字段](structure/gateway-sample.md#采集数据上报结构)。其中 `value` 为 App 使用当前订阅的展示乘数计算的[展示值](app.md#展示值处理)。无匹配样本时跳过推送。
+
+```json
+{
+  "type": "samplesReported",
+  "gatewayId": "gateway_001",
+  "data": {
+    "timestamp": 1794355200100,
+    "samples": [
+      {
+        "deviceId": "device_001",
+        "propertyId": "property_001",
+        "timestamp": 1794355200010,
+        "value": 0
+      },
+      {
+        "deviceId": "device_001",
+        "propertyId": "property_002",
+        "timestamp": 1794355200100,
+        "code": "OUT_OF_RANGE"
+      }
+    ]
+  }
+}
+```

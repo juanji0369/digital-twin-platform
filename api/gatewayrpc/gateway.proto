@@ -1,0 +1,146 @@
+syntax = "proto3";
+package monitoring;
+import "google/protobuf/empty.proto";
+option go_package = "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc";
+
+service GatewayService {
+  rpc WatchConfigVersion(google.protobuf.Empty) returns (stream ConfigVersionNotification);
+  rpc GetConfigDelta(ConfigReq) returns (ConfigResp);
+  rpc ReportSamples(stream CollectionReportReq) returns (google.protobuf.Empty);
+  rpc SyncStatus(stream GatewayStatusMessage) returns (stream AppStatusMessage);
+  rpc ReportPrioritySamples(stream PrioritySampleReport) returns (stream PrioritySampleReceipt);
+  rpc ReportHistoricalSamples(stream CollectionReportReq) returns (google.protobuf.Empty);
+  rpc ReportStatusSnapshots(stream StatusReportReq) returns (google.protobuf.Empty);
+  rpc ReportHistoricalStatusSnapshots(stream StatusReportReq) returns (google.protobuf.Empty);
+  rpc ReportDiagnosticLogs(stream DiagnosticLog) returns (google.protobuf.Empty);
+}
+
+message ConfigReq {
+  string gateway_id = 1;
+  uint64 timestamp = 2;
+  uint64 version = 3;
+}
+
+message ConfigResp {
+  uint64 timestamp = 1;
+  uint64 base_version = 2;
+  uint64 version = 3;
+  repeated string ignore = 4;
+  repeated DeviceConfig devices = 5;
+  uint32 report_interval = 6;
+}
+
+message DeviceConfig {
+  string id = 1;
+  string gateway_id = 2;
+  repeated CommunicationConfig communication = 3;
+  reserved 4;
+  repeated string ignore_communication_ids = 5;
+}
+
+message CommunicationConfig {
+  string id = 1;
+  Protocol protocol = 2;
+  string config_json = 3;
+  reserved 4;
+  repeated PropertyConfig subscriptions = 5;
+  repeated string ignore_subscription_ids = 6;
+  repeated CollectionRequestConfig requests = 7;
+  repeated string ignore_request_ids = 8;
+}
+
+message CollectionRequestConfig {
+  string id = 1;
+  uint32 sampling_interval = 2;
+  string config_json = 3;
+  repeated PropertyConfig properties = 4;
+}
+
+message PropertyConfig {
+  string id = 1;
+  reserved 2;
+  TransformType transform_type = 3;
+  reserved 4;
+  optional bool report_all_samples = 6;
+  optional bool priority_report = 7;
+  string config_json = 5;
+}
+
+enum Protocol {
+  PROTOCOL_UNSPECIFIED = 0;
+  MODBUS_TCP = 1;
+  MQTT = 2;
+  OPC_UA = 3;
+  TCP = 4;
+  TCP_CLIENT = 5;
+}
+
+enum TransformType {
+  FLOAT32 = 0;
+  FLOAT64 = 1;
+}
+
+message StatusReportReq {
+  string gateway_id = 1; // 上报网关标识。
+  reserved 2, 4;
+  reserved "batch_id", "records";
+  uint64 timestamp = 3; // 完整快照生成时间。
+  uint64 version = 5; // 快照对应的生效配置版本。
+  RuntimeStatus status = 6; // 当前配置总数、非正常连接及存储状态。
+}
+
+message ConnectionIssue {
+  string device_id = 1; // 所属设备标识。
+  string communication_id = 2; // 通信配置标识。
+  reserved 3, 5;
+  reserved "code", "message";
+  reserved 4;
+  string status = 6; // UNKNOWN 或连接异常语义码；正常连接不进入列表。
+}
+
+message StatusReq {
+  uint64 timestamp = 1;
+}
+
+message StatusResp {
+  string gateway_id = 1; // 被查询网关标识。
+  uint64 timestamp = 2; // 本次状态读取时间，Unix 毫秒。
+  uint64 version = 3; // 当前生效配置版本。
+  RuntimeStatus status = 4; // 当前配置总数、非正常连接及存储状态。
+}
+
+message RuntimeStatus {
+  reserved 1, 2, 3, 4, 6, 7, 10;
+  reserved "devices", "device_communications", "collection", "errors", "connection_errors";
+  uint32 device_total = 5; // 当前生效配置中的设备总数。
+  uint32 connection_total = 8; // 当前通信配置总数，含尚未连接的配置。
+  uint32 property_total = 9; // 当前生效配置中的功能总数。
+  repeated ConnectionIssue connection_issues = 11; // 当前全部 UNKNOWN 或异常连接。
+  reserved 12;
+  string collection_database = 13; // SQLite 补传缓存状态。
+}
+
+message ConfigVersionNotification { uint64 timestamp = 1; uint64 version = 2; }
+message CollectionReportReq { uint64 timestamp = 1; uint64 version = 2; reserved 3; repeated DeviceSamples devices = 4; }
+message DeviceSamples { string device_id = 1; repeated ReportSample samples = 2; }
+message ReportSample {
+  reserved 1;
+  optional uint64 timestamp = 6;
+  string property_id = 2;
+  oneof result {float value = 3; double value_float64 = 4; string code = 5;}
+}
+message GatewayStatusMessage {
+  string request_id = 1; uint32 code = 2;
+  reserved 3;
+  StatusResp status_resp = 4;
+}
+message AppStatusMessage { string request_id = 1; StatusReq status_req = 2; }
+message PrioritySampleReport {
+  string batch_id = 1;
+  CollectionReportReq report = 2;
+}
+message PrioritySampleReceipt { string batch_id = 1; }
+message DiagnosticLog {
+  uint64 timestamp = 1;
+  string json_line = 2;
+}
