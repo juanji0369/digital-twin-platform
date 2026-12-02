@@ -76,6 +76,15 @@ func (s *Scheduler) signal() {
 }
 
 func (s *Scheduler) Schedule(t Task, delay time.Duration) {
+	s.schedule(t, delay, false)
+}
+
+// SchedulePoll 注册或更新轮询。周期相同时沿用原到期时间，在途读取继续使用派发时的闭包。
+func (s *Scheduler) SchedulePoll(t Task) {
+	s.schedule(t, t.Interval, true)
+}
+
+func (s *Scheduler) schedule(t Task, delay time.Duration, keepPollDeadline bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx.Err() != nil || s.paused {
@@ -83,6 +92,10 @@ func (s *Scheduler) Schedule(t Task, delay time.Duration) {
 	}
 	// 任务 ID 是注册键。再次注册同名任务会更新执行内容和下次到期时间。
 	if current := s.tasks[t.ID]; current != nil {
+		if keepPollDeadline && current.task.Interval == t.Interval {
+			current.task.Run = t.Run
+			return
+		}
 		current.task = t
 		current.next = time.Now().Add(delay)
 		// 已入堆的任务立即调整位置，在途周期任务完成后会按新参数重新入堆。
@@ -95,16 +108,6 @@ func (s *Scheduler) Schedule(t Task, delay time.Duration) {
 		heap.Push(&s.q, e)
 	}
 	s.signal()
-}
-
-// UpdateRun 保留下次轮询时间；已经派发的读取继续使用启动时的版本。
-func (s *Scheduler) UpdateRun(id string, run func(context.Context)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.tasks[id]; e != nil {
-		// 只改注册任务的函数。派发时已复制任务内容，在途执行不会跟着改变。
-		e.task.Run = run
-	}
 }
 
 func (s *Scheduler) Remove(id string) <-chan struct{} { return s.remove(id, true) }

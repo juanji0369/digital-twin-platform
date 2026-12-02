@@ -67,7 +67,6 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			total += uint32(len(r.Points))
 		}
 		co := g.connections[id]
-		var previous map[string]configuration.RequestPlan
 		if co == nil {
 			// 新连接继承设备停机信号，也能在单独移除时通过自己的 cancel 停止。
 			ctx, cancel := context.WithCancel(g.deviceCtx)
@@ -79,14 +78,13 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			g.mu.Unlock()
 			g.openConnection(id, co, p)
 		} else {
-			previous = co.plan.Requests
 			if updater, ok := co.driver.(drivers.ConnectionUpdater); ok && co.plan.Options.HotSettingsChanged(p.Options) {
 				updater.UpdateConnection(p.Options)
 			}
 			co.plan = p
 		}
 		if co.driver != nil {
-			g.configureCollection(id, co, previous)
+			g.configureCollection(id, co)
 		}
 	}
 	g.mu.Lock()
@@ -173,7 +171,7 @@ func requestTaskID(device, communication, request string) string {
 	raw, _ := json.Marshal([3]string{device, communication, request})
 	return "poll:" + string(raw)
 }
-func (g *Gateway) configureCollection(id string, co *connection, previous map[string]configuration.RequestPlan) {
+func (g *Gateway) configureCollection(id string, co *connection) {
 	plan := co.plan
 	if subscriber, ok := co.driver.(drivers.PointSubscriber); ok {
 		subscriber.Update(plan.Subscriptions)
@@ -188,20 +186,10 @@ func (g *Gateway) configureCollection(id string, co *connection, previous map[st
 				defer cancel()
 				driver.PollRequest(requestCtx, r.Options, r.Points)
 			}}
-			old, exists := previous[key]
-			g.registerPoll(task, exists && old.Options.SamplingInterval == r.Options.SamplingInterval)
+			g.scheduler.SchedulePoll(task)
 		}
 	}
 }
-func (g *Gateway) registerPoll(task scheduler.Task, keepDeadline bool) {
-	// 采集项配置兼容时保留原截止时间，仅更新下一次执行使用的闭包。
-	if keepDeadline {
-		g.scheduler.UpdateRun(task.ID, task.Run)
-	} else {
-		g.scheduler.Schedule(task, task.Interval)
-	}
-}
-
 func (g *Gateway) retryConnections(ctx context.Context) {
 	ticker := time.NewTicker(g.retry)
 	defer ticker.Stop()
@@ -222,7 +210,7 @@ func (g *Gateway) retryConnections(ctx context.Context) {
 				if co.driver == nil {
 					continue
 				}
-				g.configureCollection(id, co, nil)
+				g.configureCollection(id, co)
 			}
 		}
 		g.configMu.Unlock()
