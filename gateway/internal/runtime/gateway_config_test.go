@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
@@ -104,6 +105,109 @@ func (testReports) SendPriority(context.Context, *pb.CollectionReportReq) error 
 func (testReports) SendSnapshot(context.Context, *pb.StatusReportReq) error     { return nil }
 
 func (testReports) FinishSamples(context.Context, []*pb.CollectionReportReq) error { return nil }
+
+type gatedPollDriver struct {
+	cb      drivers.Callbacks
+	started chan<- struct{}
+	release <-chan struct{}
+}
+
+func (d gatedPollDriver) PollRequest(ctx context.Context, request model.RequestOptions, points []drivers.Point) {
+	select {
+	case d.started <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	select {
+	case <-d.release:
+		d.cb.Batch(ctx, []drivers.Result{points[0].Result(model.Now(), float64(request.StartAddress), "")})
+	case <-ctx.Done():
+	}
+}
+
+func (gatedPollDriver) Close() {}
+
+func TestInFlightPollKeepsVersionAcrossConfigUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		tasks := scheduler.New(ctx, 1)
+		defer func() { cancel(); tasks.Wait() }()
+
+		started := make(chan struct{}, 1)
+		release := make(chan struct{})
+		opened := 0
+		g := runtime.New(ctx, runtime.Options{ConfigDir: t.TempDir()}, tasks, map[string]drivers.Constructor{
+			"MODBUS_TCP": func(_ context.Context, _ model.ConnectionOptions, cb drivers.Callbacks) (drivers.Driver, error) {
+				opened++
+				return gatedPollDriver{cb: cb, started: started, release: release}, nil
+			},
+		})
+		reports := make(testReports, 2)
+		g.Reports = reports
+
+		cfg := configuration.Empty("g")
+		cfg.ReportInterval = 50
+		cfg.Devices = []model.Device{{
+			ID: "d",
+			Communication: []model.Communication{{
+				ID:       "MODBUS_TCP:localhost:502",
+				Protocol: "MODBUS_TCP",
+				Config:   json.RawMessage(`{"host":"localhost","port":502,"timeout":1000}`),
+				Requests: []model.CollectionRequest{{
+					ID:               "read",
+					SamplingInterval: 100,
+					Config:           json.RawMessage(`{"slaveId":1,"functionCode":3,"startAddress":1,"quantity":1}`),
+					Properties: []model.Property{{
+						ID:     "p",
+						Config: json.RawMessage(`{"offset":0,"dataType":"int16","byteOrder":"AB"}`),
+					}},
+				}},
+			}},
+		}}
+		if err := g.ApplyConfig(ctx, cfg, 1); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		select {
+		case <-started:
+		default:
+			t.Fatal("旧版本的轮询未启动")
+		}
+
+		// 保持同一连接和采样周期，只修改请求地址。新配置生效后再放行第一次轮询。
+		request := &cfg.Devices[0].Communication[0].Requests[0]
+		request.Config = json.RawMessage(`{"slaveId":1,"functionCode":3,"startAddress":2,"quantity":1}`)
+		if err := g.ApplyConfig(ctx, cfg, 2); err != nil {
+			t.Fatal(err)
+		}
+		if opened != 1 {
+			t.Fatalf("配置更新后共创建了 %d 个连接，期望 1 个", opened)
+		}
+		close(release)
+		synctest.Wait()
+
+		assertReport := func(version uint64, value float32) {
+			t.Helper()
+			select {
+			case report := <-reports:
+				if report.Version != version || len(report.Devices) != 1 || len(report.Devices[0].Samples) != 1 ||
+					report.Devices[0].Samples[0].GetValue() != value {
+					t.Fatalf("期望版本 %d、值 %v 的采集上报，实际为 %v", version, value, report)
+				}
+			default:
+				t.Fatalf("未收到版本 %d 的采集上报", version)
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+		synctest.Wait()
+		assertReport(1, 1)
+
+		time.Sleep(100 * time.Millisecond)
+		synctest.Wait()
+		assertReport(2, 2)
+	})
+}
 
 func TestRebuiltConnectionIgnoresOldStateCallback(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
