@@ -43,7 +43,7 @@ func TestConversionPreservesZeroAndQuality(t *testing.T) {
 		t.Fatalf("word order %v %q", value, code)
 	}
 	value, code = jsonField([]byte(`{"values":[{"n":0},{"n":12}]}`), "$.values[0].n")
-	p := Point{Device: "d", Property: model.Property{ID: "p"}}
+	p := Point{Device: "d", PropertyID: "p"}
 	result := p.Result(model.Now(), value, code)
 	if result.Sample.Value == nil || *result.Sample.Value != 0 {
 		t.Fatalf("zero result %+v", result)
@@ -58,7 +58,7 @@ func TestConversionPreservesZeroAndQuality(t *testing.T) {
 
 func TestTextFieldOverflow(t *testing.T) {
 	from, to := uint32(0), uint32(5)
-	p := Point{Options: model.PointOptions{ByteFrom: &from, ByteTo: &to, DataType: "text"}}
+	p := Point{Options: model.PointOptions{ByteField: &model.ByteFieldOptions{ByteFrom: &from, ByteTo: &to, DataType: "text"}}}
 	if _, code := p.Field([]byte("1e999")); code != "CONVERSION_ERROR" {
 		t.Fatal(code)
 	}

@@ -50,12 +50,12 @@ func (d *modbusDevice) PollRequest(ctx context.Context, o model.RequestOptions, 
 		var value float64
 		quality := code
 		if quality == "" {
-			offset := int(p.Options.Offset)
+			offset := int(p.Options.Modbus.Offset)
 			if o.FunctionCode <= 2 {
 				value = float64((data[offset/8] >> uint(offset%8)) & 1)
 			} else {
 				start := offset * 2
-				value, quality = decode(data[start:start+model.Size(p.Options.DataType)], p.Options.DataType, p.Options.ByteOrder)
+				value, quality = decode(data[start:start+model.Size(p.Options.Modbus.DataType)], p.Options.Modbus.DataType, p.Options.Modbus.ByteOrder)
 			}
 		}
 		batch = append(batch, p.Result(at, value, quality))

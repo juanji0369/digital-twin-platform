@@ -138,9 +138,9 @@ func (d *mqttDevice) run() {
 		topics := map[string]byte{}
 		points := d.load()
 		for _, p := range points {
-			t := p.Options.Topic
-			if qos, ok := topics[t]; !ok || p.Options.QOS > qos {
-				topics[t] = p.Options.QOS
+			t := p.Options.MQTT.Topic
+			if qos, ok := topics[t]; !ok || p.Options.MQTT.QOS > qos {
+				topics[t] = p.Options.MQTT.QOS
 			}
 		}
 		// 逐项撤销已删除的主题，只有 Broker 确认后才从本地订阅表移除。
@@ -201,7 +201,7 @@ func (d *mqttDevice) subscribe(updates, current map[string]byte, points []Point)
 	at := model.Now()
 	var results []Result
 	for _, p := range points {
-		if failed[p.Options.Topic] {
+		if failed[p.Options.MQTT.Topic] {
 			results = append(results, p.Result(at, 0, "SUBSCRIPTION_ERROR"))
 		}
 	}
@@ -231,13 +231,13 @@ func (d *mqttDevice) consume(_ mqtt.Client, message mqtt.Message) {
 	rejected := d.rejected
 	d.rejectedMu.RUnlock()
 	for _, p := range d.load() {
-		if rejected[p.Options.Topic] || !matchTopic(p.Options.Topic, message.Topic()) {
+		if rejected[p.Options.MQTT.Topic] || !matchTopic(p.Options.MQTT.Topic, message.Topic()) {
 			continue
 		}
 		var value float64
 		var code string
-		if p.Options.PayloadType == "json" {
-			value, code = jsonField(message.Payload(), p.Options.ValuePath)
+		if p.Options.MQTT.PayloadType == "json" {
+			value, code = jsonField(message.Payload(), p.Options.MQTT.ValuePath)
 		} else {
 			value, code = p.Field(message.Payload())
 		}

@@ -61,7 +61,7 @@ func TestTCPClientRequestBatchesAndReconnects(t *testing.T) {
 	offset := [3]uint32{0, 1, 2}
 	var points []Point
 	for i, id := range []string{"p", "q"} {
-		points = append(points, Point{Version: 7, Device: "d", Property: model.Property{ID: id}, Options: model.PointOptions{ByteFrom: &offset[i], ByteTo: &offset[i+1], DataType: "text"}})
+		points = append(points, Point{Version: 7, Device: "d", PropertyID: id, Options: model.PointOptions{ByteField: &model.ByteFieldOptions{ByteFrom: &offset[i], ByteTo: &offset[i+1], DataType: "text"}}})
 	}
 	for _, command := range []byte("ABCD") {
 		framing := model.Framing{Mode: "fixedLength", FrameLength: 2, MaxFrameLength: 2}

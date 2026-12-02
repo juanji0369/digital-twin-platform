@@ -72,8 +72,8 @@ func TestMQTTPartialSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	driver.(PointSubscriber).Update([]Point{{Property: model.Property{ID: "accepted"}, Options: model.PointOptions{Topic: "allowed", QOS: 1}},
-		{Property: model.Property{ID: "failed"}, Options: model.PointOptions{Topic: "rejected"}}})
+	driver.(PointSubscriber).Update([]Point{{PropertyID: "accepted", Options: model.PointOptions{MQTT: &model.MQTTPointOptions{Topic: "allowed", QOS: 1}}},
+		{PropertyID: "failed", Options: model.PointOptions{MQTT: &model.MQTTPointOptions{Topic: "rejected"}}}})
 	select {
 	case batch := <-reports:
 		if len(batch) != 1 || batch[0].Sample.PropertyID != "failed" || batch[0].Sample.Code != "SUBSCRIPTION_ERROR" {

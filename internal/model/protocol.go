@@ -69,16 +69,66 @@ func (o ConnectionOptions) TCPDeviceAddress() (netip.AddrPort, error) {
 	return netip.AddrPortFrom(ip.Unmap(), port), nil
 }
 
-type PointOptions struct {
-	Offset                        uint16
-	DataType, ByteOrder, Encoding string
-	ValidRange                    *Range
-	Topic                         string
-	QOS                           uint8
-	PayloadType, ValuePath        string
+type ModbusPointOptions struct {
+	Offset              uint16
+	DataType, ByteOrder string
+}
+
+type ByteFieldOptions struct {
 	ByteFrom, ByteTo              *uint32
-	NodeID                        string
-	PublishingInterval            uint32
+	DataType, ByteOrder, Encoding string
+}
+
+type MQTTPointOptions struct {
+	Topic                  string
+	QOS                    uint8
+	PayloadType, ValuePath string
+}
+
+type OPCUAPointOptions struct {
+	NodeID             string
+	PublishingInterval uint32
+}
+
+// 运行时只保留当前协议需要的参数。TCP 和 MQTT 的字节载荷共用字段解码规则。
+type PointOptions struct {
+	ValidRange *Range
+	Modbus     *ModbusPointOptions
+	ByteField  *ByteFieldOptions
+	MQTT       *MQTTPointOptions
+	OPCUA      *OPCUAPointOptions
+}
+
+func ParsePointOptions(protocol string, raw json.RawMessage) (PointOptions, error) {
+	switch protocol {
+	case "TCP", "TCP_CLIENT":
+		o, err := DecodeOptions[struct {
+			ByteFieldOptions
+			ValidRange *Range
+		}](raw)
+		return PointOptions{ByteField: &o.ByteFieldOptions, ValidRange: o.ValidRange}, err
+	case "MODBUS_TCP":
+		o, err := DecodeOptions[struct {
+			ModbusPointOptions
+			ValidRange *Range
+		}](raw)
+		return PointOptions{Modbus: &o.ModbusPointOptions, ValidRange: o.ValidRange}, err
+	case "OPC_UA":
+		o, err := DecodeOptions[struct {
+			OPCUAPointOptions
+			ValidRange *Range
+		}](raw)
+		return PointOptions{OPCUA: &o.OPCUAPointOptions, ValidRange: o.ValidRange}, err
+	case "MQTT":
+		o, err := DecodeOptions[struct {
+			MQTTPointOptions
+			*ByteFieldOptions
+			ValidRange *Range
+		}](raw)
+		return PointOptions{MQTT: &o.MQTTPointOptions, ByteField: o.ByteFieldOptions, ValidRange: o.ValidRange}, err
+	default:
+		return PointOptions{}, fmt.Errorf("未知协议 %q", protocol)
+	}
 }
 
 func DecodeOptions[T any](raw json.RawMessage) (T, error) {
@@ -219,19 +269,20 @@ func ParseRequest(protocol string, r CollectionRequest) (RequestOptions, error) 
 }
 
 func validatePoint(protocol string, frame Framing, req *RequestOptions, p Property) error {
-	o, err := DecodeOptions[PointOptions](p.Config)
+	options, err := ParsePointOptions(protocol, p.Config)
 	if err != nil {
 		return err
 	}
 	if p.TransformType != "" && p.TransformType != "float32" && p.TransformType != "float64" {
 		return fmt.Errorf("精度非法")
 	}
-	if r := o.ValidRange; r != nil && (r.Min != nil && !Finite(*r.Min) || r.Max != nil && !Finite(*r.Max) ||
+	if r := options.ValidRange; r != nil && (r.Min != nil && !Finite(*r.Min) || r.Max != nil && !Finite(*r.Max) ||
 		r.Min != nil && r.Max != nil && *r.Min > *r.Max) {
 		return fmt.Errorf("有效范围非法")
 	}
 	switch protocol {
 	case "MODBUS_TCP":
+		o := options.Modbus
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(p.Config, &fields)
 		width := Size(o.DataType) / 2
@@ -247,12 +298,14 @@ func validatePoint(protocol string, frame Framing, req *RequestOptions, p Proper
 			return fmt.Errorf("功能取值超出请求范围或缺少偏移")
 		}
 	case "OPC_UA":
+		o := options.OPCUA
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(p.Config, &fields)
 		if o.NodeID == "" || fields["publishingInterval"] != nil && (req != nil || o.PublishingInterval == 0) {
 			return fmt.Errorf("OPC UA 节点或发布间隔非法")
 		}
 	case "MQTT":
+		o := options.MQTT
 		if o.Topic == "" || o.QOS > 2 {
 			return fmt.Errorf("MQTT topic 或 qos 非法")
 		}
@@ -274,7 +327,8 @@ func validatePoint(protocol string, frame Framing, req *RequestOptions, p Proper
 		}
 		fallthrough
 	case "TCP", "TCP_CLIENT":
-		if o.ByteFrom == nil || o.ByteTo == nil || *o.ByteFrom >= *o.ByteTo {
+		o := options.ByteField
+		if o == nil || o.ByteFrom == nil || o.ByteTo == nil || *o.ByteFrom >= *o.ByteTo {
 			return fmt.Errorf("字段字节范围非法")
 		}
 		if protocol != "MQTT" && (*o.ByteTo > frame.MaxFrameLength || frame.Mode == "fixedLength" && *o.ByteTo > frame.FrameLength) {

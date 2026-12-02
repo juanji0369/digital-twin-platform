@@ -63,7 +63,7 @@ func (d *opcDevice) PollRequest(ctx context.Context, _ model.RequestOptions, poi
 	codes := make([]string, len(points))
 	values := make([]float64, len(points))
 	for i, p := range points {
-		id, err := ua.ParseNodeID(p.Options.NodeID)
+		id, err := ua.ParseNodeID(p.Options.OPCUA.NodeID)
 		if err != nil {
 			codes[i] = "DECODE_ERROR"
 			continue
@@ -76,7 +76,7 @@ func (d *opcDevice) PollRequest(ctx context.Context, _ model.RequestOptions, poi
 		for j, i := range positions {
 			codes[i] = code
 			if code == "" {
-				values[i], codes[i] = opcValue(points[i].Options.NodeID, results[j])
+				values[i], codes[i] = opcValue(points[i].Options.OPCUA.NodeID, results[j])
 			}
 		}
 	}
@@ -288,16 +288,16 @@ func (d *opcDevice) closeClient(client *opcua.Client) {
 }
 
 type opcSubscription struct {
-	options model.PointOptions
+	options model.OPCUAPointOptions
 	cancel  context.CancelFunc
 	done    chan struct{}
 }
 
-func sameMonitor(a, b model.PointOptions) bool {
+func sameMonitor(a, b model.OPCUAPointOptions) bool {
 	return a.NodeID == b.NodeID && publishingInterval(a) == publishingInterval(b)
 }
 
-func publishingInterval(p model.PointOptions) time.Duration {
+func publishingInterval(p model.OPCUAPointOptions) time.Duration {
 	if p.PublishingInterval == 0 {
 		return opcua.DefaultSubscriptionInterval
 	}
@@ -344,12 +344,12 @@ func (d *opcDevice) reconcile(client *opcua.Client) {
 		// 用最新配置生成目标订阅清单，主动轮询的采集项由调度器处理。
 		target := map[string]Point{}
 		for _, p := range d.load() {
-			target[p.Property.ID] = p
+			target[p.PropertyID] = p
 		}
 		for id, s := range live {
 			p, ok := target[id]
 			// 删除或改变监控参数时等待旧订阅退出，后续再按新参数创建。
-			if !ok || !sameMonitor(s.options, p.Options) {
+			if !ok || !sameMonitor(s.options, *p.Options.OPCUA) {
 				stop(s)
 				delete(live, id)
 				continue
@@ -369,7 +369,7 @@ func (d *opcDevice) reconcile(client *opcua.Client) {
 				// 给每个新增订阅启动独立协程。连接或配置变化时可以单独取消并等待退出。
 				ctx, cancel := context.WithCancel(d.ctx)
 				done := make(chan struct{})
-				live[id] = opcSubscription{p.Options, cancel, done}
+				live[id] = opcSubscription{*p.Options.OPCUA, cancel, done}
 				go func() { defer close(done); d.subscribe(ctx, client, p) }()
 			}
 		}
@@ -384,7 +384,7 @@ func (d *opcDevice) reconcile(client *opcua.Client) {
 }
 
 func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
-	o := p.Options
+	o := *p.Options.OPCUA
 	id, err := ua.ParseNodeID(o.NodeID)
 	if err != nil {
 		d.cb.Batch(ctx, []Result{p.Result(model.Now(), 0, "DECODE_ERROR")})
@@ -451,7 +451,7 @@ func (d *opcDevice) subscribe(ctx context.Context, c *opcua.Client, p Point) {
 			at := model.Now()
 			// 监控参数兼容时复用订阅，收到数据后按最新采集项配置生成采样。
 			for _, latest := range d.load() {
-				if latest.Property.ID != p.Property.ID || !sameMonitor(o, latest.Options) {
+				if latest.PropertyID != p.PropertyID || !sameMonitor(o, *latest.Options.OPCUA) {
 					continue
 				}
 				batch := make([]Result, 0, len(message.MonitoredItems))

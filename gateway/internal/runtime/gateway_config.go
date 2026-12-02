@@ -152,11 +152,11 @@ type connection struct {
 }
 
 func canReuse(a, b configuration.Plan) bool {
-	if a.Device != b.Device || a.Config.Protocol != b.Config.Protocol {
+	if a.Device != b.Device || a.Protocol != b.Protocol {
 		return false
 	}
 	x, y := a.Options, b.Options
-	switch a.Config.Protocol {
+	switch a.Protocol {
 	case "MODBUS_TCP", "TCP_CLIENT":
 		return x.Host == y.Host && x.Port == y.Port
 	case "TCP":
@@ -192,7 +192,7 @@ func canReuse(a, b configuration.Plan) bool {
 }
 
 func (g *Gateway) openConnection(id string, co *connection, p configuration.Plan) {
-	build := g.drivers[p.Config.Protocol]
+	build := g.drivers[p.Protocol]
 	if build == nil {
 		g.setConnection(id, co, p.Device, "CONNECTION_ERROR")
 		return
@@ -203,7 +203,7 @@ func (g *Gateway) openConnection(id string, co *connection, p configuration.Plan
 		Batch: g.accept,
 	})
 	if err != nil {
-		slog.Warn("设备连接初始化失败", "error", err, "communication", id, "protocol", p.Config.Protocol)
+		slog.Warn("设备连接初始化失败", "error", err, "communication", id, "protocol", p.Protocol)
 		g.setConnection(id, co, p.Device, "CONNECTION_ERROR")
 		return
 	}

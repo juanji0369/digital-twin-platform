@@ -8,7 +8,7 @@ import (
 )
 
 type Plan struct {
-	Config        model.Communication
+	Protocol      string
 	Device        string
 	Options       model.ConnectionOptions
 	Subscriptions []drivers.Point
@@ -41,7 +41,7 @@ func Prepare(c model.Configuration) (map[string]Plan, error) {
 			if err != nil {
 				return nil, err
 			}
-			p := Plan{Config: comm, Device: device.ID, Options: o, Requests: map[string]RequestPlan{}}
+			p := Plan{Protocol: comm.Protocol, Device: device.ID, Options: o, Requests: map[string]RequestPlan{}}
 			parsePoints := func(request string, properties []model.Property) ([]drivers.Point, error) {
 				var parsed []drivers.Point
 				for _, property := range properties {
@@ -49,11 +49,16 @@ func Prepare(c model.Configuration) (map[string]Plan, error) {
 						return nil, fmt.Errorf("功能标识重复或缺失: %q", property.ID)
 					}
 					points[property.ID] = true
-					options, err := model.DecodeOptions[model.PointOptions](property.Config)
+					options, err := model.ParsePointOptions(comm.Protocol, property.Config)
 					if err != nil {
 						return nil, err
 					}
-					parsed = append(parsed, drivers.Point{Communication: comm.ID, Request: request, Device: device.ID, Property: property, Options: options})
+					parsed = append(parsed, drivers.Point{
+						Communication: comm.ID, Request: request, Device: device.ID,
+						PropertyID: property.ID, TransformType: property.TransformType,
+						PriorityReport: property.PriorityReport, ReportAllSamples: property.ReportAllSamples,
+						Options: options,
+					})
 				}
 				return parsed, nil
 			}

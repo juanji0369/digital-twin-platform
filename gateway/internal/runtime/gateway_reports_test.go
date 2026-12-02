@@ -13,7 +13,6 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -40,7 +39,7 @@ func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Cache.Close(t.Context())
-	point := drivers.Point{Request: "read", Version: 2, Device: "d", Property: model.Property{ID: "p", PriorityReport: true, ReportAllSamples: true}}
+	point := drivers.Point{Request: "read", Version: 2, Device: "d", PropertyID: "p", PriorityReport: true, ReportAllSamples: true}
 	g.accept(ctx, []drivers.Result{point.Result(11, 1, ""), point.Result(12, 2, ""), point.Result(11, 3, "")})
 	g.reportPriority(ctx)
 	if len(g.downgraded.Pending()) != 1 {
@@ -95,7 +94,7 @@ func TestPriorityWakesOnArrivalAndDrainsAfterReceipt(t *testing.T) {
 		defer func() { cancel(); tasks.Wait() }()
 		sender := waitingPrioritySender{sent: make(chan *pb.CollectionReportReq, 4), ack: make(chan struct{}, 4)}
 		g := &Gateway{scheduler: tasks, Reports: sender}
-		point := drivers.Point{Version: 1, Device: "d", Property: model.Property{ID: "p", PriorityReport: true}}
+		point := drivers.Point{Version: 1, Device: "d", PropertyID: "p", PriorityReport: true}
 		start := time.Now()
 		g.accept(ctx, []drivers.Result{point.Result(1, 1, "")})
 		synctest.Wait()
@@ -178,7 +177,7 @@ func TestDrainDeliversOrPersistsWholeTail(t *testing.T) {
 			// 一份已成形的降级批次和仍在收集的样点同时进入最后一条普通流。
 			first := &pb.CollectionReportReq{Version: 2, Timestamp: 17, Devices: []*pb.DeviceSamples{{DeviceId: "d", Samples: []*pb.ReportSample{{PropertyId: "p"}}}}}
 			g.downgraded.Append(first)
-			p := drivers.Point{Version: 3, Device: "d", Property: model.Property{ID: "p", ReportAllSamples: true}}
+			p := drivers.Point{Version: 3, Device: "d", PropertyID: "p", ReportAllSamples: true}
 			g.accept(t.Context(), []drivers.Result{p.Result(21, 2, ""), p.Result(22, 3, "")})
 			err := g.Drain(t.Context(), t.Context())
 			if !errors.Is(err, tc.wantErr) {

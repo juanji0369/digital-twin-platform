@@ -8,21 +8,21 @@ import (
 func TestTCPClientValidatesRequestAndResponseFields(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		edit  func(*RequestOptions, *PointOptions)
+		edit  func(*RequestOptions, *ByteFieldOptions)
 		valid bool
 	}{
-		{"请求提供周期", func(*RequestOptions, *PointOptions) {}, true},
-		{"空请求", func(r *RequestOptions, _ *PointOptions) { r.RequestHex = "" }, false},
-		{"半个字节", func(r *RequestOptions, _ *PointOptions) { r.RequestHex = "A" }, false},
-		{"非十六进制", func(r *RequestOptions, _ *PointOptions) { r.RequestHex = "GG" }, false},
-		{"零周期", func(r *RequestOptions, _ *PointOptions) { r.SamplingInterval = 0 }, false},
-		{"越过关联帧", func(_ *RequestOptions, p *PointOptions) { *p.ByteTo = 3 }, false},
-		{"空分隔符", func(r *RequestOptions, _ *PointOptions) { r.Framing.Mode = "delimiter" }, false},
+		{"请求提供周期", func(*RequestOptions, *ByteFieldOptions) {}, true},
+		{"空请求", func(r *RequestOptions, _ *ByteFieldOptions) { r.RequestHex = "" }, false},
+		{"半个字节", func(r *RequestOptions, _ *ByteFieldOptions) { r.RequestHex = "A" }, false},
+		{"非十六进制", func(r *RequestOptions, _ *ByteFieldOptions) { r.RequestHex = "GG" }, false},
+		{"零周期", func(r *RequestOptions, _ *ByteFieldOptions) { r.SamplingInterval = 0 }, false},
+		{"越过关联帧", func(_ *RequestOptions, p *ByteFieldOptions) { *p.ByteTo = 3 }, false},
+		{"空分隔符", func(r *RequestOptions, _ *ByteFieldOptions) { r.Framing.Mode = "delimiter" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			from, to := uint32(0), uint32(2)
 			r := RequestOptions{ID: "read", RequestHex: "00aF", SamplingInterval: 100, Framing: Framing{Mode: "fixedLength", FrameLength: 2, MaxFrameLength: 2}}
-			p := PointOptions{ByteFrom: &from, ByteTo: &to, DataType: "text"}
+			p := ByteFieldOptions{ByteFrom: &from, ByteTo: &to, DataType: "text"}
 			tc.edit(&r, &p)
 			raw, _ := json.Marshal(ConnectionOptions{Host: "device.local", Port: 5000, Timeout: 100})
 			field, _ := json.Marshal(p)

@@ -12,11 +12,12 @@ import (
 )
 
 type Point struct {
-	Communication, Request string
-	Version                uint64
-	Device                 string
-	Property               model.Property
-	Options                model.PointOptions
+	Communication, Request           string
+	Version                          uint64
+	Device                           string
+	PropertyID, TransformType        string
+	PriorityReport, ReportAllSamples bool
+	Options                          model.PointOptions
 }
 
 type Result struct {
@@ -27,7 +28,7 @@ type Result struct {
 }
 
 func (p Point) Result(at uint64, value float64, code string) Result {
-	kind := p.Property.TransformType
+	kind := p.TransformType
 	if kind == "" {
 		kind = "float32"
 	}
@@ -43,7 +44,7 @@ func (p Point) Result(at uint64, value float64, code string) Result {
 			code = "OUT_OF_RANGE"
 		}
 	}
-	s := model.Sample{DeviceID: p.Device, PropertyID: p.Property.ID, Timestamp: at, Code: code}
+	s := model.Sample{DeviceID: p.Device, PropertyID: p.PropertyID, Timestamp: at, Code: code}
 	// 成功结果写入数值指针，因此可区分有效的 0 与采样失败。
 	if code == "" {
 		s.Value = &value
@@ -52,12 +53,12 @@ func (p Point) Result(at uint64, value float64, code string) Result {
 		}
 	}
 	// 结果携带采样时的配置版本、上报策略，避免配置更新后把旧样点按新规则发送。
-	return Result{Version: p.Version, Sample: s, Priority: p.Property.PriorityReport, ReportAll: p.Property.ReportAllSamples, Communication: p.Communication, Request: p.Request}
+	return Result{Version: p.Version, Sample: s, Priority: p.PriorityReport, ReportAll: p.ReportAllSamples, Communication: p.Communication, Request: p.Request}
 }
 
 func (p Point) Field(payload []byte) (float64, string) {
-	o := p.Options
-	if o.ByteFrom == nil || o.ByteTo == nil || int(*o.ByteTo) > len(payload) {
+	o := p.Options.ByteField
+	if o == nil || o.ByteFrom == nil || o.ByteTo == nil || int(*o.ByteTo) > len(payload) {
 		return 0, "DECODE_ERROR"
 	}
 	// 字段范围按左闭右开切片，ByteTo 是末尾之后的位置。文本字段按 UTF-8 解读并解析数值。
