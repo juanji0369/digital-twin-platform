@@ -4,16 +4,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net/netip"
-	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/ohler55/ojg/jp"
 )
 
 type Range struct{ Min, Max *float64 }
-type TLSFiles struct{ CA, Certificate, Key string }
 type Framing struct {
 	Mode, Delimiter             string
 	FrameLength, MaxFrameLength uint32
@@ -22,7 +18,6 @@ type RequestOptions struct {
 	SlaveID                uint8
 	FunctionCode           uint8
 	StartAddress, Quantity uint16
-	ID                     string
 	RequestHex             string
 	Bytes                  []byte `json:"-"`
 	SamplingInterval       uint32
@@ -37,36 +32,6 @@ func (f Framing) validate() error {
 		return fmt.Errorf("TCP 分帧参数非法")
 	}
 	return nil
-}
-
-type ConnectionOptions struct {
-	Host                                                  string
-	Port                                                  uint16
-	Timeout, IdleTimeout, KeepaliveTimeMs, SessionTimeout uint32
-	Broker, ClientID, Username, Password                  string
-	TLS                                                   TLSFiles
-	Endpoint, SecurityMode, SecurityPolicy                string
-	Auth                                                  struct{ Type, Username, Password, Certificate, Key string }
-	Certificate, Key                                      string
-	DeviceIP                                              string
-	DevicePort                                            *uint16
-	Framing                                               Framing
-}
-
-// TCPDeviceAddress 将配置和远端地址转换为相同的路由键。端口 0 仅用于匹配任意来源端口。
-func (o ConnectionOptions) TCPDeviceAddress() (netip.AddrPort, error) {
-	ip, err := netip.ParseAddr(o.DeviceIP)
-	if err != nil || ip.Zone() != "" {
-		return netip.AddrPort{}, fmt.Errorf("设备 IP 非法：%q", o.DeviceIP)
-	}
-	var port uint16
-	if o.DevicePort != nil {
-		port = *o.DevicePort
-		if port == 0 {
-			return netip.AddrPort{}, fmt.Errorf("设备端口须在 1 至 65535 之间")
-		}
-	}
-	return netip.AddrPortFrom(ip.Unmap(), port), nil
 }
 
 type ModbusPointOptions struct {
@@ -165,56 +130,26 @@ func ValidOrder(size int, value string) bool {
 }
 
 func ValidateCommunication(c Communication) (ConnectionOptions, error) {
-	o, err := DecodeOptions[ConnectionOptions](c.Config)
+	o, err := ParseConnectionOptions(c.Protocol, c.Config)
 	if err != nil {
 		return o, err
 	}
-
+	var subscriptionFrame Framing
 	switch c.Protocol {
 	case "TCP":
-		if _, err := o.TCPDeviceAddress(); err != nil {
-			return o, err
-		}
-		if err := o.Framing.validate(); err != nil {
-			return o, err
-		}
+		err = o.TCPServer.validate()
+		subscriptionFrame = o.TCPServer.Framing
 	case "TCP_CLIENT":
-		if strings.TrimSpace(o.Host) == "" || o.Port == 0 || o.Timeout == 0 {
-			return o, fmt.Errorf("TCP Client 需要设备地址、端口、超时和采集请求")
-		}
+		err = o.TCPClient.validate()
 	case "MODBUS_TCP":
-		if o.Host == "" || o.Port == 0 || o.Timeout == 0 {
-			return o, fmt.Errorf("Modbus TCP 需要 host、port 和 timeout")
-		}
+		err = o.Modbus.validate()
 	case "MQTT":
-		u, e := url.Parse(o.Broker)
-		if e != nil {
-			return o, fmt.Errorf("MQTT broker 地址非法")
-		}
-		port, e := strconv.ParseUint(u.Port(), 10, 16)
-		if e != nil || port == 0 || u.Hostname() == "" || o.ClientID == "" || o.Timeout == 0 || o.KeepaliveTimeMs%1000 != 0 ||
-			(u.Scheme != "tcp" && u.Scheme != "mqtt" && u.Scheme != "tls" && u.Scheme != "ssl" && u.Scheme != "mqtts" && u.Scheme != "ws" && u.Scheme != "wss") ||
-			(o.TLS.Certificate == "") != (o.TLS.Key == "") {
-			return o, fmt.Errorf("MQTT broker、认证、超时或保活参数非法")
-		}
+		err = o.MQTT.validate()
 	case "OPC_UA":
-		u, e := url.Parse(o.Endpoint)
-		if e != nil || u.Scheme != "opc.tcp" || u.Hostname() == "" || o.Timeout == 0 || o.SessionTimeout == 0 {
-			return o, fmt.Errorf("OPC UA endpoint、timeout 或 sessionTimeout 非法")
-		}
-		if o.Auth.Type != "" && o.Auth.Type != "anonymous" && o.Auth.Type != "username" && o.Auth.Type != "certificate" ||
-			o.Auth.Type == "username" && o.Auth.Username == "" ||
-			o.Auth.Type == "certificate" && (o.Auth.Certificate == "" || o.Auth.Key == "") {
-			return o, fmt.Errorf("OPC UA auth 非法")
-		}
-		if o.SecurityMode != "" && !strings.EqualFold(o.SecurityMode, "None") {
-			if !strings.EqualFold(o.SecurityMode, "Sign") && !strings.EqualFold(o.SecurityMode, "SignAndEncrypt") ||
-				o.SecurityPolicy == "" || o.Certificate == "" || o.Key == "" {
-				return o, fmt.Errorf("OPC UA 安全会话需要模式、策略及客户端证书")
-			}
-		}
-	default:
-		return o, fmt.Errorf("未知协议 %q", c.Protocol)
+		err = o.OPCUA.validate()
+	}
+	if err != nil {
+		return o, err
 	}
 	if len(c.Requests)+len(c.Subscriptions) == 0 {
 		return o, fmt.Errorf("通信配置至少需要一个功能")
@@ -234,7 +169,7 @@ func ValidateCommunication(c Communication) (ConnectionOptions, error) {
 		}
 	}
 	for _, p := range c.Subscriptions {
-		if err := validatePoint(c.Protocol, o.Framing, nil, p); err != nil {
+		if err := validatePoint(c.Protocol, subscriptionFrame, nil, p); err != nil {
 			return o, fmt.Errorf("功能 %q：%w", p.ID, err)
 		}
 	}
@@ -246,7 +181,6 @@ func ParseRequest(protocol string, r CollectionRequest) (RequestOptions, error) 
 	if err != nil {
 		return o, err
 	}
-	o.ID = r.ID
 	o.SamplingInterval = r.SamplingInterval
 	if strings.TrimSpace(r.ID) == "" || r.SamplingInterval == 0 || len(r.Properties) == 0 {
 		return o, fmt.Errorf("需要请求 ID、正数采样间隔和至少一个功能")

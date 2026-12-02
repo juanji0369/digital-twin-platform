@@ -165,20 +165,23 @@ func Normalize(id string, c *model.Configuration, assignIDs bool) error {
 }
 
 func endpointID(c model.Communication) string {
-	o, err := model.DecodeOptions[model.ConnectionOptions](c.Config)
+	opts, err := model.ParseConnectionOptions(c.Protocol, c.Config)
 	if err != nil {
 		return ""
 	}
 	switch c.Protocol {
 	case "MODBUS_TCP":
+		o := opts.Modbus
 		if o.Host != "" && o.Port != 0 {
 			return fmt.Sprintf("MODBUS_TCP:%s:%d", o.Host, o.Port)
 		}
 	case "TCP_CLIENT":
+		o := opts.TCPClient
 		if o.Host != "" && o.Port != 0 {
 			return "TCP_CLIENT:" + net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port)))
 		}
 	case "TCP":
+		o := opts.TCPServer
 		if o.DeviceIP != "" {
 			if o.DevicePort == nil {
 				return "TCP:" + o.DeviceIP
@@ -186,10 +189,12 @@ func endpointID(c model.Communication) string {
 			return "TCP:" + net.JoinHostPort(o.DeviceIP, strconv.Itoa(int(*o.DevicePort)))
 		}
 	case "MQTT":
+		o := opts.MQTT
 		if o.Broker != "" && o.ClientID != "" {
 			return "MQTT:" + o.Broker + ":" + o.ClientID
 		}
 	case "OPC_UA":
+		o := opts.OPCUA
 		if o.Endpoint != "" {
 			return "OPC_UA:" + o.Endpoint
 		}
@@ -217,13 +222,13 @@ func Validate(c model.Configuration) error {
 			// 按驱动实际的路由方式检查冲突。TCP 以来源 IP 和可选端口区分，MQTT 以规范化后的 Broker 端点区分。
 			switch comm.Protocol {
 			case "TCP":
-				key, _ := o.TCPDeviceAddress()
+				key, _ := o.TCPServer.TCPDeviceAddress()
 				if tcp[key] {
 					return fmt.Errorf("TCP 设备 IP 和端口重复")
 				}
 				tcp[key] = true
 			case "MQTT":
-				key := mqttEndpoint(o.Broker)
+				key := mqttEndpoint(o.MQTT.Broker)
 				if previous := mqttClients[key]; previous != "" {
 					return fmt.Errorf("通信配置 %q 和 %q 的 MQTT broker 端点重复", previous, comm.ID)
 				}

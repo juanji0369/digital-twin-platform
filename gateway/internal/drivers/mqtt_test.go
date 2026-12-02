@@ -54,7 +54,7 @@ func TestMQTTPartialSubscription(t *testing.T) {
 	defer cancel()
 	states := make(chan string, 16)
 	reports := make(chan []Result, 4)
-	driver, err := MQTT(ctx, model.ConnectionOptions{Broker: "tcp://" + listener.Addr().String(), ClientID: "partial-suback", Timeout: 1000}, Callbacks{
+	driver, err := MQTT(ctx, model.ConnectionOptions{MQTT: &model.MQTTConnectionOptions{Broker: "tcp://" + listener.Addr().String(), ClientID: "partial-suback", Timeout: 1000}}, Callbacks{
 		State: func(s string) {
 			select {
 			case states <- s:

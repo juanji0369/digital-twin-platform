@@ -23,7 +23,7 @@ type tcpClient struct {
 }
 
 func OpenTCPClient(_ context.Context, options model.ConnectionOptions, cb Callbacks) (Driver, error) {
-	client := &tcpClient{address: net.JoinHostPort(options.Host, strconv.Itoa(int(options.Port))), cb: cb}
+	client := &tcpClient{address: net.JoinHostPort(options.TCPClient.Host, strconv.Itoa(int(options.TCPClient.Port))), cb: cb}
 	client.UpdateConnection(options)
 	return client, nil
 }
@@ -45,7 +45,7 @@ func (d *tcpClient) PollRequest(ctx context.Context, request model.RequestOption
 	}
 	state, code := "OK", ""
 	if err != nil {
-		slog.Warn("TCP 请求失败", "address", d.address, "request", request.ID, "error", err)
+		slog.Warn("TCP 请求失败", "address", d.address, "error", err)
 		var network net.Error
 		switch {
 		case errors.As(err, &network) && network.Timeout():
@@ -93,5 +93,5 @@ func (d *tcpClient) exchange(ctx context.Context, request model.RequestOptions) 
 }
 
 func (d *tcpClient) UpdateConnection(o model.ConnectionOptions) {
-	d.timeout.Store(o.Timeout)
+	d.timeout.Store(o.TCPClient.Timeout)
 }

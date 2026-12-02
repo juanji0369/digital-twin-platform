@@ -31,7 +31,8 @@ type mqttDevice struct {
 	rejected   map[string]bool
 }
 
-func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver, error) {
+func MQTT(ctx context.Context, options model.ConnectionOptions, cb Callbacks) (Driver, error) {
+	o := options.MQTT
 	config, err := settings.ClientTLS(o.TLS.CA, o.TLS.Certificate, o.TLS.Key)
 	if err != nil {
 		return nil, err
@@ -45,14 +46,10 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 		default:
 		}
 	}
-	keep := ms(o.KeepaliveTimeMs)
-	if keep == 0 {
-		keep = 10 * time.Second
-	}
 	// 连接建立后由 MQTT 客户端自动重连。每次会话从空订阅开始，因此网关需要重新订阅。
 	opts := mqtt.NewClientOptions().AddBroker(o.Broker).SetClientID(o.ClientID).SetUsername(o.Username).
 		SetPassword(o.Password).SetConnectTimeout(ms(o.Timeout)).SetWriteTimeout(ms(o.Timeout)).
-		SetTLSConfig(config).SetKeepAlive(keep).SetAutoReconnect(true).
+		SetTLSConfig(config).SetKeepAlive(o.Keepalive()).SetAutoReconnect(true).
 		SetMaxReconnectInterval(4 * time.Second).SetCleanSession(true).
 		SetOnConnectHandler(func(mqtt.Client) { notify() }).
 		SetConnectionLostHandler(func(_ mqtt.Client, err error) {
@@ -60,7 +57,7 @@ func MQTT(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver,
 			notify()
 		}).
 		SetDefaultPublishHandler(d.consume)
-	d.UpdateConnection(o)
+	d.UpdateConnection(options)
 	opts.SetReconnectingHandler(func(_ mqtt.Client, opts *mqtt.ClientOptions) { opts.SetConnectTimeout(ms(d.timeout.Load())) })
 	d.options = opts
 	d.wg.Go(d.run)
@@ -292,4 +289,4 @@ func matchTopic(filter, topic string) bool {
 	return len(target) == len(pattern)
 }
 
-func (d *mqttDevice) UpdateConnection(o model.ConnectionOptions) { d.timeout.Store(o.Timeout) }
+func (d *mqttDevice) UpdateConnection(o model.ConnectionOptions) { d.timeout.Store(o.MQTT.Timeout) }

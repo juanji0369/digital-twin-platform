@@ -1,7 +1,9 @@
 package drivers
 
 import (
+	"net"
 	"testing"
+	"time"
 
 	"github.com/gopcua/opcua/ua"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
@@ -64,5 +66,16 @@ func TestTextFieldOverflow(t *testing.T) {
 	}
 	if _, code := p.Field([]byte("hello")); code != "DECODE_ERROR" {
 		t.Fatal(code)
+	}
+}
+
+func TestModbusUpdateArmsMissingIdleTimer(t *testing.T) {
+	conn, peer := net.Pipe()
+	defer peer.Close()
+	d := &modbusDevice{conn: conn}
+	defer d.Close()
+	d.UpdateConnection(model.ConnectionOptions{Modbus: &model.ModbusConnectionOptions{Timeout: 500, IdleTimeout: 60000}})
+	if d.timer == nil || d.idle != time.Minute || d.timeout != 500*time.Millisecond {
+		t.Fatal("热更新应为已建立的连接设置空闲定时器和读写超时")
 	}
 }

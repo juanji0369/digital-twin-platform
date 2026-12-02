@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
@@ -27,7 +26,7 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 	var waits []<-chan struct{}
 	for id, old := range g.connections {
 		p, ok := plans[id]
-		rebuild := !ok || !canReuse(old.plan, p) || old.driver == nil
+		rebuild := !ok || old.plan.Device != p.Device || !old.plan.Options.CanReuse(p.Options) || old.driver == nil
 		for requestID := range old.plan.Requests {
 			task := requestTaskID(old.plan.Device, id, requestID)
 			if rebuild {
@@ -81,7 +80,7 @@ func (g *Gateway) apply(c model.Configuration, version uint64, plans map[string]
 			g.openConnection(id, co, p)
 		} else {
 			previous = co.plan.Requests
-			if updater, ok := co.driver.(drivers.ConnectionUpdater); ok && (co.plan.Options.Timeout != p.Options.Timeout || co.plan.Options.IdleTimeout != p.Options.IdleTimeout || co.plan.Options.KeepaliveTimeMs != p.Options.KeepaliveTimeMs) {
+			if updater, ok := co.driver.(drivers.ConnectionUpdater); ok && co.plan.Options.HotSettingsChanged(p.Options) {
 				updater.UpdateConnection(p.Options)
 			}
 			co.plan = p
@@ -149,46 +148,6 @@ type connection struct {
 	driver drivers.Driver
 	ctx    context.Context
 	cancel context.CancelFunc
-}
-
-func canReuse(a, b configuration.Plan) bool {
-	if a.Device != b.Device || a.Protocol != b.Protocol {
-		return false
-	}
-	x, y := a.Options, b.Options
-	switch a.Protocol {
-	case "MODBUS_TCP", "TCP_CLIENT":
-		return x.Host == y.Host && x.Port == y.Port
-	case "TCP":
-		xp, _ := x.TCPDeviceAddress()
-		yp, _ := y.TCPDeviceAddress()
-		return xp == yp && x.Framing == y.Framing
-	case "MQTT":
-		keep := func(v uint32) uint32 {
-			if v == 0 {
-				return 10000
-			}
-			return v
-		}
-		return x.Broker == y.Broker && x.ClientID == y.ClientID && x.Username == y.Username && x.Password == y.Password && x.TLS == y.TLS && keep(x.KeepaliveTimeMs) == keep(y.KeepaliveTimeMs)
-	case "OPC_UA":
-		normalize := func(o model.ConnectionOptions) model.ConnectionOptions {
-			if o.SecurityMode == "" {
-				o.SecurityMode = "None"
-			}
-			o.SecurityMode = strings.ToLower(o.SecurityMode)
-			if o.SecurityPolicy == "" {
-				o.SecurityPolicy = "None"
-			}
-			if o.Auth.Type == "" {
-				o.Auth.Type = "anonymous"
-			}
-			return o
-		}
-		x, y = normalize(x), normalize(y)
-		return x.Endpoint == y.Endpoint && x.Auth == y.Auth && x.SecurityMode == y.SecurityMode && x.SecurityPolicy == y.SecurityPolicy && x.Certificate == y.Certificate && x.Key == y.Key && x.TLS.CA == y.TLS.CA && x.Timeout == y.Timeout && x.SessionTimeout == y.SessionTimeout
-	}
-	return false
 }
 
 func (g *Gateway) openConnection(id string, co *connection, p configuration.Plan) {

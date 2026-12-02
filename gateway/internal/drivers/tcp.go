@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/netip"
 	"sync"
-	"time"
 
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
@@ -37,7 +36,7 @@ func NewTCP(ctx context.Context, address string) *TCP {
 type tcpDevice struct {
 	pointSet
 	ctx     context.Context
-	options model.ConnectionOptions
+	options model.TCPServerConnectionOptions
 	cb      Callbacks
 	mgr     *TCP
 	peer    netip.AddrPort
@@ -46,7 +45,7 @@ type tcpDevice struct {
 }
 
 func (t *TCP) Open(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver, error) {
-	peer, err := o.TCPDeviceAddress()
+	peer, err := o.TCPServer.TCPDeviceAddress()
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +61,7 @@ func (t *TCP) Open(ctx context.Context, o model.ConnectionOptions, cb Callbacks)
 		}
 		go t.accept(t.listener)
 	}
-	d := &tcpDevice{ctx: ctx, options: o, cb: cb, mgr: t, peer: peer}
+	d := &tcpDevice{ctx: ctx, options: *o.TCPServer, cb: cb, mgr: t, peer: peer}
 	t.devices[peer] = d
 	return d, nil
 }
@@ -92,11 +91,7 @@ func (t *TCP) accept(listener net.Listener) {
 		}
 		d.conn = conn
 		if tc, ok := conn.(*net.TCPConn); ok {
-			idle := ms(d.options.KeepaliveTimeMs)
-			if idle == 0 {
-				idle = 10 * time.Second
-			}
-			_ = tc.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: idle})
+			_ = tc.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: d.options.Keepalive()})
 		}
 		d.cb.State("OK")
 		// 每条设备连接由独立协程读取，监听协程可以继续接收其他设备的连接。
@@ -221,16 +216,9 @@ func tcpFrameResults(points []Point, payload []byte, exchangeCode string) []Resu
 func (d *tcpDevice) UpdateConnection(o model.ConnectionOptions) {
 	d.mgr.mu.Lock()
 	defer d.mgr.mu.Unlock()
-	if d.options.KeepaliveTimeMs == o.KeepaliveTimeMs {
-		return
-	}
-	d.options.KeepaliveTimeMs = o.KeepaliveTimeMs
+	d.options.KeepaliveTimeMs = o.TCPServer.KeepaliveTimeMs
 	if c, ok := d.conn.(*net.TCPConn); ok {
-		idle := ms(o.KeepaliveTimeMs)
-		if idle == 0 {
-			idle = 10 * time.Second
-		}
-		if err := c.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: idle}); err != nil {
+		if err := c.SetKeepAliveConfig(net.KeepAliveConfig{Enable: true, Idle: d.options.Keepalive()}); err != nil {
 			slog.Warn("更新设备保活失败", "peer", d.peer, "error", err)
 		}
 	}

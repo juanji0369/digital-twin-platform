@@ -50,7 +50,7 @@ func TestTCPClientRequestBatchesAndReconnects(t *testing.T) {
 	}()
 	var state string
 	var batch []Result
-	driver, err := OpenTCPClient(t.Context(), model.ConnectionOptions{Host: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port), Timeout: 200}, Callbacks{
+	driver, err := OpenTCPClient(t.Context(), model.ConnectionOptions{TCPClient: &model.TCPClientConnectionOptions{Host: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port), Timeout: 200}}, Callbacks{
 		State: func(s string) { state = s }, Batch: func(_ context.Context, b []Result) { batch = b },
 	})
 	if err != nil {
@@ -69,7 +69,7 @@ func TestTCPClientRequestBatchesAndReconnects(t *testing.T) {
 			framing.Mode = "delimiter"
 			framing.Delimiter = "\r\n"
 		}
-		client.PollRequest(t.Context(), model.RequestOptions{ID: string(command), Bytes: []byte{command}, Framing: framing}, points)
+		client.PollRequest(t.Context(), model.RequestOptions{Bytes: []byte{command}, Framing: framing}, points)
 		if len(batch) != 2 || batch[0].Sample.Timestamp != batch[1].Sample.Timestamp || batch[0].Version != 7 {
 			t.Fatalf("request %c: %+v", command, batch)
 		}

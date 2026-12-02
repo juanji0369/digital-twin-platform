@@ -29,12 +29,10 @@ type modbusDevice struct {
 	request       context.Context
 }
 
-func Modbus(_ context.Context, o model.ConnectionOptions, cb Callbacks) (Driver, error) {
+func Modbus(_ context.Context, opts model.ConnectionOptions, cb Callbacks) (Driver, error) {
+	o := opts.Modbus
 	addr := net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port)))
-	idle := ms(o.IdleTimeout)
-	if idle == 0 {
-		idle = 30 * time.Second
-	}
+	idle := o.IdleDuration()
 	// 创建驱动时只准备 Modbus 编解码器和连接参数。第一次读取才建立 TCP 连接。
 	return &modbusDevice{TCPClientHandler: modbus.NewTCPClientHandler(addr), cb: cb, address: addr, timeout: ms(o.Timeout), idle: idle}, nil
 }
@@ -189,19 +187,19 @@ func (d *modbusDevice) armIdleTimer() {
 		}
 	})
 }
-func (d *modbusDevice) UpdateConnection(o model.ConnectionOptions) {
+func (d *modbusDevice) UpdateConnection(opts model.ConnectionOptions) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	o := opts.Modbus
 	d.timeout = ms(o.Timeout)
-	idle := ms(o.IdleTimeout)
-	if idle == 0 {
-		idle = 30 * time.Second
-	}
+	idle := o.IdleDuration()
 	if idle != d.idle {
 		d.idle = idle
 		if d.conn != nil {
 			d.generation++
-			d.timer.Stop()
+			if d.timer != nil {
+				d.timer.Stop()
+			}
 			d.armIdleTimer()
 		}
 	}

@@ -25,7 +25,7 @@ type opcDevice struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	cb      Callbacks
-	options model.ConnectionOptions
+	options model.OPCUAConnectionOptions
 	client  atomic.Pointer[opcua.Client]
 	wake    chan struct{}
 	wg      sync.WaitGroup
@@ -33,7 +33,7 @@ type opcDevice struct {
 
 func OPCUA(ctx context.Context, o model.ConnectionOptions, cb Callbacks) (Driver, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	d := &opcDevice{ctx: ctx, cancel: cancel, cb: cb, options: o, wake: make(chan struct{}, 1)}
+	d := &opcDevice{ctx: ctx, cancel: cancel, cb: cb, options: *o.OPCUA, wake: make(chan struct{}, 1)}
 	// 后台协程负责建立会话和维护订阅。主动轮询在调度器的任务中执行。
 	d.wg.Go(d.run)
 	return d, nil
