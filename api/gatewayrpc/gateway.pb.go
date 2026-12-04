@@ -1568,7 +1568,7 @@ const file_api_gatewayrpc_gateway_proto_rawDesc = "" +
 	"\x17ReportHistoricalSamples\x12\x1f.monitoring.CollectionReportReq\x1a\x16.google.protobuf.Empty(\x01\x12N\n" +
 	"\x15ReportStatusSnapshots\x12\x1b.monitoring.StatusReportReq\x1a\x16.google.protobuf.Empty(\x01\x12X\n" +
 	"\x1fReportHistoricalStatusSnapshots\x12\x1b.monitoring.StatusReportReq\x1a\x16.google.protobuf.Empty(\x01\x12K\n" +
-	"\x14ReportDiagnosticLogs\x12\x19.monitoring.DiagnosticLog\x1a\x16.google.protobuf.Empty(\x01B<Z:github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpcb\x06proto3"
+	"\x14ReportDiagnosticLogs\x12\x19.monitoring.DiagnosticLog\x1a\x16.google.protobuf.Empty(\x01B<Z:github.com/juanji0369/digital-twin-platform/api/gatewayrpcb\x06proto3"
 
 var (
 	file_api_gatewayrpc_gateway_proto_rawDescOnce sync.Once

@@ -1,10 +1,10 @@
 package httpapi
 
 import (
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+	"github.com/juanji0369/digital-twin-platform/internal/records"
 	"net/http"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
+	"github.com/juanji0369/digital-twin-platform/app/internal/gatewayview"
 )
 
 func (a *API) gateways(w http.ResponseWriter, r *http.Request, _ *session) {

@@ -6,11 +6,11 @@ import (
 	"errors"
 	"log/slog"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/configuration"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/drivers"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 // apply 按连接差异停用受影响的任务，保留同连接上的在途轮询及其启动参数。

@@ -3,7 +3,7 @@ package status_test
 import (
 	"testing"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/status"
 )
 
 func TestStorageRecoveryKeepsOtherFaults(t *testing.T) {

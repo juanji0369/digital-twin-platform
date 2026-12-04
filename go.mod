@@ -1,4 +1,4 @@
-module github.com/yuzhiyi520/digital-twin-platform
+module github.com/juanji0369/digital-twin-platform
 
 go 1.27.3
 

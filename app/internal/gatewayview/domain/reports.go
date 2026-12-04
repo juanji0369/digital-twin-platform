@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 func ValidBatch(id string, reportedAt uint64, items []model.Sample) bool {

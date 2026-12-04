@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/testpostgres"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/records"
+	"github.com/juanji0369/digital-twin-platform/internal/testpostgres"
 )
 
 func TestTimescaleHistory(t *testing.T) {

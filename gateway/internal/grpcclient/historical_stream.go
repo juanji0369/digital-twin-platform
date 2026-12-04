@@ -3,7 +3,7 @@ package grpcclient
 import (
 	"context"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/spool"
 
 	"google.golang.org/protobuf/proto"
 )

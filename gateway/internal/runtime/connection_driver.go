@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/drivers"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
 )
 
 func (g *Gateway) openConnection(id string, co *connection) {

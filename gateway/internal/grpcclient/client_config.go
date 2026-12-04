@@ -5,9 +5,9 @@ import (
 	"errors"
 	"log/slog"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/configuration"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"

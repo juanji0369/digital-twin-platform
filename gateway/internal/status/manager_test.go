@@ -6,8 +6,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 func TestSnapshotWindowsAndConfigCommit(t *testing.T) {

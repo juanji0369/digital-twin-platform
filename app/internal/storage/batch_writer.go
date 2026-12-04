@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
+	"github.com/juanji0369/digital-twin-platform/internal/batch"
 )
 
 // BatchWriter 在接收切片和写入切片之间交换，数据库调用期间仍可追加新记录。

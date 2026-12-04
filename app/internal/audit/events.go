@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/storage"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+	"github.com/juanji0369/digital-twin-platform/app/internal/storage"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/records"
 )
 
 func (s *Service) Snapshot(id string, snapshot model.Snapshot) error {

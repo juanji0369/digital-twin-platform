@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/grpcclient"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/configuration"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/grpcclient"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/runtime"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
 
 	"google.golang.org/grpc"
 )

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/collection"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 var errFrameTooLarge = errors.New("TCP 数据超过配置的帧长上限")

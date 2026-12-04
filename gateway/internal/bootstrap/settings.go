@@ -5,7 +5,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
+	"github.com/juanji0369/digital-twin-platform/internal/settings"
 )
 
 type config struct {

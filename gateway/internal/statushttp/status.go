@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/records"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/records"
 )
 
 func Handler(id string, snapshot func() model.Snapshot) http.Handler {

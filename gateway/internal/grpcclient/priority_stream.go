@@ -3,8 +3,8 @@ package grpcclient
 import (
 	"context"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 func (g *Client) priorityStream(ctx context.Context, c pb.GatewayServiceClient) error {

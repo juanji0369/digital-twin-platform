@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/juanji0369/digital-twin-platform/app/internal/configuration/domain"
 )
 
 func (r *Repository) Registrations(ctx context.Context) ([]domain.Registration, error) {

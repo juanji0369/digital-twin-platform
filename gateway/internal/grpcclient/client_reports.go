@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"

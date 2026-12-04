@@ -1,8 +1,8 @@
 package gatewayview
 
 import (
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/messaging"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/app/internal/messaging"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 type SampleBatch struct {

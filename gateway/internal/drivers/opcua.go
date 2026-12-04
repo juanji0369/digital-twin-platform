@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/collection"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 
 	"github.com/gopcua/opcua"
 	"github.com/gopcua/opcua/ua"

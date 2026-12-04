@@ -3,9 +3,9 @@ package bootstrap
 import (
 	"context"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/drivers"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/runtime"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
 )
 
 func newGateway(ctx context.Context, c config, tasks *scheduler.Scheduler) *runtime.Gateway {

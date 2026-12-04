@@ -4,8 +4,8 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview/domain"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/app/internal/gatewayview/domain"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 var ErrInvalidSnapshot = errors.New("状态快照非法")

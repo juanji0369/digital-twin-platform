@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
+	"github.com/juanji0369/digital-twin-platform/app/internal/gatewayview"
 )
 
 func TestLoggerDrainsStateChanges(t *testing.T) {

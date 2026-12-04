@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 func TestDraftEndpointIDBeforePublishValidation(t *testing.T) {

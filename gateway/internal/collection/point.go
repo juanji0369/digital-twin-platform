@@ -1,6 +1,6 @@
 package collection
 
-import "github.com/yuzhiyi520/digital-twin-platform/internal/model"
+import "github.com/juanji0369/digital-twin-platform/internal/model"
 
 type SampleMeta struct {
 	Version                          uint64

@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/spool"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/settings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"

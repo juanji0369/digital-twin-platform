@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/juanji0369/digital-twin-platform/app/internal/configuration/domain"
 )
 
 var gatewayIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)

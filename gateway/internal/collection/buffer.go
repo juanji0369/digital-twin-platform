@@ -5,9 +5,9 @@ import (
 	"iter"
 	"slices"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/internal/batch"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 
 	"google.golang.org/protobuf/proto"
 )

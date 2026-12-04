@@ -3,7 +3,7 @@ package status
 import (
 	"sort"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 // Tracker 汇总生成快照的状态。调用方在网关运行状态锁内读取和更新它。

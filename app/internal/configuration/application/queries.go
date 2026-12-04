@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/juanji0369/digital-twin-platform/app/internal/configuration/domain"
 )
 
 type PublishedReader interface {

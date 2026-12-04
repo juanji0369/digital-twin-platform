@@ -4,8 +4,8 @@ import (
 	"context"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/app/internal/gatewayview"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 	"net/http"
 	"time"
 )

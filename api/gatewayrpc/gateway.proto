@@ -1,7 +1,7 @@
 syntax = "proto3";
 package monitoring;
 import "google/protobuf/empty.proto";
-option go_package = "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc";
+option go_package = "github.com/juanji0369/digital-twin-platform/api/gatewayrpc";
 
 service GatewayService {
   rpc WatchConfigVersion(google.protobuf.Empty) returns (stream ConfigVersionNotification);

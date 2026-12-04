@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
+	"github.com/juanji0369/digital-twin-platform/internal/batch"
 
 	"google.golang.org/protobuf/proto"
 )

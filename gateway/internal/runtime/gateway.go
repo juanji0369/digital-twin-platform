@@ -8,12 +8,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/configuration"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/drivers"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/spool"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/status"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 type Gateway struct {

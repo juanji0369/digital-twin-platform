@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 type Repository struct{ db *sql.DB }

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/configuration/domain"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/connectivity"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/app/internal/configuration/domain"
+	"github.com/juanji0369/digital-twin-platform/app/internal/connectivity"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 type publishRepo struct {

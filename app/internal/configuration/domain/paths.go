@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 // 对象增删记录对象路径，字段修改记录叶子路径；数组重排不改变对象身份。

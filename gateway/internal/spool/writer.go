@@ -3,7 +3,7 @@ package spool
 import (
 	"context"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
 
 	"google.golang.org/protobuf/proto"
 )

@@ -5,9 +5,9 @@ import (
 	"io"
 	"sync"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/app/internal/gatewayview"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

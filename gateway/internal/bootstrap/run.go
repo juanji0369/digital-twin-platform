@@ -9,12 +9,12 @@ import (
 	"net/http"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/diagnostics"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/grpcclient"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/statushttp"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/diagnostics"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/grpcclient"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/runtime"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/statushttp"
 )
 
 func Run(ctx context.Context) error {

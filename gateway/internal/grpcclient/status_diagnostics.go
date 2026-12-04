@@ -3,9 +3,9 @@ package grpcclient
 import (
 	"context"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/wire"
 )
 
 func (g *Client) syncStatus(ctx context.Context, c pb.GatewayServiceClient) error {

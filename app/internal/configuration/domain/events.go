@@ -3,8 +3,8 @@ package domain
 import (
 	"crypto/sha256"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/messaging"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/app/internal/messaging"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 type GatewayRegistered struct {

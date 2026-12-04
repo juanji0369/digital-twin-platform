@@ -10,13 +10,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	pb "github.com/juanji0369/digital-twin-platform/api/gatewayrpc"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/collection"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/configuration"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/drivers"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/runtime"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 type constantDriver struct{ cb drivers.Callbacks }

@@ -5,9 +5,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/scheduler"
+	"github.com/juanji0369/digital-twin-platform/internal/batch"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 // Manager publishes complete snapshots across configuration changes and drains them in order.

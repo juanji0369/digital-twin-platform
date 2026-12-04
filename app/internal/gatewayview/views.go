@@ -3,7 +3,7 @@ package gatewayview
 import (
 	"sync"
 
-	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+	"github.com/juanji0369/digital-twin-platform/internal/model"
 )
 
 type connectionKey struct{ device, channel string }

@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/bootstrap"
+	"github.com/juanji0369/digital-twin-platform/gateway/internal/bootstrap"
 )
 
 func main() {

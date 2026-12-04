@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"sync"
 
-	"github.com/yuzhiyi520/digital-twin-platform/app/internal/gatewayview"
+	"github.com/juanji0369/digital-twin-platform/app/internal/gatewayview"
 )
 
 type Logger struct {
