@@ -65,7 +65,7 @@
 - `status`（`object`）。网关状态摘要。
   - `connection`（`string`）。App 与网关的 gRPC 流状态，取值为 `online`、`offline` 或 `unknown`。
   - `device_total`（非负 `integer`）。设备数。
-  - `connection_total`（非负 `integer`）。通信配置数。
+  - `connection_total`（非负 `integer`）。纳入连接状态跟踪的通信配置数，排除 TCP Server 接入规则。
   - `connection_unknown`（非负 `integer`）。尚未确认的连接数。
   - `connection_issues`（非负 `integer`）。异常连接数。
   - `property_total`（非负 `integer`）。功能数。
@@ -75,7 +75,7 @@
 
 当前发布配置未经快照确认时，总数取自该配置，`connection_unknown` 等于 `connection_total`，`property_unknown` 等于 `property_total`，两项 `*_issues` 均为 0。版本匹配后，总数取自匹配快照，未知数和异常数取自 [App 运行视图](../app.md#会话与运行状态)。
 
-当前 App 按发布配置计数时包含 TCP Server 接入规则。版本匹配后改用网关快照的连接总数，因此仅配置一条 TCP Server 规则时，首份匹配快照到达前后的连接总数分别为 1 和 0。
+TCP Server 规则下的功能计入 `property_total`。当前版本经快照确认后，App 按收到的样点更新这些功能的状态。仅配置一条 TCP Server 规则时，首份匹配快照到达前后的连接总数均为 0。
 
 补传缓存状态取自最近接受的网关快照，取值为 `unknown`、`ok` 或对应错误码。首份快照到达前为 `unknown`。
 

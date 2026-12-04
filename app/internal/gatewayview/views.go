@@ -50,7 +50,10 @@ func (g *Gateway) refreshViewFromPublishedConfig(version uint64, config model.Co
 	for _, d := range config.Devices {
 		for _, c := range d.Communication {
 			ch := connectionKey{d.ID, c.ID}
-			g.channels[ch] = struct{}{}
+			// TCP Server 按规则接收设备推送，只跟踪规则下的功能状态。
+			if c.Protocol != "TCP" {
+				g.channels[ch] = struct{}{}
+			}
 			for p := range c.AllProperties() {
 				key := model.Key{Device: d.ID, Property: p.ID}
 				g.configPoints[key] = ch

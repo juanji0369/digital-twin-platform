@@ -317,3 +317,27 @@ func TestSlowDashboardDoesNotBlockStatus(t *testing.T) {
 	}
 
 }
+
+func TestTCPServerRuleTracksOnlyItsProperties(t *testing.T) {
+	cfg := model.Configuration{Devices: []model.Device{{ID: "d", Communication: []model.Communication{
+		{ID: "passive", Protocol: "TCP", Subscriptions: []model.Property{{ID: "p"}}},
+		{ID: "active", Protocol: "TCP_CLIENT"},
+	}}}}
+	g := New("g", 1, cfg, &GatewayEvents{})
+	if s := g.Status(); s.Connections != 1 || s.UnknownConnections != 1 || s.Properties != 1 || s.UnknownProperties != 1 {
+		t.Errorf("首份快照前的统计有误: %+v", s)
+	}
+	samples := []model.Sample{{DeviceID: "d", PropertyID: "p", Timestamp: 9, Code: "DECODE_ERROR"}}
+	g.applySamples(1, 9, samples)
+	g.applyRuntime(model.Snapshot{Version: 1, Timestamp: 10, Status: model.Runtime{
+		DeviceTotal: 1, ConnectionTotal: 1, PropertyTotal: 1,
+		ConnectionIssues: []model.Issue{{DeviceID: "d", CommunicationID: "active", State: model.State{Status: "CONNECTION_ERROR"}}},
+	}})
+	if s := g.Status(); s.UnknownConnections != 0 || s.BadConnections != 1 || s.UnknownProperties != 1 {
+		t.Errorf("首份快照确认后的统计有误: %+v", s)
+	}
+	g.applySamples(1, 11, samples)
+	if s := g.Status(); s.UnknownProperties != 0 || s.BadProperties != 1 {
+		t.Errorf("快照确认后收到的 TCP Server 样点应更新功能状态: %+v", s)
+	}
+}
