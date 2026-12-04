@@ -11,6 +11,7 @@ import (
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/runtime"
@@ -20,13 +21,15 @@ import (
 
 type constantDriver struct{ cb drivers.Callbacks }
 
-func (d constantDriver) PollRequest(ctx context.Context, _ model.RequestOptions, points []drivers.Point) {
-	d.cb.Batch(ctx, []drivers.Result{points[0].Result(model.Now(), 17, "")})
+func (d constantDriver) PollRequest(ctx context.Context, _ model.RequestOptions, points []collection.Point) {
+	d.cb.Batch(ctx, []collection.Result{points[0].Result(model.Now(), 17, "")})
 }
-func (constantDriver) Update([]drivers.Point) {}
-func (constantDriver) Close()                 {}
 
-func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
+func (constantDriver) Update([]collection.Point) {}
+
+func (constantDriver) Close() {}
+
+func TestConfigWriteFailureKeepsPollingWithoutRetry(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	dir := filepath.Join(t.TempDir(), "config")
 	if err := os.WriteFile(dir, nil, 0600); err != nil {
@@ -38,7 +41,7 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 		ConfigDir: dir, Retry: 10 * time.Millisecond,
 		DebounceDelay: time.Hour,
 	}, tasks, map[string]drivers.Constructor{
-		"MODBUS_TCP": func(_ context.Context, _ model.ConnectionOptions, cb drivers.Callbacks) (drivers.Driver, error) {
+		"MODBUS_TCP": func(_ context.Context, _ model.ConnectionOptions, _ []collection.Point, cb drivers.Callbacks) (drivers.Driver, error) {
 			return constantDriver{cb}, nil
 		},
 	})
@@ -70,25 +73,18 @@ func TestConfigWriteFailureKeepsPollingAndRetriesOffline(t *testing.T) {
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	for {
-		if _, version, _ := configuration.Load(dir, "g"); version == 2 {
-			break
-		}
-		if time.Now().After(until) {
-			t.Fatal("save retry did not recover")
-		}
-		time.Sleep(5 * time.Millisecond)
+	time.Sleep(30 * time.Millisecond)
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected persistence retry: %v", err)
 	}
-	loaded, v, err := configuration.Load(dir, "g")
-	if err != nil || v != 2 || len(loaded.Devices) != 1 {
-		t.Fatalf("reload %v: version %d, %v", loaded, v, err)
-	}
-	if err = configuration.Save(dir, loaded, 3); err != nil {
+	if err := g.ApplyConfig(ctx, c, 3); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = os.Stat(filepath.Join(dir, "config.2.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("old config: %v", err)
+	loaded, v, err := configuration.Load(dir, "g")
+	if err != nil || v != 3 || len(loaded.Devices) != 1 {
+		t.Fatalf("reload: %d %v", v, err)
 	}
+
 }
 
 type testReports chan *pb.CollectionReportReq
@@ -101,8 +97,10 @@ func (ch testReports) SendSamples(ctx context.Context, r *pb.CollectionReportReq
 		return ctx.Err()
 	}
 }
+
 func (testReports) SendPriority(context.Context, *pb.CollectionReportReq) error { return nil }
-func (testReports) SendSnapshot(context.Context, *pb.StatusReportReq) error     { return nil }
+
+func (testReports) SendSnapshot(context.Context, *pb.StatusReportReq) error { return nil }
 
 func (testReports) FinishSamples(context.Context, []*pb.CollectionReportReq) error { return nil }
 
@@ -112,7 +110,7 @@ type gatedPollDriver struct {
 	release <-chan struct{}
 }
 
-func (d gatedPollDriver) PollRequest(ctx context.Context, request model.RequestOptions, points []drivers.Point) {
+func (d gatedPollDriver) PollRequest(ctx context.Context, request model.RequestOptions, points []collection.Point) {
 	select {
 	case d.started <- struct{}{}:
 	case <-ctx.Done():
@@ -120,7 +118,7 @@ func (d gatedPollDriver) PollRequest(ctx context.Context, request model.RequestO
 	}
 	select {
 	case <-d.release:
-		d.cb.Batch(ctx, []drivers.Result{points[0].Result(model.Now(), float64(request.StartAddress), "")})
+		d.cb.Batch(ctx, []collection.Result{points[0].Result(model.Now(), float64(request.StartAddress), "")})
 	case <-ctx.Done():
 	}
 }
@@ -137,7 +135,7 @@ func TestInFlightPollKeepsVersionAcrossConfigUpdate(t *testing.T) {
 		release := make(chan struct{})
 		opened := 0
 		g := runtime.New(ctx, runtime.Options{ConfigDir: t.TempDir()}, tasks, map[string]drivers.Constructor{
-			"MODBUS_TCP": func(_ context.Context, _ model.ConnectionOptions, cb drivers.Callbacks) (drivers.Driver, error) {
+			"MODBUS_TCP": func(_ context.Context, _ model.ConnectionOptions, _ []collection.Point, cb drivers.Callbacks) (drivers.Driver, error) {
 				opened++
 				return gatedPollDriver{cb: cb, started: started, release: release}, nil
 			},
@@ -216,12 +214,13 @@ func TestRebuiltConnectionIgnoresOldStateCallback(t *testing.T) {
 
 	var callbacks []drivers.Callbacks
 	g := runtime.New(ctx, runtime.Options{ConfigDir: t.TempDir(), DebounceDelay: time.Hour}, tasks, map[string]drivers.Constructor{
-		"MQTT": func(_ context.Context, _ model.ConnectionOptions, cb drivers.Callbacks) (drivers.Driver, error) {
+		"MQTT": func(_ context.Context, _ model.ConnectionOptions, _ []collection.Point, cb drivers.Callbacks) (drivers.Driver, error) {
 			callbacks = append(callbacks, cb)
 			cb.State("OK")
 			return constantDriver{cb}, nil
 		},
 	})
+	g.Reports = make(testReports, 1)
 	cfg := configuration.Empty("g")
 	cfg.Devices = []model.Device{{ID: "d", Communication: []model.Communication{{
 		ID: "MQTT:tcp://broker:1883:gateway", Protocol: "MQTT",
@@ -248,5 +247,30 @@ func TestRebuiltConnectionIgnoresOldStateCallback(t *testing.T) {
 	callbacks[0].State("OK")
 	if issues := g.Snapshot().Status.ConnectionIssues; len(issues) != 1 || issues[0].Status != "TIMEOUT" {
 		t.Fatalf("新驱动的故障应保留: %+v", issues)
+	}
+}
+
+func TestTCPServerRulesOnlyCountProperties(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	tasks := scheduler.New(ctx, 1)
+	defer func() { cancel(); tasks.Wait() }()
+	g := runtime.New(ctx, runtime.Options{ConfigDir: t.TempDir(), DebounceDelay: time.Hour}, tasks, map[string]drivers.Constructor{
+		"TCP": func(_ context.Context, _ model.ConnectionOptions, _ []collection.Point, cb drivers.Callbacks) (drivers.Driver, error) {
+			cb.State("CONNECTION_ERROR")
+			return nil, errors.New("listener unavailable")
+		},
+	})
+	g.Reports = make(testReports, 1)
+	cfg := configuration.Empty("g")
+	cfg.Devices = []model.Device{{ID: "d", Communication: []model.Communication{{
+		ID: "TCP:127.0.0.1", Protocol: "TCP", Config: json.RawMessage(`{"deviceIp":"127.0.0.1","framing":{"mode":"fixedLength","frameLength":2,"maxFrameLength":2}}`),
+		Subscriptions: []model.Property{{ID: "p", Config: json.RawMessage(`{"byteFrom":0,"byteTo":2,"dataType":"uint16","byteOrder":"AB"}`)}},
+	}}}}
+	if err := g.ApplyConfig(ctx, cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+	s := g.Snapshot().Status
+	if s.DeviceTotal != 1 || s.PropertyTotal != 1 || s.ConnectionTotal != 0 || len(s.ConnectionIssues) != 0 {
+		t.Fatal(s)
 	}
 }

@@ -2,12 +2,13 @@ package collection
 
 import (
 	"cmp"
+	"iter"
 	"slices"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/batch"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+
 	"google.golang.org/protobuf/proto"
 )
 
@@ -17,15 +18,15 @@ type sampleKey struct {
 	device, communication, request, property string
 }
 type Buffer struct {
-	items     batch.Buffer[drivers.Result]
+	items     batch.Buffer[Result]
 	positions map[sampleKey]int
 }
 
-func (b *Buffer) Add(r drivers.Result) {
+func (b *Buffer) Add(r Result) {
 	if b.positions == nil {
 		b.positions = make(map[sampleKey]int)
 	}
-	key := sampleKey{version: r.Version, device: r.Sample.DeviceID, communication: r.Communication, request: r.Request, property: r.Sample.PropertyID}
+	key := sampleKey{version: r.Version, device: r.Sample.DeviceID, communication: r.CommunicationID, request: r.RequestID, property: r.Sample.PropertyID}
 	if r.ReportAllSamples {
 		key.timestamp = r.Sample.Timestamp
 	}
@@ -39,11 +40,14 @@ func (b *Buffer) Add(r drivers.Result) {
 	b.positions[key] = len(items)
 	b.items.Append(r)
 }
+
 func (b *Buffer) HasSamples() bool { return len(b.positions) != 0 }
-func (b *Buffer) Swap() []drivers.Result {
+
+func (b *Buffer) Swap() []Result {
 	clear(b.positions)
 	return b.items.Swap()
 }
+
 func (b *Buffer) Release() { b.items.Release() }
 
 func reportSample(v model.Sample) *pb.ReportSample {
@@ -58,31 +62,40 @@ func reportSample(v model.Sample) *pb.ReportSample {
 	}
 	return p
 }
-func Reports(items []drivers.Result, at uint64) []*pb.CollectionReportReq {
-	var out []*pb.CollectionReportReq
-	slices.SortStableFunc(items, func(a, b drivers.Result) int { return cmp.Compare(a.Version, b.Version) })
-	var r *pb.CollectionReportReq
-	var groups map[string]*pb.DeviceSamples
-	size := 0
-	for _, result := range items {
-		v := result.Sample
-		p := reportSample(v)
-		// 计入设备分组和长度前缀，为重点流的批次标识留出余量，确保可原样降级或补传。
-		cost := proto.Size(p) + len(v.DeviceID) + 22
-		if r == nil || r.Version != result.Version || size+cost > 32<<20-128 {
-			r = &pb.CollectionReportReq{Timestamp: at, Version: result.Version}
-			out = append(out, r)
-			groups = make(map[string]*pb.DeviceSamples)
-			size = 0
+
+// Reports groups results by version and yields each report with its original samples.
+func Reports(items []Result, at uint64) iter.Seq2[*pb.CollectionReportReq, []Result] {
+	return func(yield func(*pb.CollectionReportReq, []Result) bool) {
+		start := 0
+		slices.SortStableFunc(items, func(a, b Result) int { return cmp.Compare(a.Version, b.Version) })
+		var r *pb.CollectionReportReq
+		var groups map[string]*pb.DeviceSamples
+		size := 0
+		for i, result := range items {
+			v := result.Sample
+			p := reportSample(v)
+			// 计入设备分组和长度前缀，为重点流的批次标识留出余量，避免超出流消息大小限制。
+			cost := proto.Size(p) + len(v.DeviceID) + 22
+			if r == nil || r.Version != result.Version || size+cost > 32<<20-128 {
+				if r != nil && !yield(r, items[start:i]) {
+					return
+				}
+				start = i
+				r = &pb.CollectionReportReq{Timestamp: at, Version: result.Version}
+				groups = make(map[string]*pb.DeviceSamples)
+				size = 0
+			}
+			g := groups[v.DeviceID]
+			if g == nil {
+				g = &pb.DeviceSamples{DeviceId: v.DeviceID}
+				groups[v.DeviceID] = g
+				r.Devices = append(r.Devices, g)
+			}
+			g.Samples = append(g.Samples, p)
+			size += cost
 		}
-		g := groups[v.DeviceID]
-		if g == nil {
-			g = &pb.DeviceSamples{DeviceId: v.DeviceID}
-			groups[v.DeviceID] = g
-			r.Devices = append(r.Devices, g)
+		if r != nil {
+			yield(r, items[start:])
 		}
-		g.Samples = append(g.Samples, p)
-		size += cost
 	}
-	return out
 }

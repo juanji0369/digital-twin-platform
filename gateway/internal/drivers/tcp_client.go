@@ -10,10 +10,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
-type tcpClient struct {
+type tcpClientDriver struct {
 	address string
 	timeout atomic.Uint32
 	cb      Callbacks
@@ -22,13 +23,13 @@ type tcpClient struct {
 	reader  *tcpFrameReader
 }
 
-func OpenTCPClient(_ context.Context, options model.ConnectionOptions, cb Callbacks) (Driver, error) {
-	client := &tcpClient{address: net.JoinHostPort(options.TCPClient.Host, strconv.Itoa(int(options.TCPClient.Port))), cb: cb}
+func OpenTCPClient(_ context.Context, options model.ConnectionOptions, _ []collection.Point, cb Callbacks) (Driver, error) {
+	client := &tcpClientDriver{address: net.JoinHostPort(options.TCPClient.Host, strconv.Itoa(int(options.TCPClient.Port))), cb: cb}
 	client.UpdateConnection(options)
 	return client, nil
 }
 
-func (d *tcpClient) Close() {
+func (d *tcpClientDriver) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.conn != nil {
@@ -38,7 +39,7 @@ func (d *tcpClient) Close() {
 	}
 }
 
-func (d *tcpClient) PollRequest(ctx context.Context, request model.RequestOptions, points []Point) {
+func (d *tcpClientDriver) PollRequest(ctx context.Context, request model.RequestOptions, points []collection.Point) {
 	payload, err := d.exchange(ctx, request)
 	if ctx.Err() != nil {
 		return
@@ -60,7 +61,7 @@ func (d *tcpClient) PollRequest(ctx context.Context, request model.RequestOption
 	d.cb.Batch(ctx, tcpFrameResults(points, payload, code))
 }
 
-func (d *tcpClient) exchange(ctx context.Context, request model.RequestOptions) (payload []byte, err error) {
+func (d *tcpClientDriver) exchange(ctx context.Context, request model.RequestOptions) (payload []byte, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	timeout := ms(d.timeout.Load())
@@ -92,6 +93,6 @@ func (d *tcpClient) exchange(ctx context.Context, request model.RequestOptions) 
 	return d.reader.readFrame(request.Framing)
 }
 
-func (d *tcpClient) UpdateConnection(o model.ConnectionOptions) {
+func (d *tcpClientDriver) UpdateConnection(o model.ConnectionOptions) {
 	d.timeout.Store(o.TCPClient.Timeout)
 }

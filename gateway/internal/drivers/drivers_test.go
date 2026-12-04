@@ -5,8 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gopcua/opcua/ua"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+
+	"github.com/gopcua/opcua/ua"
 )
 
 func TestTCPFrameSplitsAndLimits(t *testing.T) {
@@ -45,7 +47,7 @@ func TestConversionPreservesZeroAndQuality(t *testing.T) {
 		t.Fatalf("word order %v %q", value, code)
 	}
 	value, code = jsonField([]byte(`{"values":[{"n":0},{"n":12}]}`), "$.values[0].n")
-	p := Point{Device: "d", PropertyID: "p"}
+	p := collection.Point{DeviceID: "d", PropertyID: "p"}
 	result := p.Result(model.Now(), value, code)
 	if result.Sample.Value == nil || *result.Sample.Value != 0 {
 		t.Fatalf("zero result %+v", result)
@@ -60,11 +62,11 @@ func TestConversionPreservesZeroAndQuality(t *testing.T) {
 
 func TestTextFieldOverflow(t *testing.T) {
 	from, to := uint32(0), uint32(5)
-	p := Point{Options: model.PointOptions{ByteField: &model.ByteFieldOptions{ByteFrom: &from, ByteTo: &to, DataType: "text"}}}
-	if _, code := p.Field([]byte("1e999")); code != "CONVERSION_ERROR" {
+	p := collection.Point{Options: model.PointOptions{ByteField: &model.ByteFieldOptions{ByteFrom: &from, ByteTo: &to, DataType: "text"}}}
+	if _, code := field(p, []byte("1e999")); code != "CONVERSION_ERROR" {
 		t.Fatal(code)
 	}
-	if _, code := p.Field([]byte("hello")); code != "DECODE_ERROR" {
+	if _, code := field(p, []byte("hello")); code != "DECODE_ERROR" {
 		t.Fatal(code)
 	}
 }
@@ -72,7 +74,7 @@ func TestTextFieldOverflow(t *testing.T) {
 func TestModbusUpdateArmsMissingIdleTimer(t *testing.T) {
 	conn, peer := net.Pipe()
 	defer peer.Close()
-	d := &modbusDevice{conn: conn}
+	d := &modbusDriver{conn: conn}
 	defer d.Close()
 	d.UpdateConnection(model.ConnectionOptions{Modbus: &model.ModbusConnectionOptions{Timeout: 500, IdleTimeout: 60000}})
 	if d.timer == nil || d.idle != time.Minute || d.timeout != 500*time.Millisecond {

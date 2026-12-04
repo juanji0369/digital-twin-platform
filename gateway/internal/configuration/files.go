@@ -57,7 +57,8 @@ func Load(dir, id string) (model.Configuration, uint64, error) {
 		return initial, 0, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	// 版本 0 只接受默认空配置，避免将实际设备配置当作初始基线。
-	if disk.ReportInterval == 0 || disk.Devices == nil || v == 0 && (len(disk.Devices) != 0 || disk.ReportInterval != 1000) {
+	invalidInitialConfig := v == 0 && (len(disk.Devices) != 0 || disk.ReportInterval != 1000)
+	if disk.ReportInterval == 0 || disk.Devices == nil || invalidInitialConfig {
 		return initial, 0, ErrInvalid
 	}
 	// 磁盘上省略网关归属，恢复设备时统一绑定本次启动的网关标识。

@@ -9,13 +9,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	mqtt "github.com/eclipse/paho.mqtt.golang"
-	"github.com/ohler55/ojg/jp"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
+
+	mqtt "github.com/eclipse/paho.mqtt.golang"
+	"github.com/ohler55/ojg/jp"
 )
 
-type mqttDevice struct {
+type mqttDriver struct {
 	pointSet
 	ctx        context.Context
 	cancel     context.CancelFunc
@@ -31,14 +33,14 @@ type mqttDevice struct {
 	rejected   map[string]bool
 }
 
-func MQTT(ctx context.Context, options model.ConnectionOptions, cb Callbacks) (Driver, error) {
+func MQTT(ctx context.Context, options model.ConnectionOptions, points []collection.Point, cb Callbacks) (Driver, error) {
 	o := options.MQTT
 	config, err := settings.ClientTLS(o.TLS.CA, o.TLS.Certificate, o.TLS.Key)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	d := &mqttDevice{ctx: ctx, cancel: cancel, cb: cb, wake: make(chan struct{}, 1), connection: make(chan struct{}, 1)}
+	d := &mqttDriver{ctx: ctx, cancel: cancel, cb: cb, wake: make(chan struct{}, 1), connection: make(chan struct{}, 1)}
 	// 连接回调只发送一个非阻塞提醒，后台循环醒来后查看客户端的最新连接状态。
 	notify := func() {
 		select {
@@ -60,29 +62,32 @@ func MQTT(ctx context.Context, options model.ConnectionOptions, cb Callbacks) (D
 	d.UpdateConnection(options)
 	opts.SetReconnectingHandler(func(_ mqtt.Client, opts *mqtt.ClientOptions) { opts.SetConnectTimeout(ms(d.timeout.Load())) })
 	d.options = opts
+	d.pointSet.Update(points)
 	d.wg.Go(d.run)
 	return d, nil
 }
 
-func (d *mqttDevice) signal() {
+func (d *mqttDriver) signal() {
 	// 更新采集项时唤醒订阅循环。已有待处理唤醒时合并信号，循环醒来后读取最新采集项。
 	select {
 	case d.wake <- struct{}{}:
 	default:
 	}
 }
-func (d *mqttDevice) Update(points []Point) {
+
+func (d *mqttDriver) Update(points []collection.Point) {
 	// 先发布新的采集项，再提醒后台重新计算主题和 QoS。
 	d.pointSet.Update(points)
 	d.signal()
 }
-func (d *mqttDevice) Close() {
+
+func (d *mqttDriver) Close() {
 	// 通知重试和订阅循环退出，再断开 MQTT 会话并等待驱动协程结束。
 	d.cancel()
 	d.wg.Wait()
 }
 
-func (d *mqttDevice) run() {
+func (d *mqttDriver) run() {
 	defer func() {
 		if d.client != nil {
 			d.client.Disconnect(250)
@@ -161,7 +166,7 @@ func (d *mqttDevice) run() {
 	}
 }
 
-func (d *mqttDevice) subscribe(updates, current map[string]byte, points []Point) {
+func (d *mqttDriver) subscribe(updates, current map[string]byte, points []collection.Point) {
 	token := d.client.SubscribeMultiple(updates, nil)
 	select {
 	case <-d.ctx.Done():
@@ -196,7 +201,7 @@ func (d *mqttDevice) subscribe(updates, current map[string]byte, points []Point)
 	d.rejected = failed
 	d.rejectedMu.Unlock()
 	at := model.Now()
-	var results []Result
+	var results []collection.Result
 	for _, p := range points {
 		if failed[p.Options.MQTT.Topic] {
 			results = append(results, p.Result(at, 0, "SUBSCRIPTION_ERROR"))
@@ -207,7 +212,7 @@ func (d *mqttDevice) subscribe(updates, current map[string]byte, points []Point)
 	}
 }
 
-func (d *mqttDevice) await(t mqtt.Token) bool {
+func (d *mqttDriver) await(t mqtt.Token) bool {
 	// 同时等 Broker 操作结束和驱动取消，让停机可退出等待。
 	select {
 	case <-d.ctx.Done():
@@ -217,12 +222,12 @@ func (d *mqttDevice) await(t mqtt.Token) bool {
 	}
 }
 
-func (d *mqttDevice) consume(_ mqtt.Client, message mqtt.Message) {
+func (d *mqttDriver) consume(_ mqtt.Client, message mqtt.Message) {
 	if d.ctx.Err() != nil {
 		return
 	}
 	at := model.Now()
-	var output []Result
+	var output []collection.Result
 	// 同一消息可以匹配多个采集项。每项按配置取 JSON 字段或原始字节，最后用同一采样时间批量交付。
 	d.rejectedMu.RLock()
 	rejected := d.rejected
@@ -236,7 +241,7 @@ func (d *mqttDevice) consume(_ mqtt.Client, message mqtt.Message) {
 		if p.Options.MQTT.PayloadType == "json" {
 			value, code = jsonField(message.Payload(), p.Options.MQTT.ValuePath)
 		} else {
-			value, code = p.Field(message.Payload())
+			value, code = field(p, message.Payload())
 		}
 		output = append(output, p.Result(at, value, code))
 	}
@@ -289,4 +294,4 @@ func matchTopic(filter, topic string) bool {
 	return len(target) == len(pattern)
 }
 
-func (d *mqttDevice) UpdateConnection(o model.ConnectionOptions) { d.timeout.Store(o.MQTT.Timeout) }
+func (d *mqttDriver) UpdateConnection(o model.ConnectionOptions) { d.timeout.Store(o.MQTT.Timeout) }

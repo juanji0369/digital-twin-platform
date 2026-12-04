@@ -9,10 +9,10 @@ import (
 	"time"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/drivers"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/scheduler"
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
-	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/status"
+
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -23,29 +23,29 @@ type offline struct{}
 func (offline) SendSamples(context.Context, *pb.CollectionReportReq) error {
 	return errors.New("offline")
 }
+
 func (offline) FinishSamples(context.Context, []*pb.CollectionReportReq) error {
 	return errors.New("offline")
 }
+
 func (offline) SendPriority(context.Context, *pb.CollectionReportReq) error {
 	return errors.New("offline")
 }
+
 func (offline) SendSnapshot(context.Context, *pb.StatusReportReq) error { return errors.New("offline") }
+
 func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
 	ctx := t.Context()
-	g := &Gateway{Reports: offline{}, status: status.NewTracker(), closing: true}
+	g := &sampleReporter{Reports: offline{}, closing: true}
 	written := make(chan error, 1)
 	g.Cache = spool.New(t.Context(), t.TempDir(), func(_ spool.Queue, _ int, err error) { written <- err })
 	if err := g.Cache.Open(); err != nil {
 		t.Fatal(err)
 	}
 	defer g.Cache.Close(t.Context())
-	point := drivers.Point{SampleMeta: drivers.SampleMeta{Request: "read", Version: 2, PriorityReport: true, ReportAllSamples: true}, Device: "d", PropertyID: "p"}
-	g.accept(ctx, []drivers.Result{point.Result(11, 1, ""), point.Result(12, 2, ""), point.Result(11, 3, "")})
+	point := collection.Point{SampleMeta: collection.SampleMeta{RequestID: "read", Version: 2, PriorityReport: true, ReportAllSamples: true}, DeviceID: "d", PropertyID: "p"}
+	g.accept(ctx, []collection.Result{point.Result(11, 1, ""), point.Result(12, 2, ""), point.Result(11, 3, "")})
 	g.reportPriority(ctx)
-	if len(g.downgraded.Pending()) != 1 {
-		t.Fatal("重点批次未降级")
-	}
-	want := g.downgraded.Pending()[0]
 	g.reportSamples(ctx)
 	if err := <-written; err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestOfflinePriorityBatchPreservesTimestampsAndVersion(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 	var got pb.CollectionReportReq
-	if err = proto.Unmarshal(entries[0].Data, &got); err != nil || !proto.Equal(want, &got) {
+	if err = proto.Unmarshal(entries[0].Data, &got); err != nil {
 		t.Fatal(err, &got)
 	}
 	values := map[uint64]float32{}
@@ -93,19 +93,19 @@ func TestPriorityWakesOnArrivalAndDrainsAfterReceipt(t *testing.T) {
 		tasks := scheduler.New(ctx, 1)
 		defer func() { cancel(); tasks.Wait() }()
 		sender := waitingPrioritySender{sent: make(chan *pb.CollectionReportReq, 4), ack: make(chan struct{}, 4)}
-		g := &Gateway{scheduler: tasks, Reports: sender}
-		point := drivers.Point{SampleMeta: drivers.SampleMeta{Version: 1, PriorityReport: true}, Device: "d", PropertyID: "p"}
+		g := &sampleReporter{scheduler: tasks, Reports: sender}
+		point := collection.Point{SampleMeta: collection.SampleMeta{Version: 1, PriorityReport: true}, DeviceID: "d", PropertyID: "p"}
 		start := time.Now()
-		g.accept(ctx, []drivers.Result{point.Result(1, 1, "")})
+		g.accept(ctx, []collection.Result{point.Result(1, 1, "")})
 		synctest.Wait()
 		if len(sender.sent) != 1 {
 			t.Fatal("首个重点样点应立即发送")
 		}
 		first := <-sender.sent
 		point.Version = 2
-		g.accept(ctx, []drivers.Result{point.Result(3, 2, ""), point.Result(2, 1, ""), point.Result(3, 4, "")})
+		g.accept(ctx, []collection.Result{point.Result(3, 2, ""), point.Result(2, 1, ""), point.Result(3, 4, "")})
 		point.Version = 3
-		g.accept(ctx, []drivers.Result{point.Result(4, 5, "")})
+		g.accept(ctx, []collection.Result{point.Result(4, 5, "")})
 		synctest.Wait()
 		if len(sender.sent) != 0 {
 			t.Fatal("上一轮仍在等待回执")
@@ -174,11 +174,10 @@ func TestDrainDeliversOrPersistsWholeTail(t *testing.T) {
 			}
 			sender := &tailResponse{err: tc.response}
 			g.Reports = sender
-			// 一份已成形的降级批次和仍在收集的样点同时进入最后一条普通流。
-			first := &pb.CollectionReportReq{Version: 2, Timestamp: 17, Devices: []*pb.DeviceSamples{{DeviceId: "d", Samples: []*pb.ReportSample{{PropertyId: "p"}}}}}
-			g.downgraded.Append(first)
-			p := drivers.Point{SampleMeta: drivers.SampleMeta{Version: 3, ReportAllSamples: true}, Device: "d", PropertyID: "p"}
-			g.accept(t.Context(), []drivers.Result{p.Result(21, 2, ""), p.Result(22, 3, "")})
+			first := collection.Point{Version: 2, DeviceID: "d", PropertyID: "p", PriorityReport: true}
+			g.priority.Add(first.Result(17, 1, ""))
+			p := collection.Point{SampleMeta: collection.SampleMeta{Version: 3, ReportAllSamples: true}, DeviceID: "d", PropertyID: "p"}
+			g.accept(t.Context(), []collection.Result{p.Result(21, 2, ""), p.Result(22, 3, "")})
 			err := g.Drain(t.Context(), t.Context())
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatal(err)
@@ -186,7 +185,7 @@ func TestDrainDeliversOrPersistsWholeTail(t *testing.T) {
 			if tc.wantErr != nil && !strings.Contains(err.Error(), "2 批、3 个样点") {
 				t.Fatal("丢失计数", err)
 			}
-			if len(sender.reports) != 2 || !proto.Equal(first, sender.reports[0]) || sender.reports[1].Version != 3 {
+			if len(sender.reports) != 2 || sender.reports[0].Version != 2 || sender.reports[0].Devices[0].Samples[0].GetTimestamp() != 17 || sender.reports[1].Version != 3 {
 				t.Fatal(sender.reports)
 			}
 			store := spool.New(t.Context(), dir, func(spool.Queue, int, error) {})
@@ -205,5 +204,32 @@ func TestDrainDeliversOrPersistsWholeTail(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDowngradeMergesByPointVersionAndTimestamp(t *testing.T) {
+	r := sampleReporter{Reports: offline{}, closing: true}
+	point := collection.Point{DeviceID: "d", PropertyID: "p", Version: 3}
+	r.samples.Add(point.Result(30, 30, ""))
+	r.priority.Add(point.Result(29, 29, ""))
+	point.Version = 2
+	r.priority.Add(point.Result(31, 31, ""))
+	point.PropertyID = "all"
+	point.ReportAllSamples = true
+	r.samples.Add(point.Result(5, 1, ""))
+	r.priority.Add(point.Result(5, 2, ""))
+	r.priority.Add(point.Result(6, 3, ""))
+	r.reportPriority(t.Context())
+	reports := r.takeSampleReports()
+	if len(reports) != 2 || reports[0].Version != 2 || reports[1].Version != 3 {
+		t.Fatal(reports)
+	}
+	samples := reports[0].Devices[0].Samples
+	if len(samples) != 3 || samples[0].GetValue() != 2 || samples[1].GetValue() != 31 || samples[2].GetValue() != 3 {
+		t.Fatal(samples)
+	}
+	samples = reports[1].Devices[0].Samples
+	if len(samples) != 1 || samples[0].GetValue() != 30 {
+		t.Fatal(samples)
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/spool"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/settings"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
@@ -18,8 +19,8 @@ import (
 )
 
 type Runtime interface {
-	CurrentConfig() (model.Configuration, uint64)
-	ApplyConfig(context.Context, model.Configuration, uint64) error
+	Version() uint64
+	ApplyUpdate(context.Context, uint64, *pb.ConfigResp) error
 	Snapshot() model.Snapshot
 	CacheResult(string, error)
 	ReportCurrentSnapshot()

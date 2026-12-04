@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
@@ -49,9 +50,9 @@ func TestTCPClientRequestBatchesAndReconnects(t *testing.T) {
 		served <- nil
 	}()
 	var state string
-	var batch []Result
-	driver, err := OpenTCPClient(t.Context(), model.ConnectionOptions{TCPClient: &model.TCPClientConnectionOptions{Host: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port), Timeout: 200}}, Callbacks{
-		State: func(s string) { state = s }, Batch: func(_ context.Context, b []Result) { batch = b },
+	var batch []collection.Result
+	driver, err := OpenTCPClient(t.Context(), model.ConnectionOptions{TCPClient: &model.TCPClientConnectionOptions{Host: "127.0.0.1", Port: uint16(listener.Addr().(*net.TCPAddr).Port), Timeout: 200}}, nil, Callbacks{
+		State: func(s string) { state = s }, Batch: func(_ context.Context, b []collection.Result) { batch = b },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,9 +60,9 @@ func TestTCPClientRequestBatchesAndReconnects(t *testing.T) {
 	defer driver.Close()
 	client := driver.(RequestPoller)
 	offset := [3]uint32{0, 1, 2}
-	var points []Point
+	var points []collection.Point
 	for i, id := range []string{"p", "q"} {
-		points = append(points, Point{SampleMeta: SampleMeta{Version: 7}, Device: "d", PropertyID: id, Options: model.PointOptions{ByteField: &model.ByteFieldOptions{ByteFrom: &offset[i], ByteTo: &offset[i+1], DataType: "text"}}})
+		points = append(points, collection.Point{SampleMeta: collection.SampleMeta{Version: 7}, DeviceID: "d", PropertyID: id, Options: model.PointOptions{ByteField: &model.ByteFieldOptions{ByteFrom: &offset[i], ByteTo: &offset[i+1], DataType: "text"}}})
 	}
 	for _, command := range []byte("ABCD") {
 		framing := model.Framing{Mode: "fixedLength", FrameLength: 2, MaxFrameLength: 2}

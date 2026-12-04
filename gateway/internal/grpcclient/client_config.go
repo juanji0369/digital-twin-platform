@@ -6,8 +6,8 @@ import (
 	"log/slog"
 
 	pb "github.com/yuzhiyi520/digital-twin-platform/api/gatewayrpc"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/configuration"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
-	"github.com/yuzhiyi520/digital-twin-platform/internal/wire"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -48,30 +48,32 @@ func (g *Client) SyncConfig(ctx context.Context, syncNow <-chan struct{}, target
 		case <-ctx.Done():
 			return
 		case target := <-targets:
-			_, current := g.Runtime.CurrentConfig()
+			current := g.Runtime.Version()
 			if target <= current {
 				continue
 			}
 		case <-syncNow:
 		}
 		// 消费信号时读取本地版本，让同步期间到达的后续触发使用新基线。
-		cfg, v := g.Runtime.CurrentConfig()
-		// 每轮拉取单独限时，请求携带上面刚读到的本地版本。请求结束后立即释放计时资源。
-		attempt, cancel := context.WithTimeout(ctx, g.Timeout)
-		r, err := read(attempt, &pb.ConfigReq{GatewayId: g.ID, Version: v, Timestamp: model.Now()})
-		cancel()
-		// 先确认响应针对本次基线，再套用配置响应。
-		if err == nil && r.BaseVersion != v {
-			err = errors.New("配置响应基础版本不匹配")
-		}
-		// 版本有变化才应用响应。平台回退时由配置响应携带全量数据。
-		if err == nil && r.Version != v {
-			// 先将增量合成完整配置，或从全量响应直接得到完整配置，再交给运行时校验和应用。
-			var next model.Configuration
-			next, err = wire.ApplyConfig(cfg, v, r)
-			if err == nil && ctx.Err() == nil {
-				err = g.Runtime.ApplyConfig(ctx, next, r.Version)
+		current := g.Runtime.Version()
+		fetch := func(base uint64) error {
+			attempt, cancel := context.WithTimeout(ctx, g.Timeout)
+			defer cancel()
+			response, err := read(attempt, &pb.ConfigReq{GatewayId: g.ID, Version: base, Timestamp: model.Now()})
+			if err != nil {
+				return err
 			}
+			if response == nil || response.BaseVersion != base {
+				return errors.New("配置响应基础版本不匹配")
+			}
+			if response.Version == current && base == current {
+				return nil
+			}
+			return g.Runtime.ApplyUpdate(ctx, current, response)
+		}
+		err := fetch(current)
+		if current != 0 && errors.Is(err, configuration.ErrBaseline) {
+			err = fetch(0)
 		}
 		// 失败记日志，后续通知、重连或定时触发时可再次同步。
 		if err != nil && ctx.Err() == nil {

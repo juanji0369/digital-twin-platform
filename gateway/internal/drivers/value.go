@@ -8,56 +8,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
 )
 
-type SampleMeta struct {
-	Version                          uint64
-	Communication, Request           string
-	PriorityReport, ReportAllSamples bool
-}
-
-type Point struct {
-	SampleMeta
-	Device, PropertyID, TransformType string
-	Options                           model.PointOptions
-}
-
-type Result struct {
-	SampleMeta
-	Sample model.Sample
-}
-
-func (p Point) Result(at uint64, value float64, code string) Result {
-	kind := p.TransformType
-	if kind == "" {
-		kind = "float32"
-	}
-	if code == "" {
-		// 先按目标精度转换，再检查有限值和有效范围。
-		if kind == "float32" {
-			value = float64(float32(value))
-		}
-		if !model.Finite(value) {
-			code = "CONVERSION_ERROR"
-		}
-		if r := p.Options.ValidRange; code == "" && r != nil && (r.Min != nil && value < *r.Min || r.Max != nil && value > *r.Max) {
-			code = "OUT_OF_RANGE"
-		}
-	}
-	s := model.Sample{DeviceID: p.Device, PropertyID: p.PropertyID, Timestamp: at, Code: code}
-	// 成功结果写入数值指针，因此可区分有效的 0 与采样失败。
-	if code == "" {
-		s.Value = &value
-		if kind == "float64" {
-			s.TransformType = kind
-		}
-	}
-	// 结果携带采样时的配置版本、上报策略，避免配置更新后把旧样点按新规则发送。
-	return Result{SampleMeta: p.SampleMeta, Sample: s}
-}
-
-func (p Point) Field(payload []byte) (float64, string) {
+func field(p collection.Point, payload []byte) (float64, string) {
 	o := p.Options.ByteField
 	if o == nil || o.ByteFrom == nil || o.ByteTo == nil || int(*o.ByteTo) > len(payload) {
 		return 0, "DECODE_ERROR"

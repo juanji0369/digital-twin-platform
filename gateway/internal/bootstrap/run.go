@@ -64,7 +64,11 @@ func serve(requestStop context.CancelFunc, shutdown <-chan context.Context, life
 	// 退出信号触发分阶段停机，平台连接要等运行时交付最后一批上报再关闭。
 	platformCtx, stopPlatform := context.WithCancel(life)
 	defer stopPlatform()
-	client := grpcclient.Client{ID: c.id, Timeout: c.timeout, Retry: c.retry, Scheduler: tasks, Runtime: g, Cache: g.Cache, Logs: make(chan *pb.DiagnosticLog)}
+	client := grpcclient.Client{
+		ID: c.id, Timeout: c.timeout, Retry: c.retry,
+		Scheduler: tasks, Runtime: g, Cache: g.Cache,
+		Logs: make(chan *pb.DiagnosticLog),
+	}
 	g.Reports = &client
 	stopLogging := diagnostics.StartLogging(c.logDir, client.Diagnostic)
 	defer stopLogging()
@@ -102,7 +106,6 @@ func serve(requestStop context.CancelFunc, shutdown <-chan context.Context, life
 	}
 	stopPlatform()
 	<-platformDone
-	g.Close(drain)
 	<-httpDone
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil

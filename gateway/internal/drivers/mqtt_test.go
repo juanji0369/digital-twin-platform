@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eclipse/paho.mqtt.golang/packets"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+
+	"github.com/eclipse/paho.mqtt.golang/packets"
 )
 
 // 使用真实 Paho 客户端，模拟 broker 在同一份 SUBACK 中允许一个主题、拒绝另一个。
@@ -53,15 +55,15 @@ func TestMQTTPartialSubscription(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	states := make(chan string, 16)
-	reports := make(chan []Result, 4)
-	driver, err := MQTT(ctx, model.ConnectionOptions{MQTT: &model.MQTTConnectionOptions{Broker: "tcp://" + listener.Addr().String(), ClientID: "partial-suback", Timeout: 1000}}, Callbacks{
+	reports := make(chan []collection.Result, 4)
+	driver, err := MQTT(ctx, model.ConnectionOptions{MQTT: &model.MQTTConnectionOptions{Broker: "tcp://" + listener.Addr().String(), ClientID: "partial-suback", Timeout: 1000}}, nil, Callbacks{
 		State: func(s string) {
 			select {
 			case states <- s:
 			case <-ctx.Done():
 			}
 		},
-		Batch: func(_ context.Context, r []Result) {
+		Batch: func(_ context.Context, r []collection.Result) {
 			select {
 			case reports <- r:
 			case <-ctx.Done():
@@ -72,7 +74,7 @@ func TestMQTTPartialSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer driver.Close()
-	driver.(PointSubscriber).Update([]Point{{PropertyID: "accepted", Options: model.PointOptions{MQTT: &model.MQTTPointOptions{Topic: "allowed", QOS: 1}}},
+	driver.(PointSubscriber).Update([]collection.Point{{PropertyID: "accepted", Options: model.PointOptions{MQTT: &model.MQTTPointOptions{Topic: "allowed", QOS: 1}}},
 		{PropertyID: "failed", Options: model.PointOptions{MQTT: &model.MQTTPointOptions{Topic: "rejected"}}}})
 	select {
 	case batch := <-reports:

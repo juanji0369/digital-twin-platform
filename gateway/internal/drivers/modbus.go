@@ -12,12 +12,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/goburrow/modbus"
+	"github.com/yuzhiyi520/digital-twin-platform/gateway/internal/collection"
 	"github.com/yuzhiyi520/digital-twin-platform/internal/model"
+
+	"github.com/goburrow/modbus"
 )
 
 // 使用 goburrow 的功能码处理及 MBAP 校验，由传输适配器将配置取消传递给 net.Conn。
-type modbusDevice struct {
+type modbusDriver struct {
 	*modbus.TCPClientHandler
 	cb            Callbacks
 	address       string
@@ -29,21 +31,21 @@ type modbusDevice struct {
 	request       context.Context
 }
 
-func Modbus(_ context.Context, opts model.ConnectionOptions, cb Callbacks) (Driver, error) {
+func Modbus(_ context.Context, opts model.ConnectionOptions, _ []collection.Point, cb Callbacks) (Driver, error) {
 	o := opts.Modbus
 	addr := net.JoinHostPort(o.Host, strconv.Itoa(int(o.Port)))
 	idle := o.IdleDuration()
 	// 创建驱动时只准备 Modbus 编解码器和连接参数。第一次读取才建立 TCP 连接。
-	return &modbusDevice{TCPClientHandler: modbus.NewTCPClientHandler(addr), cb: cb, address: addr, timeout: ms(o.Timeout), idle: idle}, nil
+	return &modbusDriver{TCPClientHandler: modbus.NewTCPClientHandler(addr), cb: cb, address: addr, timeout: ms(o.Timeout), idle: idle}, nil
 }
 
-func (d *modbusDevice) PollRequest(ctx context.Context, o model.RequestOptions, points []Point) {
+func (d *modbusDriver) PollRequest(ctx context.Context, o model.RequestOptions, points []collection.Point) {
 	data, code := d.readRequest(ctx, o)
 	if ctx.Err() != nil {
 		return
 	}
 	at := model.Now()
-	batch := make([]Result, 0, len(points))
+	batch := make([]collection.Result, 0, len(points))
 	for _, p := range points {
 		var value float64
 		quality := code
@@ -61,7 +63,7 @@ func (d *modbusDevice) PollRequest(ctx context.Context, o model.RequestOptions, 
 	d.cb.Batch(ctx, batch)
 }
 
-func (d *modbusDevice) readRequest(ctx context.Context, o model.RequestOptions) ([]byte, string) {
+func (d *modbusDriver) readRequest(ctx context.Context, o model.RequestOptions) ([]byte, string) {
 	// 同连接的轮询由调度器串行执行，每次请求可以切换站号。
 	d.SlaveId = o.SlaveID
 	d.request = ctx
@@ -110,7 +112,7 @@ func (d *modbusDevice) readRequest(ctx context.Context, o model.RequestOptions) 
 	return b, ""
 }
 
-func (d *modbusDevice) Send(req []byte) ([]byte, error) {
+func (d *modbusDriver) Send(req []byte) ([]byte, error) {
 	// 连接、空闲定时器和请求代次共享这把锁，避免计时回调和读取同时改动套接字。
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -164,7 +166,7 @@ func exchange(conn net.Conn, req []byte) ([]byte, error) {
 	return data, err
 }
 
-func (d *modbusDevice) close() {
+func (d *modbusDriver) close() {
 	// 关闭套接字前停止空闲计时。清空连接句柄后，下次读取会重新拨号。
 	if d.timer != nil {
 		d.timer.Stop()
@@ -175,9 +177,9 @@ func (d *modbusDevice) close() {
 	}
 }
 
-func (d *modbusDevice) Close() { d.mu.Lock(); defer d.mu.Unlock(); d.close() }
+func (d *modbusDriver) Close() { d.mu.Lock(); defer d.mu.Unlock(); d.close() }
 
-func (d *modbusDevice) armIdleTimer() {
+func (d *modbusDriver) armIdleTimer() {
 	generation := d.generation
 	d.timer = time.AfterFunc(d.idle, func() {
 		d.mu.Lock()
@@ -187,7 +189,8 @@ func (d *modbusDevice) armIdleTimer() {
 		}
 	})
 }
-func (d *modbusDevice) UpdateConnection(opts model.ConnectionOptions) {
+
+func (d *modbusDriver) UpdateConnection(opts model.ConnectionOptions) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	o := opts.Modbus
