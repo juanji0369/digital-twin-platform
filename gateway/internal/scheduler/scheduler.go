@@ -25,15 +25,23 @@ type entry struct {
 
 type queue []*entry
 
-func (q queue) Len() int           { return len(q) }
+func (q queue) Len() int { return len(q) }
+
 func (q queue) Less(i, j int) bool { return q[i].next.Before(q[j].next) }
+
 func (q queue) Swap(i, j int) {
 	// 堆调整位置时同步更新索引，以便之后按任务 ID 找到并移除该任务。
 	q[i], q[j] = q[j], q[i]
 	q[i].index = i
 	q[j].index = j
 }
-func (q *queue) Push(item any) { t := item.(*entry); t.index = len(*q); *q = append(*q, t) }
+
+func (q *queue) Push(item any) {
+	entry := item.(*entry)
+	entry.index = len(*q)
+	*q = append(*q, entry)
+}
+
 func (q *queue) Pop() any {
 	old := *q
 	i := len(old) - 1
@@ -52,7 +60,7 @@ type Scheduler struct {
 	wake          chan struct{}
 	q             queue
 	tasks         map[string]*entry
-	busy          map[string]bool
+	busy          map[string]chan struct{}
 	limit, active int
 	wg            sync.WaitGroup
 	running       sync.WaitGroup
@@ -61,7 +69,7 @@ type Scheduler struct {
 
 func New(ctx context.Context, limit int) *Scheduler {
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Scheduler{ctx: ctx, cancel: cancel, limit: limit, wake: make(chan struct{}, 1), tasks: map[string]*entry{}, busy: map[string]bool{}}
+	s := &Scheduler{ctx: ctx, cancel: cancel, limit: limit, wake: make(chan struct{}, 1), tasks: map[string]*entry{}, busy: map[string]chan struct{}{}}
 	// 一个后台协程决定任务何时派发，实际任务各自在单独的协程执行。
 	s.wg.Go(s.loop)
 	return s
@@ -108,6 +116,13 @@ func (s *Scheduler) schedule(t Task, delay time.Duration, keepPollDeadline bool)
 		heap.Push(&s.q, e)
 	}
 	s.signal()
+}
+
+// ConnectionDone returns the current poll even after its task was unregistered.
+func (s *Scheduler) ConnectionDone(id string) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy[id]
 }
 
 func (s *Scheduler) Remove(id string) <-chan struct{} { return s.remove(id, true) }
@@ -197,19 +212,18 @@ func (s *Scheduler) dispatch() time.Duration {
 		heap.Pop(&s.q)
 		t := e.task
 		// 连接忙时让同批其他连接先执行。占用解除后由 finish 唤醒调度。
-		if t.Connection != "" && (s.active >= s.limit || s.busy[t.Connection]) {
+		if t.Connection != "" && (s.active >= s.limit || s.busy[t.Connection] != nil) {
 			deferred = append(deferred, e)
 			continue
-		}
-		// 设备任务占用全局并发名额并锁住对应连接，内部周期任务不占设备名额。
-		if t.Connection != "" {
-			s.active++
-			s.busy[t.Connection] = true
 		}
 		// 用子上下文支持单独移除任务。done 通道关闭表示本次执行已经结束。
 		ctx, cancel := context.WithCancel(s.ctx)
 		e.cancel = cancel
 		e.done = make(chan struct{})
+		if t.Connection != "" {
+			s.active++
+			s.busy[t.Connection] = e.done
+		}
 		// 一次性任务派发后即移出任务表，后续状态变化可重新注册同名任务。
 		if t.Interval == 0 {
 			delete(s.tasks, t.ID)

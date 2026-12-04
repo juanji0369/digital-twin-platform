@@ -71,3 +71,30 @@ func TestSchedulePollWhileShuttingDown(t *testing.T) {
 		}
 	})
 }
+
+func TestConnectionDoneAfterPollRemoval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s := New(ctx, 1)
+		defer func() { cancel(); s.Wait() }()
+		release := make(chan struct{})
+		s.SchedulePoll(Task{ID: "poll", Connection: "c", Interval: time.Second, Run: func(context.Context) { <-release }})
+		time.Sleep(time.Second)
+		synctest.Wait()
+		s.FinishLastRun("poll")
+		done := s.ConnectionDone("c")
+		if done == nil {
+			t.Fatal("lost in-flight poll after removing its task")
+		}
+		select {
+		case <-done:
+			t.Fatal("poll still running")
+		default:
+		}
+		close(release)
+		<-done
+		if s.ConnectionDone("c") != nil {
+			t.Fatal("finished poll remains active")
+		}
+	})
+}
