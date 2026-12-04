@@ -13,11 +13,13 @@
 | `config.<version>.json` | 全量配置或合并增量后的完整运行配置 |
 | `version` | 十进制版本号，用于定位最近成功保存的配置 JSON |
 
-运行配置取自合并后的 [gRPC 配置响应](gRPC.md#拉取增量配置)。JSON 根字段为 `reportInterval` 和 `devices`。设备包含 `id` 和 `communication`。通信配置包含 `id`、`protocol`、连接参数 `config`，并按协议保存轮询 `requests[]` 和订阅 `subscriptions[]`。
+运行配置取自合并后的 [gRPC 配置响应](gRPC.md#拉取增量配置)。磁盘配置用于启动恢复，配置响应含有保留 ID 时也用作合并基线。JSON 根字段为 `reportInterval` 和 `devices`。设备包含 `id` 和 `communication`。通信配置包含 `id`、`protocol`、连接参数 `config`，并按协议保存轮询 `requests[]` 和订阅 `subscriptions[]`。
 
 每条请求保存 `id`、`samplingInterval`、下属 `properties[]` 及解码后的[协议专用请求参数](structure/gateway-configuration.md#协议参数)，请求参数与通用字段同级。功能保存 `id`、`transformType`、`reportAllSamples`、`priorityReport` 和解码后的协议参数 `config`。运行字段的取值和默认值沿用配置响应，`transformType` 使用 `float32` 或 `float64`。
 
 ### 更新
+
+平台配置在运行时生效后写盘一次。写入失败记入诊断日志，网关继续使用已生效的运行状态。下次同步需要的磁盘基线不可用时，以版本 `0` 拉取全量。
 
 1. 将完整运行配置写入同目录的临时文件并同步落盘，原子重命名为新版本的 JSON 文件，再同步目录。
 2. 将新版本号写入同目录的临时文件并同步落盘，原子替换 `version`，再同步目录。

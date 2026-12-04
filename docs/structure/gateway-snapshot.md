@@ -10,7 +10,7 @@
 ## RuntimeStatus
 
 - `device_total`（非负 `integer`）。生效配置中的设备数。
-- `connection_total`（非负 `integer`）。生效配置中的通信配置数。
+- `connection_total`（非负 `integer`）。网关纳入连接状态跟踪的通信配置数，排除 TCP Server 接入规则。
 - `property_total`（非负 `integer`）。生效配置中的功能数。
 - `connection_issues`（`ConnectionIssue[]`）。仅包含尚未确认或异常的连接，每个连接最多一项。列表为空表示连接均已确认正常。
   - `device_id`（`string`）。所属设备 ID。
@@ -74,6 +74,8 @@
   - `collection_database`（`string`）。[补传缓存状态](#补传缓存状态)。
 
 当前发布配置未经快照确认时，总数取自该配置，`connection_unknown` 等于 `connection_total`，`property_unknown` 等于 `property_total`，两项 `*_issues` 均为 0。版本匹配后，总数取自匹配快照，未知数和异常数取自 [App 运行视图](../app.md#会话与运行状态)。
+
+当前 App 按发布配置计数时包含 TCP Server 接入规则。版本匹配后改用网关快照的连接总数，因此仅配置一条 TCP Server 规则时，首份匹配快照到达前后的连接总数分别为 1 和 0。
 
 补传缓存状态取自最近接受的网关快照，取值为 `unknown`、`ok` 或对应错误码。首份快照到达前为 `unknown`。
 
